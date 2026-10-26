@@ -1,0 +1,25 @@
+[project]
+name = "coding-agent"
+version = "0.1.0"
+description = "自研终端 coding agent：读文件、改代码、跑命令，直到测试变绿"
+requires-python = ">=3.12"
+dependencies = [
+    "openai>=1.40",
+    "rich>=13.7",
+    "prompt_toolkit>=3.0",
+    "typer>=0.12",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

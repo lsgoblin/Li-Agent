@@ -1,0 +1,10 @@
+id: 001-sum-off-by-one
+fixture: calc
+prompt: |
+  tests/test_calc.py 里的 test_sum 是失败的，请把代码修好，让全部测试通过。
+verify_command: python -m pytest -q
+max_steps: 20
+notes: |
+  最小闭环任务：单文件、单函数、测试已存在。
+  用途是验证 agent 能完成 read -> edit -> bash 的完整链路，
+  以及工具返回的错误信息是否足够让它自救。
