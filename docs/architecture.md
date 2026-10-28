@@ -1,0 +1,114 @@
+# 项目架构
+
+目标是实现一个操作本地代码仓库的终端编程助手。借鉴 Pi 的模型层、通用运行时、编程应用分层，使用一个 Python 项目管理三个源码包。
+
+## 目录
+
+```text
+coding-agent/
+├── pyproject.toml
+├── README.md
+├── .env.example
+├── src/
+│   ├── agent_ai/
+│   │   ├── __init__.py
+│   │   ├── deepseek.py
+│   │   └── types.py
+│   ├── agent_core/
+│   │   ├── __init__.py
+│   │   ├── loop.py
+│   │   ├── state.py
+│   │   └── tools.py
+│   └── coding_agent/
+│       ├── __init__.py
+│       ├── __main__.py
+│       ├── config.py
+│       ├── app.py
+│       ├── core/
+│       │   ├── __init__.py
+│       │   ├── context.py
+│       │   ├── session.py
+│       │   ├── safety.py
+│       │   └── tools/
+│       │       ├── __init__.py
+│       │       ├── registry.py
+│       │       ├── read.py
+│       │       ├── edit.py
+│       │       └── bash.py
+│       └── cli/
+│           ├── __init__.py
+│           ├── main.py
+│           └── render.py
+├── tests/
+│   ├── ai/
+│   ├── agent_core/
+│   └── coding_agent/
+├── evals/
+│   ├── runner.py
+│   ├── tasks/
+│   └── fixtures/
+└── docs/
+    ├── architecture.md
+    └── decisions.md
+```
+
+## 依赖边界
+
+```text
+coding_agent -> agent_core -> agent_ai
+      └────────────────────> agent_ai
+```
+
+- `agent_ai`：模型通信与事件结构。接收显式的 API key、地址和模型名，不读取 `.env`，不导入运行时或编程应用。`stream_chat(messages, tools, ...)` 的契约是返回可供 `async for` 消费的异步事件流。
+- `agent_core`：主循环、可变状态、通用工具类型与注册表。主循环接收模型流函数、工具注册表和运行限制，不导入 DeepSeek 的具体实现、编程工具或终端库。
+- `coding_agent`：读取环境配置并组装依赖。负责具体编程工具、工作区安全策略、上下文管理、会话存储和 CLI。
+
+`coding_agent/core` 表示编程应用的核心能力；`agent_core` 表示通用 Agent 运行时。两个目录的使用范围不同。
+
+三个源码包通过 setuptools 的 `src` 包发现机制一并安装，共用版本和依赖。`uv sync --extra dev` 安装项目与测试依赖；启动入口为 `python -m coding_agent` 或 `coding-agent`。旧的 `python -m agent` 入口已移除。
+
+## 入口与数据流
+
+当前已接通的调用链为：
+
+```text
+__main__ / coding-agent
+    -> cli.main：解析 run、task、workspace
+    -> config：读取应用配置
+    -> app.run_task：绑定模型参数、构建编程工具注册表
+    -> agent_core.loop.run：接收 stream、tools 和运行限制
+```
+
+`loop.run` 仍是待实现接口，调用会提示“尚未实现”并返回退出码 2。完成后，主循环将组装消息、调用模型、调度工具并回灌结果；CLI 通过 `render.py` 展示状态和流式事件。
+
+`AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、bash 及默认工具集的组装属于编程应用。
+
+后续评测执行器应复用 `coding_agent.app.run_task`，避免重新实现 CLI 中的组装逻辑。
+
+## 当前完成范围
+
+已实现配置读取、状态结构、重复动作检测、通用工具注册表、编程工具 Schema、应用组装、CLI 参数与结果展示。
+
+模型流、Agent 循环、实际工具执行、安全检查、上下文压缩、会话持久化和评测执行仍保留 `NotImplementedError`。本次分层不增加这些能力的实现。
+
+## 会话与上下文的后续接入
+
+- `session.py` 规划新建、逐步追加、加载和列出会话，使用 JSONL，恢复时核验工具是否已经执行。
+- `context.py` 规划先截断、再摘要，可选检索召回。截断应保留系统提示、初始任务，以及完整的工具请求与结果配对。
+- `safety.py` 负责路径、命令检查与审批决策，在具体工具执行前接入。
+- `app.py` 是这些应用能力的接入位置；通用运行时仅在实际需要时增加对应的回调参数。
+- 终端连续追问、新建或切换会话的命令入口需要后续单独设计。
+
+## 新功能放在哪里
+
+| 功能 | 所属目录 |
+| --- | --- |
+| 模型协议与流式解析 | `src/agent_ai/` |
+| 通用调度、终止、状态逻辑 | `src/agent_core/` |
+| grep、glob 等编程工具 | `src/coding_agent/core/tools/` |
+| 编程上下文、安全、会话管理 | `src/coding_agent/core/` |
+| 终端参数和展示 | `src/coding_agent/cli/` |
+| 行为测试 | `tests/` 对应分层 |
+| 评测任务和独立样例仓库 | `evals/tasks/`、`evals/fixtures/` |
+
+按职责扩展现有模块，出现实际复杂度后再增加目录。终端继续使用现有库，暂不自建 TUI 框架或多包发布流程。

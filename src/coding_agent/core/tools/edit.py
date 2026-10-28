@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from .base import Tool, ToolResult
+from agent_core.tools import Tool, ToolResult
 
 SCHEMA: dict = {
     "type": "object",

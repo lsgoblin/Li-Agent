@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .loop import AgentState
+from agent_core.state import AgentState
 
 
 class SessionStore:

@@ -1,6 +1,8 @@
 # coding-agent
 
-自研终端 coding agent。Python 3.13 + DeepSeek，直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
+自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
+
+当前为分层脚手架：配置、工具注册、状态结构与 CLI 已有实现；模型调用、Agent 主循环、工具执行、上下文管理、会话恢复与评测执行仍待实现。
 
 ## 定位
 
@@ -8,15 +10,28 @@
 
 ## 目录职责
 
+源码采用 `src/` 布局，三个 Python 包共用一个项目配置，依赖方向为：
+
+```text
+coding_agent -> agent_core -> agent_ai
+      └────────────────────> agent_ai
+```
+
+`coding_agent` 组装具体模型与工具，`agent_core` 通过注入的模型流和工具接口运行。
+完整目录、模块边界与后续扩展位置见 [架构说明](docs/architecture.md)。
+
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
-| `agent/loop.py` | agent 主循环、状态机、终止条件、无进展检测 | 必须自己写 |
-| `agent/llm.py` | DeepSeek 流式封装、tool_calls 分片累积 | 必须自己写 |
-| `agent/tools/` | 工具定义与执行（read / edit / bash / glob / grep） | 必须自己写 |
-| `agent/context.py` | 上下文压缩（截断 / 摘要 / 检索召回） | 必须自己写 |
-| `agent/safety.py` | 危险命令审批、路径白名单 | 必须自己写 |
-| `agent/session.py` | session 持久化、崩溃恢复 | 必须自己写 |
-| `agent/__main__.py` | CLI 入口、参数解析、渲染 | 可借 AI，审后接受 |
+| `src/agent_ai/deepseek.py`、`types.py` | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
+| `src/agent_core/loop.py`、`state.py` | 通用主循环、终止条件、无进展检测与状态 | 必须自己写 |
+| `src/agent_core/tools.py` | 通用工具类型与注册表 | 必须自己写 |
+| `src/coding_agent/app.py` | 组装模型、工具与运行时，后续接入会话等应用能力 | 必须自己写 |
+| `src/coding_agent/core/tools/` | 编程工具定义、默认工具集与执行（read / edit / bash） | 必须自己写 |
+| `src/coding_agent/core/context.py` | 上下文压缩（截断 / 摘要 / 可选检索召回） | 必须自己写 |
+| `src/coding_agent/core/safety.py` | 危险命令审批、路径白名单 | 必须自己写 |
+| `src/coding_agent/core/session.py` | session 持久化、崩溃恢复 | 必须自己写 |
+| `src/coding_agent/__main__.py`、`cli/` | 启动入口、参数解析、终端展示 | 可借 AI，审后接受 |
+| `tests/ai/`、`tests/agent_core/`、`tests/coding_agent/` | 分层测试与应用组装验证 | 随实现补充 |
 | `evals/` | 评测任务集与 runner | 必须自己写 |
 
 判断标准只有一条：**这段代码将来会不会被问到「为什么」**。会，就自己写。
@@ -33,10 +48,26 @@
 
 ```bash
 cp .env.example .env        # 填 DEEPSEEK_API_KEY
-uv sync
-uv run python -m agent run "把 tests 里失败的用例修好"
+uv sync --extra dev
+uv run python -m coding_agent run "把 tests 里失败的用例修好"
+# 也可以使用安装后的命令：
+uv run coding-agent run "把 tests 里失败的用例修好"
 uv run pytest
 ```
+
+`uv sync --extra dev` 会将三个源码包以可编辑模式安装，并安装测试依赖。
+主循环未实现期间，运行任务会提示“尚未实现”并以退出码 2 结束。
+
+## 实现顺序
+
+1. 实现 `core/tools/` 中的 read、edit、bash，以及路径和命令安全检查。
+2. 实现 `agent_ai.deepseek.stream_chat()` 的异步事件流。
+3. 实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装。
+4. 接入 CLI 流式展示、token 统计、步数限制与无进展检测。
+5. 接入上下文截断，再实现会话保存与恢复；摘要在截断稳定后实现。
+6. 补齐 `evals/fixtures/`，实现 runner 并记录可复跑的评测结果。
+
+新建、列出和恢复会话已有接口规划；终端连续追问和会话切换的交互入口尚待设计。
 
 ## 验收线
 
@@ -50,6 +81,6 @@ IDE 插件、多模型路由、RAG 知识库、Web UI、并行子 agent（有余
 
 ## 参考
 
-架构参考 `earendil-works/pi`（TypeScript）里 `packages/agent` 与 `packages/coding-agent` 的分层。代码是独立 Python 实现，不逐行翻译。
+架构参考 `earendil-works/pi`（TypeScript）里 `packages/ai`、`packages/agent` 与 `packages/coding-agent` 的分层。代码是独立 Python 实现，不逐行翻译。终端展示继续使用 Rich 与 prompt_toolkit。
 
 简历与面试表述落在"我实现了什么"，不写"参考 Pi"。

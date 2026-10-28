@@ -1,0 +1,47 @@
+"""验证迁移后的 run 子命令、参数传递和退出码。"""
+
+import pytest
+from typer.testing import CliRunner
+
+from agent_core.state import AgentState
+from coding_agent.cli import main as cli
+
+runner = CliRunner()
+
+
+@pytest.mark.parametrize("finished,exit_code", [(True, 0), (False, 1)])
+def test_run_command_passes_workspace_and_reports_result(
+    monkeypatch, tmp_path, finished, exit_code
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+
+    async def fake_run_task(task, config):
+        assert task == "修复测试"
+        assert config.workspace == "repo"
+        return AgentState(
+            finished=finished, stop_reason="test", step=2, tokens_in=10, tokens_out=5
+        )
+
+    monkeypatch.setattr(cli, "run_task", fake_run_task)
+    result = runner.invoke(cli.app, ["run", "修复测试", "--workspace", "repo"])
+    assert result.exit_code == exit_code
+    assert "stop_reason=test steps=2" in result.output
+    assert "tokens in=10 out=5" in result.output
+
+
+def test_run_command_reports_unimplemented_runtime(monkeypatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    result = runner.invoke(cli.app, ["run", "修复测试"])
+    assert result.exit_code == 2
+    assert "尚未实现" in result.output
+    assert "src/agent_core/loop.py" in result.output
+
+
+def test_run_command_reports_missing_key(monkeypatch, tmp_path) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    result = runner.invoke(cli.app, ["run", "修复测试"])
+    assert result.exit_code == 2
+    assert "缺少 DEEPSEEK_API_KEY" in result.output

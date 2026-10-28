@@ -62,15 +62,3 @@ class ToolRegistry:
 
     def schemas(self) -> list[dict[str, Any]]:
         return [tool.schema() for tool in self._tools.values()]
-
-
-def build_default_registry() -> ToolRegistry:
-    """默认工具集。先三个，评测暴露问题再加 glob / grep。"""
-    from .bash import BASH
-    from .edit import EDIT
-    from .read import READ
-
-    registry = ToolRegistry()
-    for tool in (READ, EDIT, BASH):
-        registry.register(tool)
-    return registry

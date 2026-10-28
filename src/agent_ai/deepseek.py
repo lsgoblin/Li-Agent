@@ -17,32 +17,22 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Literal
+from collections.abc import AsyncIterator
+from typing import Any
 
-from .config import Config
+from .types import StreamEvent
 
-
-@dataclass
-class Usage:
-    prompt_tokens: int = 0
-    completion_tokens: int = 0
+DEFAULT_BASE_URL = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-chat"
 
 
-@dataclass
-class StreamEvent:
-    kind: Literal["text_delta", "tool_call", "usage", "done"]
-    text: str = ""
-    tool_name: str = ""
-    tool_args_raw: str = ""
-    usage: Usage | None = None
-    raw: dict[str, Any] = field(default_factory=dict)
-
-
-async def stream_chat(
-    config: Config,
+def stream_chat(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
+    *,
+    api_key: str,
+    base_url: str = DEFAULT_BASE_URL,
+    model: str = DEFAULT_MODEL,
 ) -> AsyncIterator[StreamEvent]:
-    """调用模型，把 SDK 的流式增量归一化成 StreamEvent。"""
+    """返回异步事件流；参数由应用注入，不读取环境变量或应用配置。"""
     raise NotImplementedError("核心：自己实现流式封装")

@@ -1,4 +1,4 @@
-"""运行时配置。
+"""编程助手应用配置。
 
 约定：所有可调参数集中在这里，其它模块不直接读环境变量。
 """
@@ -9,8 +9,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_BASE_URL = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-chat"
+from agent_ai.deepseek import DEFAULT_BASE_URL, DEFAULT_MODEL
 
 
 def load_dotenv(path: str | Path = ".env") -> None:
