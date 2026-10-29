@@ -1,11 +1,9 @@
-"""编程工具的危险操作审批 —— 必须自己写。
+"""编程工具的路径与命令安全检查。
 
-模型会想当然地执行 rm -rf、git push --force、覆盖配置。
-拦住它靠三件事，不是靠提示词：
-
-1. 路径白名单：所有文件工具只能操作 workspace 之下的路径，符号链接要解析后再判断
-2. 命令黑名单：明显破坏性的命令直接拒绝执行，返回明确错误让模型换个做法
-3. 人工确认：破坏性但合理的操作（删除、强推、装依赖）停下来问一次
+read、edit 解析真实路径后检查目标是否位于工作区内。
+bash 命令按 DENY、ASK、ALLOW 的优先级分类，匹配前统一大小写。
+ASK 表示需要审批；当前工具返回审批标记，不执行命令。
+人工审批交互尚未实现，命令规则检查不构成文件系统沙箱。
 """
 
 from __future__ import annotations
@@ -35,6 +33,7 @@ ASK_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\brm\b"),
     re.compile(r"\bgit\s+(?:reset|checkout)\s+--hard\b"),
     re.compile(r"\b(?:pip|uv|npm|pnpm)\s+(?:install|add)\b"),
+    re.compile(r"\b(?:del|erase|rmdir|rd|remove-item)\b"),
 )
 
 
@@ -60,8 +59,6 @@ class SafetyPolicy:
             return Decision.DENY
         except (OSError, RuntimeError, ValueError):
             return Decision.DENY
-        
-
 
     def check_command(self, command: str) -> Decision:
         """先拒绝危险命令，再识别需要审批的命令。"""
@@ -79,11 +76,3 @@ class SafetyPolicy:
                 return Decision.ASK
 
         return Decision.ALLOW
-        
-
-    
-
-    
-
-
-

@@ -1,18 +1,13 @@
-"""DeepSeek 流式调用封装 —— 必须自己写。
+"""DeepSeek 流式调用封装，尚未实现。
 
-只用 DeepSeek 一家，所以不做多 provider 抽象。要抄的是「流式事件归一化」这个思路：
-把 SDK 吐出来的一堆碎事件，收敛成三种内部事件。
+text_delta 与 reasoning_delta 分别传递正文和 reasoning_content。
+工具分片按工具调用 index 累积，保留 id、函数名与完整 arguments 原文。
+成功读完响应流且 finish_reason 为 tool_calls 后，按 index 输出完整 tool_call。
+运行时收齐事件并确认 done 后，再解析参数和执行工具。
 
-    text_delta   ->  追加到 UI，最后拼进 assistant 消息
-    tool_call    ->  按 index 累积，可能分片返回
-    usage        ->  统计 token
-
-三个坑，先验证再写业务：
-
-1. tool_calls 的 arguments 是分片字符串，必须按 index 累积拼接，最后才 json 解析；
-   中途解析一定失败。
-2. reasoning_content 是独立字段，不能混进正文。
-3. 流式过程中可能先来多个 tool_call，执行要等整条消息结束，不能边流边执行。
+usage 为单次请求的总用量；兼容用量与结束原因同片或独立空 choices 分片。
+done 是单次模型响应的最后一个事件，携带 finish_reason，不代表任务成功。
+请求异常、取消或缺少结束原因时不输出 done；清理资源后向上传播异常。
 """
 
 from __future__ import annotations

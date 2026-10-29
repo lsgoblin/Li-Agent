@@ -46,6 +46,19 @@ agent loop 自己写，`openai` SDK 裸调。两层原因：
 
 ---
 
+## D8 模型流输出完整工具调用，保留身份、reasoning 和结束原因
+
+- **决定**：保留单个 `StreamEvent` 数据类，增加 `reasoning_delta` 事件，以及 `tool_call_id`、`tool_call_index` 和 `finish_reason` 字段。`text` 按事件种类承载正文或 reasoning，二者分别累积；`Usage` 继续只记录输入和输出 token 总量。
+- **工具调用**：适配器仅支持单个 assistant choice。内部按工具调用 index 累积 id、函数名和 arguments；成功读完流且结束原因为 `tool_calls` 后，按 index 顺序输出完整调用。index 用于拼接和排序，id 用于后续 tool 消息的 `tool_call_id` 配对，不能用工具名代替 id。
+- **参数边界**：`tool_args_raw` 保留拼接后的原文，不保证一定是合法 JSON。运行时在完整响应确认结束后统一解析参数，验证其为对象，再调度工具；解析或参数校验失败按该调用的 id 回传失败结果。适配器不执行工具。
+- **结束语义**：`done` 是单次模型响应最后且唯一的结束事件，携带原始 `finish_reason`。`stop` 是自然结束，`tool_calls` 表示请求工具；`length`、过滤、资源不足等原因保留供运行时判断，不表示任务成功。异常、取消或流结束却缺少结束原因时不发 `done`；运行时不得执行未确认结束的调用。
+- **用量**：请求 `include_usage`，输出至多一次请求总用量，缺失时不伪造零用量。兼容用量与结束原因同片、独立空 `choices` 用量分片两种输入；不能在读到 `finish_reason` 时立即停止消费流。
+- **reasoning**：单独累积和保留，不拼入正文。后续运行时按当前官方要求，在带工具的思考模式请求中完整回传历史 `reasoning_content`；展示策略由 CLI 决定。
+- **备选与取舍**：向运行时暴露每个工具参数分片，或为各类事件分别定义数据类。当前适配器内部完成拼接，一个数据类足够；字段的按事件必填约束由适配器保证，本步不增加运行时数据类校验。
+- **依据**：2026-10-29 核对 [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)、[Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/) 和 [更新记录](https://api-docs.deepseek.com/updates/)。当前文档将用量放在最后的结束分片中；空 `choices` 用量分片作为兼容情况保留。旧默认模型名 `deepseek-chat` 已被官方公告停用，模型名迁移在接入请求时处理。
+
+---
+
 ## 模板
 
 ### D{n} 标题

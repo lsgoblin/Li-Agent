@@ -71,6 +71,11 @@ async def test_bash_truncates_both_streams(tmp_path):
     [
         ("rm -rf /", "deny"),
         ("uv add rich", "ask"),
+        ("del notes.txt", "ask"),
+        ("erase notes.txt", "ask"),
+        ("rmdir /s /q cache", "ask"),
+        ("rd /s /q cache", "ask"),
+        ("Remove-Item notes.txt", "ask"),
     ],
 )
 async def test_bash_checks_policy_before_start(
@@ -90,6 +95,8 @@ async def test_bash_checks_policy_before_start(
 
     assert not result.ok
     assert result.meta["decision"] == decision
+    if decision == "ask":
+        assert result.meta["requires_approval"] is True
 
 
 @pytest.mark.parametrize("timeout", [0, True])

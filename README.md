@@ -2,7 +2,9 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-当前为分层脚手架：配置、工具注册、状态结构与 CLI 已有实现；模型调用、Agent 主循环、工具执行、上下文管理、会话恢复与评测执行仍待实现。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。模型流式调用、Agent 主循环、上下文管理、会话恢复与评测执行仍待实现。
+
+read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
 ## 定位
 
@@ -60,7 +62,7 @@ uv run pytest
 
 ## 实现顺序
 
-1. 实现 `core/tools/` 中的 read、edit、bash，以及路径和命令安全检查。
+1. 已完成：read、edit、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
 2. 实现 `agent_ai.deepseek.stream_chat()` 的异步事件流。
 3. 实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装。
 4. 接入 CLI 流式展示、token 统计、步数限制与无进展检测。
