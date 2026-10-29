@@ -55,7 +55,8 @@ agent loop 自己写，`openai` SDK 裸调。两层原因：
 - **用量**：请求 `include_usage`，输出至多一次请求总用量，缺失时不伪造零用量。兼容用量与结束原因同片、独立空 `choices` 用量分片两种输入；不能在读到 `finish_reason` 时立即停止消费流。
 - **reasoning**：单独累积和保留，不拼入正文。后续运行时按当前官方要求，在带工具的思考模式请求中完整回传历史 `reasoning_content`；展示策略由 CLI 决定。
 - **备选与取舍**：向运行时暴露每个工具参数分片，或为各类事件分别定义数据类。当前适配器内部完成拼接，一个数据类足够；字段的按事件必填约束由适配器保证，本步不增加运行时数据类校验。
-- **依据**：2026-10-29 核对 [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)、[Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/) 和 [更新记录](https://api-docs.deepseek.com/updates/)。当前文档将用量放在最后的结束分片中；空 `choices` 用量分片作为兼容情况保留。旧默认模型名 `deepseek-chat` 已被官方公告停用，模型名迁移在接入请求时处理。
+- **依据**：2026-10-29 核对 [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)、[Thinking Mode](https://api-docs.deepseek.com/guides/thinking_mode/) 和 [更新记录](https://api-docs.deepseek.com/updates/)。当前文档将用量放在最后的结束分片中；空 `choices` 用量分片作为兼容情况保留。旧默认模型名 `deepseek-chat` 已被官方公告停用，默认模型和配置示例现采用 `deepseek-flash`。
+- **验收范围**：2026-10-29 实际代码全量 72 项测试通过，包含真实文本与用量、鉴权失败，以及两个 `read` 调用和结果按 ID 回传。按用户要求使用真实 API 测试，不构造模拟模型流；取消、意外断流及特定分片顺序尚未做专项真实验证。结果回传仍由测试代码串联，Agent 主循环尚未实现。
 
 ---
 

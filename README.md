@@ -2,7 +2,7 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。模型流式调用、Agent 主循环、上下文管理、会话恢复与评测执行仍待实现。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配已支持正文、reasoning、完整工具调用和 token 用量；Agent 主循环、上下文管理、会话恢复与评测执行仍待实现。
 
 read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
@@ -60,10 +60,12 @@ uv run pytest
 `uv sync --extra dev` 会将三个源码包以可编辑模式安装，并安装测试依赖。
 主循环未实现期间，运行任务会提示“尚未实现”并以退出码 2 结束。
 
+`tests/ai/test_deepseek.py` 使用真实 DeepSeek API，覆盖文本与用量、鉴权失败，以及两个工具调用和结果回传。配置 `DEEPSEEK_API_KEY` 时运行测试会实际请求接口；未配置时这些集成测试会跳过。
+
 ## 实现顺序
 
 1. 已完成：read、edit、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
-2. 实现 `agent_ai.deepseek.stream_chat()` 的异步事件流。
+2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本与工具调用验证；异常断流、取消及特定分片顺序尚未做专项真实验证。
 3. 实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装。
 4. 接入 CLI 流式展示、token 统计、步数限制与无进展检测。
 5. 接入上下文截断，再实现会话保存与恢复；摘要在截断稳定后实现。
