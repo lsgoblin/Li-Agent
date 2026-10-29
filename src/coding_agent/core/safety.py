@@ -9,7 +9,7 @@
 """
 
 from __future__ import annotations
-
+from pathlib import Path
 import re
 from dataclasses import dataclass
 from enum import Enum
@@ -42,10 +42,48 @@ ASK_PATTERNS: tuple[re.Pattern[str], ...] = (
 class SafetyPolicy:
     workspace_root: str
 
-    def check_path(self, target: str) -> Decision:
-        """目标路径是否在 workspace 之内。"""
-        raise NotImplementedError("核心：自己实现（注意解析符号链接）")
+    def check_path(self, target) :
+        """解析真实路径，判断目标是否位于工作区内。"""
+        try:
+            root = Path(self.workspace_root).resolve(strict=True)
+            if not root.is_dir():
+                return Decision.DENY
+
+            target_path = Path(target)
+            if not target_path.is_absolute():
+                target_path = root / target_path
+
+            resolved = target_path.resolve()
+            if resolved.is_relative_to(root):
+                return Decision.ALLOW
+
+            return Decision.DENY
+        except (OSError, RuntimeError, ValueError):
+            return Decision.DENY
+        
+
 
     def check_command(self, command: str) -> Decision:
-        """先匹配 DENY，再匹配 ASK，其余放行。"""
-        raise NotImplementedError("核心：自己实现")
+        """先拒绝危险命令，再识别需要审批的命令。"""
+        if not isinstance(command, str) or not command.strip():
+            return Decision.DENY
+
+        normalized = command.strip().casefold()
+
+        for pattern in DENY_PATTERNS:
+            if pattern.search(normalized):
+                return Decision.DENY
+
+        for pattern in ASK_PATTERNS:
+            if pattern.search(normalized):
+                return Decision.ASK
+
+        return Decision.ALLOW
+        
+
+    
+
+    
+
+
+

@@ -10,7 +10,19 @@
 - 工作目录固定在 workspace，不允许 cd 出去
 """
 
+
+
+
 from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryFile
+
+from coding_agent.core.safety import Decision, SafetyPolicy
 
 from agent_core.tools import Tool, ToolResult
 
@@ -28,8 +40,180 @@ SCHEMA: dict = {
 }
 
 
-async def execute(command: str, timeout_sec: int = 60) -> ToolResult:
-    raise NotImplementedError("核心：自己实现 bash")
+def _read_output(file, limit: int = 12000) -> str:
+    file.seek(0, os.SEEK_END)
+    size = file.tell()
+    file.seek(0)
+
+    if size <= limit:
+        return file.read(limit).decode("utf-8", errors="replace")
+
+    half = limit // 2
+    head = file.read(half).decode("utf-8", errors="replace")
+
+    file.seek(-half, os.SEEK_END)
+    tail = file.read(half).decode("utf-8", errors="replace")
+
+    return f"{head}\n...省略 {size - limit} 字节...\n{tail}"
+
+
+async def _kill_tree(
+    process: asyncio.subprocess.Process,
+) -> None:
+    try:
+        if os.name == "nt":
+            if process.returncode is not None:
+                return
+
+            killer = await asyncio.create_subprocess_exec(
+                "taskkill",
+                "/PID",
+                str(process.pid),
+                "/T",
+                "/F",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+
+            try:
+                code = await asyncio.wait_for(
+                    killer.wait(), timeout=5
+                )
+            finally:
+                if killer.returncode is None:
+                    killer.kill()
+                    await killer.wait()
+
+            if code != 0 and process.returncode is None:
+                raise RuntimeError(
+                    "终止进程树失败，请检查是否有残留子进程。"
+                )
+        else:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+
+        await asyncio.wait_for(process.wait(), timeout=5)
+
+
+async def execute(
+    command: str,
+    timeout_sec: int = 60,
+    *,
+    workspace_root: str,
+) -> ToolResult:
+    if not isinstance(command, str) or not command.strip():
+        return ToolResult(False, "command 必须是非空字符串。")
+
+    if "\x00" in command:
+        return ToolResult(False, "command 不能包含空字节。")
+
+    if type(timeout_sec) is not int or timeout_sec < 1:
+        return ToolResult(False, "timeout_sec 必须是正整数。")
+
+    decision = SafetyPolicy(workspace_root).check_command(
+        command
+    )
+
+    if decision is Decision.DENY:
+        return ToolResult(
+            False,
+            "命令被安全策略拒绝。",
+            meta={"decision": "deny"},
+        )
+
+    if decision is Decision.ASK:
+        return ToolResult(
+            False,
+            "该命令需要人工审批，尚未执行。",
+            meta={
+                "decision": "ask",
+                "requires_approval": True,
+            },
+        )
+
+    try:
+        workspace = Path(workspace_root).resolve(strict=True)
+        if not workspace.is_dir():
+            return ToolResult(False, "工作区必须是目录。")
+
+        options = (
+            {"creationflags": subprocess.CREATE_NO_WINDOW}
+            if os.name == "nt"
+            else {"start_new_session": True}
+        )
+
+        environment = {
+            **os.environ,
+            "PYTHONIOENCODING": "utf-8",
+            "PYTHONUNBUFFERED": "1",
+        }
+
+        # 日志暂存磁盘；
+        # 需要实时展示或磁盘限额时改用有界 PIPE。
+        with TemporaryFile() as out_file, TemporaryFile() as err_file:
+            process = await asyncio.create_subprocess_shell(
+                command,
+                cwd=workspace,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=out_file,
+                stderr=err_file,
+                env=environment,
+                **options,
+            )
+
+            timed_out = False
+
+            try:
+                await asyncio.wait_for(
+                    process.wait(),
+                    timeout=timeout_sec,
+                )
+            except TimeoutError:
+                timed_out = True
+            finally:
+                # 超时和任务取消都要清理进程。
+                if process.returncode is None or timed_out:
+                    await _kill_tree(process)
+
+            stdout, stderr = await asyncio.gather(
+                asyncio.to_thread(_read_output, out_file),
+                asyncio.to_thread(_read_output, err_file),
+            )
+
+        status = f"exit_code={process.returncode}"
+        if timed_out:
+            status += f"，命令执行超时（{timeout_sec} 秒）"
+
+        return ToolResult(
+            ok=not timed_out and process.returncode == 0,
+            content=(
+                f"{status}\n"
+                f"stdout:\n{stdout or '(空)'}\n"
+                f"stderr:\n{stderr or '(空)'}"
+            ),
+            meta={
+                "exit_code": process.returncode,
+                "timed_out": timed_out,
+                "stdout": stdout,
+                "stderr": stderr,
+            },
+        )
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        TimeoutError,
+    ) as exc:
+        return ToolResult(False, f"命令执行失败：{exc}")
 
 
 BASH = Tool(

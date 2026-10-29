@@ -27,7 +27,7 @@ async def run_task(task: str, config: Config) -> AgentState:
     return await run(
         task,
         stream=stream,
-        tools=build_default_registry(),
+        tools=build_default_registry(config.workspace),
         max_steps=config.max_steps,
         no_progress_limit=config.no_progress_limit,
     )

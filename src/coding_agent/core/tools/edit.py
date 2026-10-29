@@ -7,8 +7,21 @@
     未找到该文本。文件里最接近的一段在第 42 行：
     <相关片段>
 """
-
 from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import shutil
+from difflib import get_close_matches
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from coding_agent.core.safety import Decision, SafetyPolicy
+
+
+
+
 
 from agent_core.tools import Tool, ToolResult
 
@@ -26,15 +39,125 @@ SCHEMA: dict = {
 }
 
 
-async def execute(path: str, old_string: str, new_string: str) -> ToolResult:
-    """精确替换。
+def _edit_text(
+    target: Path, old_string: str, new_string: str
+) -> ToolResult:
+    before = target.read_bytes()
+    if b"\x00" in before:
+        return ToolResult(False, "文件包含二进制内容，无法按文本编辑。")
 
-    实现要点：
-    - 先统计 old_string 出现次数：0 次 -> 报未找到并给最相似片段；>1 次 -> 要求补上下文
-    - 保留文件原有的换行符风格（CRLF / LF 不要混）
-    - 写入前做备份或在 meta 里记录原内容摘要，便于回滚核对
-    """
-    raise NotImplementedError("核心：自己实现 edit")
+    text = before.decode("utf-8")
+
+    # 将替换文本的换行符适配为文件已有的风格。
+    newline = "\r\n" if "\r\n" in text else "\n"
+    old = old_string.replace("\r\n", "\n").replace("\n", newline)
+    new = new_string.replace("\r\n", "\n").replace("\n", newline)
+
+    start = text.find(old)
+    if start < 0:
+        lines = text.splitlines()
+        query = next(
+            (line for line in old.splitlines() if line.strip()), old
+        )
+        closest = get_close_matches(query, lines, n=1, cutoff=0.4)
+        hint = "请先用 read 重新读取文件并补充上下文。"
+
+        if closest:
+            number = lines.index(closest[0]) + 1
+            hint = (
+                f"接近目标首行的位置在第 {number} 行：\n"
+                f"{closest[0][:200]}\n"
+                "请先用 read 核对附近内容。"
+            )
+
+        return ToolResult(False, f"未找到 old_string。\n{hint}")
+
+    # 从下一个字符继续找，也能检测到重叠匹配。
+    if text.find(old, start + 1) >= 0:
+        return ToolResult(
+            False, "old_string 出现多次，请补充上下文以唯一定位。"
+        )
+
+    if old == new:
+        return ToolResult(False, "新旧文本相同，无需修改。")
+
+    updated = (
+        text[:start] + new + text[start + len(old):]
+    ).encode("utf-8")
+
+    temp_path = None
+
+    try:
+        with NamedTemporaryFile(
+            mode="wb", dir=target.parent, delete=False
+        ) as temporary:
+            temp_path = Path(temporary.name)
+            temporary.write(updated)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+
+        shutil.copymode(target, temp_path)
+
+        if target.read_bytes() != before:
+            return ToolResult(
+                False, "文件在编辑期间发生变化，请重新读取后再试。"
+            )
+
+        os.replace(temp_path, target)
+    finally:
+        if temp_path is not None:
+            temp_path.unlink(missing_ok=True)
+
+    number = text.count("\n", 0, start) + 1
+
+    return ToolResult(
+        True,
+        f"已修改：{target.name}，替换位置从第 {number} 行开始。",
+        meta={
+            "before_sha256": hashlib.sha256(before).hexdigest(),
+            "after_sha256": hashlib.sha256(updated).hexdigest(),
+        },
+    )
+
+
+async def execute(
+    path: str,
+    old_string: str,
+    new_string: str,
+    *,
+    workspace_root: str,
+) -> ToolResult:
+    if not isinstance(path, str) or not path:
+        return ToolResult(False, "path 必须是非空字符串。")
+
+    if not isinstance(old_string, str) or not old_string:
+        return ToolResult(False, "old_string 必须是非空字符串。")
+
+    if not isinstance(new_string, str):
+        return ToolResult(False, "new_string 必须是字符串。")
+
+    if "\x00" in old_string or "\x00" in new_string:
+        return ToolResult(False, "替换文本不能包含空字节。")
+
+    policy = SafetyPolicy(workspace_root=workspace_root)
+    if policy.check_path(path) is not Decision.ALLOW:
+        return ToolResult(
+            False, f"路径不在可访问的工作区内：{path}"
+        )
+
+    try:
+        target = (Path(workspace_root).resolve() / path).resolve()
+        return await asyncio.to_thread(
+            _edit_text, target, old_string, new_string
+        )
+    except FileNotFoundError:
+        return ToolResult(False, f"文件不存在：{path}")
+    except UnicodeDecodeError:
+        return ToolResult(False, f"无法按 UTF-8 文本编辑：{path}")
+    except (OSError, RuntimeError, ValueError) as exc:
+        return ToolResult(
+            False, f"编辑失败：{path}，原因：{exc}"
+        )
 
 
 EDIT = Tool(
