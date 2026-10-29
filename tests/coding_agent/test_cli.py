@@ -30,13 +30,14 @@ def test_run_command_passes_workspace_and_reports_result(
     assert "tokens in=10 out=5" in result.output
 
 
-def test_run_command_reports_unimplemented_runtime(monkeypatch, tmp_path) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
-    result = runner.invoke(cli.app, ["run", "修复测试"])
-    assert result.exit_code == 2
-    assert "尚未实现" in result.output
-    assert "src/agent_core/loop.py" in result.output
+def test_run_command_executes_real_task(api_config, tmp_path) -> None:
+    result = runner.invoke(cli.app, [
+        "run", "This is a connectivity test. Do not use tools. Reply with OK.",
+        "--workspace", str(tmp_path),
+    ])
+    assert result.exit_code == 0, result.output
+    assert "stop_reason=done steps=1" in result.output
+    assert "tokens in=" in result.output
 
 
 def test_run_command_reports_missing_key(monkeypatch, tmp_path) -> None:

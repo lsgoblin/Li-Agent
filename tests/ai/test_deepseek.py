@@ -2,22 +2,12 @@
 
 import asyncio
 import json
-import os
 
 import pytest
 from openai import AuthenticationError
 
 from agent_ai.deepseek import stream_chat
-from coding_agent.config import Config, load_dotenv
 from coding_agent.core.tools import build_default_registry
-
-
-@pytest.fixture
-def api_config():
-    load_dotenv()
-    if not os.environ.get("DEEPSEEK_API_KEY", "").strip():
-        pytest.skip("未配置 DEEPSEEK_API_KEY，跳过真实 API 集成测试。")
-    return Config.from_env()
 
 
 async def test_live_text_stream_reports_text_usage_and_done(api_config):

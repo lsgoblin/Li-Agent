@@ -1,29 +1,15 @@
-"""agent 主循环 —— 本项目的心脏，必须自己写。
-
-一次完整的循环：
-
-    组装 messages -> 调注入的 stream() -> 产生运行事件
-        -> 若模型请求工具：逐个执行，结果回灌 messages -> 下一轮
-        -> 若模型不再请求工具：结束
-
-三个终止条件，缺一不可：
-
-1. 模型自己不再请求工具（正常结束）
-2. 达到 max_steps（防跑飞）
-3. 无进展检测触发（连续相同调用或相同错误）
-
-设计原因写进 docs/decisions.md，不要只留在脑子里。
-"""
+"""通用 Agent 主循环：消费模型响应、执行工具并回灌结果。"""
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from agent_ai.types import StreamEvent
 
 from .state import AgentState
-from .tools import ToolRegistry
+from .tools import ToolRegistry, ToolResult
 
 StreamFn = Callable[
     [list[dict[str, Any]], list[dict[str, Any]]], AsyncIterator[StreamEvent]
@@ -38,14 +24,130 @@ async def run(
     max_steps: int = 40,
     no_progress_limit: int = 3,
 ) -> AgentState:
-    """执行一个任务，返回最终状态。
+    """每步调用一次模型；仅在完整响应结束后执行工具。"""
+    if not isinstance(task, str) or not task.strip():
+        raise ValueError("task 必须是非空字符串。")
+    if type(max_steps) is not int or max_steps < 1:
+        raise ValueError("max_steps 必须是正整数。")
+    if type(no_progress_limit) is not int or no_progress_limit < 1:
+        raise ValueError("no_progress_limit 必须是正整数。")
 
-    实现顺序（先跑通再增强）：
-    1. 只有 read + edit + bash 三个工具时的最小闭环
-    2. 运行事件与 token 统计，CLI 消费事件负责渲染
-    3. 无进展检测
-    4. 由应用层接入安全策略、上下文压缩和会话恢复
+    state = AgentState(messages=[{"role": "user", "content": task}])
+    schemas = tools.schemas()
 
-    模型调用和工具由应用层注入，不读取环境变量、不导入编程工具或 CLI。
-    """
-    raise NotImplementedError("核心：自己实现 agent loop")
+    for step in range(1, max_steps + 1):
+        state.step = step
+        text: list[str] = []
+        reasoning: list[str] = []
+        calls: list[StreamEvent] = []
+        finish_reason: str | None = None
+        saw_done = False
+        invalid = False
+
+        try:
+            async for event in stream(state.messages, schemas):
+                if saw_done:
+                    invalid = True
+                    continue
+                if event.kind == "text_delta":
+                    text.append(event.text)
+                elif event.kind == "reasoning_delta":
+                    reasoning.append(event.text)
+                elif event.kind == "tool_call":
+                    calls.append(event)
+                elif event.kind == "usage" and event.usage is not None:
+                    state.tokens_in += event.usage.prompt_tokens
+                    state.tokens_out += event.usage.completion_tokens
+                elif event.kind == "done":
+                    saw_done = True
+                    finish_reason = event.finish_reason
+                else:
+                    invalid = True
+        except Exception as exc:
+            state.stop_reason = f"model_error:{type(exc).__name__}"
+            return state
+
+        if invalid or not saw_done or finish_reason is None:
+            state.stop_reason = "invalid_response"
+            return state
+        if finish_reason not in ("stop", "tool_calls"):
+            state.stop_reason = f"model_{finish_reason}"
+            return state
+        if (finish_reason == "tool_calls") != bool(calls):
+            state.stop_reason = "invalid_response"
+            return state
+
+        ids = [call.tool_call_id for call in calls]
+        if len(set(ids)) != len(ids) or any(
+            not call.tool_call_id or not call.tool_name for call in calls
+        ):
+            state.stop_reason = "invalid_response"
+            return state
+
+        assistant: dict[str, Any] = {
+            "role": "assistant",
+            "content": "".join(text) or None,
+            "reasoning_content": "".join(reasoning),
+        }
+        if calls:
+            assistant["tool_calls"] = [
+                {
+                    "id": call.tool_call_id,
+                    "type": "function",
+                    "function": {
+                        "name": call.tool_name,
+                        "arguments": call.tool_args_raw,
+                    },
+                }
+                for call in calls
+            ]
+        state.messages.append(assistant)
+
+        if finish_reason == "stop":
+            state.finished = True
+            state.stop_reason = "done"
+            return state
+
+        for call in calls:
+            if state.stop_reason:
+                result = ToolResult(
+                    False, f"调用未执行：运行已停止（{state.stop_reason}）。"
+                )
+            else:
+                try:
+                    arguments = json.loads(call.tool_args_raw)
+                    if not isinstance(arguments, dict):
+                        raise ValueError("工具参数必须是 JSON 对象。")
+                    tool = tools.get(call.tool_name)
+                    allowed = set(tool.parameters.get("properties", {}))
+                    if set(arguments) - allowed:
+                        raise ValueError("工具参数包含未声明的字段。")
+                    result = await tool.execute(**arguments)
+                except Exception as exc:
+                    result = ToolResult(False, f"{type(exc).__name__}: {exc}")
+
+                if result.meta.get("requires_approval"):
+                    state.stop_reason = "requires_approval"
+                else:
+                    signature = (
+                        json.dumps(
+                            [call.tool_name, arguments],
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        )
+                        if result.ok else f"error:{result.content}"
+                    )
+                    if state.record_action(signature, no_progress_limit):
+                        state.stop_reason = "no_progress"
+
+            state.messages.append({
+                "role": "tool",
+                "tool_call_id": call.tool_call_id,
+                "content": result.to_message(),
+            })
+
+        if state.stop_reason:
+            return state
+
+    state.stop_reason = "max_steps"
+    return state
