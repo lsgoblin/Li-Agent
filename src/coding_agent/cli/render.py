@@ -11,6 +11,17 @@ def render_state(state: AgentState) -> None:
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
     console.print(f"tokens in={state.tokens_in} out={state.tokens_out}")
 
+    if not state.finished or not state.messages:
+        return
+    last = state.messages[-1]
+    if last.get("role") != "assistant" or last.get("tool_calls"):
+        return
+
+    content = last.get("content")
+    if isinstance(content, str) and content.strip():
+        console.print()
+        console.print(content, markup=False, highlight=False, emoji=False)
+
 
 def render_not_implemented(exc: NotImplementedError) -> None:
     console.print(f"[yellow]尚未实现：{exc}[/yellow]")

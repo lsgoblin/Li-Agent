@@ -31,13 +31,15 @@ def test_run_command_passes_workspace_and_reports_result(
 
 
 def test_run_command_executes_real_task(api_config, tmp_path) -> None:
+    expected = "[red]CLI-ANSWER[/red] :smile:"
     result = runner.invoke(cli.app, [
-        "run", "This is a connectivity test. Do not use tools. Reply with OK.",
+        "run", f"Do not use tools. Reply with exactly this text: {expected}",
         "--workspace", str(tmp_path),
     ])
     assert result.exit_code == 0, result.output
     assert "stop_reason=done steps=1" in result.output
     assert "tokens in=" in result.output
+    assert expected in result.output
 
 
 def test_run_command_reports_missing_key(monkeypatch, tmp_path) -> None:

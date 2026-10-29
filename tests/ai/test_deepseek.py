@@ -162,3 +162,69 @@ async def test_live_multiple_tool_calls_and_result_ids(api_config, tmp_path):
     answer = "".join(e.text for e in second if e.kind == "text_delta")
     assert all(name in answer and content in answer for name, content in expected.items())
     print(f"live tool_calls={len(calls)}, distinct_ids=2, result_roundtrip=passed")
+
+
+async def test_live_closing_partial_stream_releases_resources(api_config):
+    response = stream_chat(
+        [{"role": "user", "content": (
+            "Write a numbered list from 1 to 1000 in full. Begin immediately. "
+            "Do not abbreviate or summarize."
+        )}],
+        [], api_key=api_config.api_key,
+        base_url=api_config.base_url, model=api_config.model,
+    )
+    try:
+        async with asyncio.timeout(90):
+            first = await anext(response)
+        assert first.kind in ("text_delta", "reasoning_delta")
+        # 直接观察生产生成器中的真实 SDK 资源；不提供任何替身响应。
+        frame = response.ag_frame
+        assert frame is not None
+        client = frame.f_locals["client"]
+        http_response = frame.f_locals["response"].response
+        assert not client.is_closed()
+        await response.aclose()
+        assert client.is_closed()
+        assert http_response.is_closed
+        assert [event async for event in response] == []
+    finally:
+        await response.aclose()
+
+
+async def test_live_closed_http_response_does_not_emit_done(api_config):
+    response = stream_chat(
+        [{"role": "user", "content": (
+            "Write a numbered list from 1 to 1000 in full. Begin immediately. "
+            "Do not abbreviate or summarize."
+        )}],
+        [], api_key=api_config.api_key,
+        base_url=api_config.base_url, model=api_config.model,
+    )
+    events = []
+    try:
+        async with asyncio.timeout(90):
+            first = await anext(response)
+        events.append(first)
+        assert first.kind in ("text_delta", "reasoning_delta")
+        frame = response.ag_frame
+        assert frame is not None
+        client = frame.f_locals["client"]
+        http_response = frame.f_locals["response"].response
+
+        # 主动关闭已建立的真实 HTTP 响应，不构造或修改服务返回的分片。
+        await http_response.aclose()
+        with pytest.raises(Exception) as caught:
+            async with asyncio.timeout(10):
+                async for event in response:
+                    events.append(event)
+        if isinstance(caught.value, RuntimeError):
+            assert "结束原因" in str(caught.value)
+        else:
+            assert type(caught.value).__name__ in {
+                "ReadError", "StreamClosed", "RemoteProtocolError", "APIConnectionError",
+            }
+        assert all(event.kind != "done" for event in events)
+        assert client.is_closed()
+        assert http_response.is_closed
+    finally:
+        await response.aclose()

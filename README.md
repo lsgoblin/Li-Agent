@@ -54,20 +54,20 @@ uv sync --extra dev
 uv run python -m coding_agent run "把 tests 里失败的用例修好"
 # 也可以使用安装后的命令：
 uv run coding-agent run "把 tests 里失败的用例修好"
-uv run pytest
+uv run --extra dev pytest -q
 ```
 
 `uv sync --extra dev` 会将三个源码包以可编辑模式安装，并安装测试依赖。
-`run` 已接通最小主循环。CLI 当前展示停止原因、步数和 token 统计，模型正文展示与实时流式渲染后续接入。模型正常结束时退出码为 0，运行未完成时为 1；配置缺失等已捕获错误返回 2。模型正常结束不代表修改已经通过测试，仍需检查任务结果。
+`run` 已接通最小主循环。CLI 展示停止原因、步数和 token 统计，正常结束时再输出最后一条 assistant 正文；正文按纯文本显示，保留 Rich 标记和 emoji 写法，不展示 reasoning 或中间工具消息。实时流式渲染后续接入。模型正常结束时退出码为 0，运行未完成时为 1；配置缺失等已捕获错误返回 2。模型正常结束不代表修改已经通过测试，仍需检查任务结果。
 
-`tests/ai/test_deepseek.py` 使用真实 DeepSeek API，覆盖文本与用量、鉴权失败，以及两个工具调用和结果回传。`tests/coding_agent/test_loop_live.py` 使用真实模型与临时工作区，覆盖读改验证、步数上限、重复动作、工具错误回传和模型鉴权失败；CLI 也有真实调用测试。配置 `DEEPSEEK_API_KEY` 时运行这些测试会实际请求接口；未配置时对应集成测试会跳过。
+`tests/ai/test_deepseek.py` 使用真实 DeepSeek API，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `DEEPSEEK_API_KEY` 时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
 
 ## 实现顺序
 
 1. 已完成：read、edit、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
-2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本与工具调用验证；异常断流、取消及特定分片顺序尚未做专项真实验证。
+2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭和主动断开真实 HTTP 响应的验证；非法 JSON、异常调用 ID、特定分片顺序及服务端截断等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
-4. 接入 CLI 正文输出与流式展示；运行时已支持 token 统计、步数限制与无进展检测。
+4. 已接入 CLI 最终正文输出，以及 token 统计、步数限制与无进展检测；实时流式展示后续接入。
 5. 接入上下文截断，再实现会话保存与恢复；摘要在截断稳定后实现。
 6. 补齐 `evals/fixtures/`，实现 runner 并记录可复跑的评测结果。
 
