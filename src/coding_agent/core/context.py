@@ -100,9 +100,55 @@ def group_messages(
 
     return groups
 
-async def compact(
+def compact(
     messages: list[dict[str, Any]],
     policy: CompactPolicy,
+    *,
+    tools: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """下一步实现按完整消息组截断，不修改入参。"""
-    raise NotImplementedError("下一步：完整消息组截断")
+    """移除最旧的可删消息组，保留固定内容，不修改输入。"""
+    groups = group_messages(messages)
+
+    first_user = next(
+        (
+            index
+            for index, group in enumerate(groups)
+            if group[0]["role"] == "user"
+        ),
+        None,
+    )
+    if first_user is None:
+        raise ValueError("上下文缺少初始 user 任务。")
+
+    protected = {
+        index
+        for index, group in enumerate(groups)
+        if group[0]["role"] == "system"
+    }
+    protected.add(first_user)
+    protected.add(max(
+        index
+        for index, group in enumerate(groups)
+        if group[0]["role"] != "system"
+    ))
+
+    remaining = list(messages)
+
+    # ponytail: 逐组重估，最坏 O(n²)；长会话再改为可加的组预算。
+    for index in range(len(groups)):
+        if not should_compact(remaining, policy, tools=tools):
+            return remaining
+        if index in protected:
+            continue
+
+        groups[index] = []
+        remaining = [
+            message
+            for group in groups
+            for message in group
+        ]
+
+    if should_compact(remaining, policy, tools=tools):
+        raise OverflowError("固定消息与最新消息组超过输入预算。")
+
+    return remaining
