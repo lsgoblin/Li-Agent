@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from agent_ai.deepseek import DEFAULT_BASE_URL, DEFAULT_MODEL
@@ -28,15 +28,43 @@ def load_dotenv(path: str | Path = ".env") -> None:
 
 @dataclass(frozen=True)
 class Config:
-    api_key: str
+    api_key: str = field(repr=False)
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
-    # 单次任务的步数上限，超过即终止并如实报告未完成
     max_steps: int = 40
-    # 连续多少次相同工具调用或相同错误视为无进展
     no_progress_limit: int = 3
-    # 工作目录白名单的根，工具只能操作它下面的路径
+    # read/edit 的工作区根目录，也是 bash 的初始目录。
     workspace: str = "."
+
+    context_token_budget: int = 40_000
+    max_output_tokens: int = 4_000
+    context_safety_margin: int = 4_000
+
+    def __post_init__(self) -> None:
+        for name in (
+            "context_token_budget",
+            "max_output_tokens",
+            "context_safety_margin",
+        ):
+            value = getattr(self, name)
+            minimum = 0 if name == "context_safety_margin" else 1
+            if type(value) is not int or value < minimum:
+                raise ValueError(
+                    f"{name} 必须是大于等于 {minimum} 的整数。"
+                )
+
+        if self.input_token_budget < 1:
+            raise ValueError(
+                "context_token_budget 必须大于输出上限与安全余量之和。"
+            )
+
+    @property
+    def input_token_budget(self) -> int:
+        return (
+            self.context_token_budget
+            - self.max_output_tokens
+            - self.context_safety_margin
+        )
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -46,9 +74,23 @@ class Config:
             raise RuntimeError(
                 "缺少 DEEPSEEK_API_KEY。把 .env.example 复制成 .env 并填好 key。"
             )
+
         return cls(
             api_key=api_key,
-            base_url=os.environ.get("DEEPSEEK_BASE_URL", DEFAULT_BASE_URL).strip(),
-            model=os.environ.get("DEEPSEEK_MODEL", DEFAULT_MODEL).strip(),
+            base_url=os.environ.get(
+                "DEEPSEEK_BASE_URL", DEFAULT_BASE_URL
+            ).strip(),
+            model=os.environ.get(
+                "DEEPSEEK_MODEL", DEFAULT_MODEL
+            ).strip(),
             workspace=os.environ.get("AGENT_WORKSPACE", ".").strip(),
+            context_token_budget=int(
+                os.environ.get("AGENT_CONTEXT_TOKEN_BUDGET", "40000")
+            ),
+            max_output_tokens=int(
+                os.environ.get("AGENT_MAX_OUTPUT_TOKENS", "4000")
+            ),
+            context_safety_margin=int(
+                os.environ.get("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
+            ),
         )

@@ -48,3 +48,16 @@ def test_run_command_reports_missing_key(monkeypatch, tmp_path) -> None:
     result = runner.invoke(cli.app, ["run", "修复测试"])
     assert result.exit_code == 2
     assert "缺少 DEEPSEEK_API_KEY" in result.output
+
+
+@pytest.mark.parametrize("budget", ["not-an-integer", "8000"])
+def test_run_command_reports_invalid_context_config(monkeypatch, tmp_path, budget):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", budget)
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
+    result = runner.invoke(cli.app, ["run", "检查文件"])
+    assert result.exit_code == 2
+    assert result.output.strip()
+    assert "Traceback" not in result.output

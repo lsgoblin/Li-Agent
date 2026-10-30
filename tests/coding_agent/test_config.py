@@ -12,6 +12,10 @@ def test_config_defaults() -> None:
     assert config.model == DEFAULT_MODEL
     assert config.max_steps > 0
     assert config.no_progress_limit >= 2
+    assert config.context_token_budget == 40_000
+    assert config.max_output_tokens == config.context_safety_margin == 4_000
+    assert config.input_token_budget == 32_000
+    assert config.api_key not in repr(config)
 
 
 def test_config_requires_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -19,4 +23,54 @@ def test_config_requires_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path) -> N
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.chdir(tmp_path)
     with pytest.raises(RuntimeError):
+        Config.from_env()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("context_token_budget", 0),
+    ("context_token_budget", True),
+    ("context_token_budget", "40000"),
+    ("max_output_tokens", 0),
+    ("max_output_tokens", False),
+    ("max_output_tokens", 1.5),
+    ("context_safety_margin", -1),
+    ("context_safety_margin", True),
+])
+def test_config_rejects_invalid_context_values(field, value):
+    with pytest.raises(ValueError, match=field):
+        Config(api_key="test-key", **{field: value})
+
+
+@pytest.mark.parametrize("budget", [7999, 8000])
+def test_config_requires_positive_input_budget(budget):
+    with pytest.raises(ValueError, match="context_token_budget"):
+        Config(api_key="test-key", context_token_budget=budget)
+
+
+def test_config_allows_zero_safety_margin():
+    config = Config(
+        api_key="test-key", context_token_budget=5000,
+        max_output_tokens=4000, context_safety_margin=0,
+    )
+    assert config.input_token_budget == 1000
+
+
+def test_config_reads_context_budget_from_environment(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", " 20000 ")
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "3000")
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "1000")
+    config = Config.from_env()
+    assert config.context_token_budget == 20_000
+    assert config.max_output_tokens == 3000
+    assert config.context_safety_margin == 1000
+    assert config.input_token_budget == 16_000
+
+
+def test_config_rejects_non_integer_environment_budget(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "not-an-integer")
+    with pytest.raises(ValueError):
         Config.from_env()

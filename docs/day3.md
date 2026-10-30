@@ -44,6 +44,21 @@
 - 真实 API 已验证第 3 次请求删去旧消息组后继续调用 read，完整状态仍保留所有历史、调用与结果；最新工具结果过大时以 `context_overflow` 停止，已发送请求数和步数都保持为 1，历史与用量保留。
 - 全量通过后，补充断言核对实际传给模型的消息与准备阶段的发送视图一致，并清理业务文件的一处行尾空格；重新运行这 5 项专项测试全部通过（5.92 秒）。业务逻辑保持用户录入的版本，为这一小步单独 commit，不 push。
 
+## 第四步 B：应用默认绑定与输出预留（已录入，专项与失败项复验通过）
+
+- `Config` 新增 `context_token_budget=40000`、`max_output_tokens=4000`、`context_safety_margin=4000`，有效输入预算通过只读属性计算为总预算减输出上限再减安全余量，默认仍为 32000。前三者是应用的预算设置；更换模型或端点时需按服务实际窗口和输出限制配置，不自动查询或维护模型规格表。
+- 经用户确认，32000 暂作可配置的开发预算；它使用 UTF-8 字节估算，不是精确 token 数，也不代表模型的 1M 窗口。默认预算调整、依据真实 usage 校准计数和必要时引入 tokenizer 留待后期，本次不扩大默认预算。
+- 总预算和输出上限必须是正整数，余量为非负整数；拒绝布尔值及预算扣除后不再为正的配置。三个配置可通过对应的 `AGENT_CONTEXT_TOKEN_BUDGET`、`AGENT_MAX_OUTPUT_TOKENS`、`AGENT_CONTEXT_SAFETY_MARGIN` 环境变量覆盖；`.env.example` 已补充示例。
+- `Config.api_key` 标记为 `repr=False`，避免配置对象在 pytest 失败报告中展开密钥。CLI 捕获配置的 `ValueError` 并返回退出码 2。
+- `app.run_task()` 使用有效输入预算构建 `CompactPolicy`，将真正的 `compact()` 回调传给运行时，默认启用发送前截断；完整历史仍留在 `AgentState`。模型 partial 同时绑定输出上限。
+- 模型适配器新增可选的 `max_tokens` 参数，校验正整数，使用 SDK 的 `NOT_GIVEN` 保留未指定参数时的原行为；应用显式传入输出上限，交由真实服务执行限制。
+- 2026-10-30 核对 [Chat Completions API](https://api-docs.deepseek.com/api/create-chat-completion/)：`max_tokens` 限制单次生成，输入与输出合计受模型窗口限制；当前上限 393216。核对 [模型规格](https://api-docs.deepseek.com/quick_start/pricing/)：deepseek-flash 当前窗口为 1M，默认应用 40000 预算低于该窗口。UTF-8 字节估算仍是启发式，不保证服务端 token 上界；输出预留和余量不会把它变成精确 tokenizer。
+- 组装测试移除原先合成的 `StreamEvent`，只替换运行时入口检查真实模型函数的绑定参数及真实截断策略。新增配置、错误展示、本地请求前停止、真实固定预算截断、最新工具结果溢出，以及 `max_tokens=16` 触发真实 `model_length` 的测试；不合成或修改模型事件。
+- 业务代码已由用户录入 `config.py`、`app.py`、`deepseek.py` 和 CLI 错误处理处。用户本轮明确授权助手直接修正验收失败并 commit；读取实际代码后清理重复的 dataclass 导入与导入格式，专项 31 项通过（35.85 秒）。
+- 全量首轮 161 项通过、11 项失败（191.38 秒）：真实服务首个错误明确返回 HTTP 503 / Service is too busy，其余失败表现为同类 `InternalServerError`。保留原断言、运行时停止语义和 SDK 的零自动重试设置；业务逻辑不变，失败的 11 项随后复跑全部通过（73.58 秒）。
+- 第二轮全量 169 项通过、3 项失败（79.58 秒），失败均为真实请求的 `APIConnectionError`，涉及应用固定预算、应用大结果溢出及此前已通过的运行时删组测试。这 3 项随后全部复验通过（10.90 秒）。本轮已覆盖全部 172 项，未获得单次全量全绿；将服务与连接波动如实记录，不将分批结果表述为全量一次通过。按用户要求提交本步，不 push。
+- 验收输出统一用 UTF-8 并过滤密钥，修复 Windows 默认 GBK 编码导致的输出包装器错误。README 与架构说明同步本次上下文和预算行为，既有 pi-agent 参考说明及 Day 1/2 文档改动保留未提交。
+
 ## 后续边界
 
 1. 截断单位是完整消息组：一条 assistant 消息及其全部 tool 结果。同一响应中的多个工具调用必须整组保留或移除，reasoning_content 随所属 assistant 一起处理，不单独裁剪。无工具调用的 assistant、后续追加的 user 消息各为独立消息组。

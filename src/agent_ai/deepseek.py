@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Any
 
-from openai import AsyncOpenAI
+from openai import NOT_GIVEN, AsyncOpenAI
 
 from .types import StreamEvent, Usage
 
@@ -20,8 +20,14 @@ async def stream_chat(
     api_key: str,
     base_url: str = DEFAULT_BASE_URL,
     model: str = DEFAULT_MODEL,
+    max_tokens: int | None = None,
 ) -> AsyncIterator[StreamEvent]:
     """输出单次响应事件，不读取应用配置。"""
+    if max_tokens is not None and (
+        type(max_tokens) is not int or max_tokens < 1
+    ):
+        raise ValueError("max_tokens 必须是正整数。")
+
     finish_reason: str | None = None
     usage: Usage | None = None
     tool_calls: dict[int, StreamEvent] = {}
@@ -38,6 +44,7 @@ async def stream_chat(
             stream=True,
             stream_options={"include_usage": True},
             tools=tools or None,
+            max_tokens=max_tokens if max_tokens is not None else NOT_GIVEN,
         )
 
         async with response:

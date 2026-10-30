@@ -1,6 +1,9 @@
-"""用替身模型与运行时验证应用组装，不发起 API 请求。"""
+"""检查应用组装与真实上下文策略，不构造模型响应。"""
 
-from agent_ai.types import StreamEvent
+from copy import deepcopy
+
+import pytest
+
 from agent_core.state import AgentState
 from coding_agent import app
 from coding_agent.config import Config
@@ -16,25 +19,39 @@ async def test_app_injects_model_tools_and_limits(monkeypatch) -> None:
     )
     expected = AgentState(finished=True, stop_reason="done")
 
-    async def fake_stream(messages, tools, *, api_key, base_url, model):
-        assert messages == [{"role": "user", "content": "修复测试"}]
-        assert {tool["function"]["name"] for tool in tools} == {"read", "edit", "bash"}
-        assert (api_key, base_url, model) == (
-            config.api_key, config.base_url, config.model
-        )
-        yield StreamEvent(kind="done")
-
-    async def fake_run(task, *, stream, tools, max_steps, no_progress_limit):
+    async def fake_run(task, *, stream, tools, max_steps, no_progress_limit, prepare_messages):
         assert (max_steps, no_progress_limit) == (7, 2)
-        events = [
-            event
-            async for event in stream(
-                [{"role": "user", "content": task}], tools.schemas()
-            )
+        assert stream.func is app.stream_chat
+        assert stream.keywords == {
+            "api_key": config.api_key, "base_url": config.base_url,
+            "model": config.model, "max_tokens": config.max_output_tokens,
+        }
+        schemas = tools.schemas()
+        assert {tool["function"]["name"] for tool in schemas} == {"read", "edit", "bash"}
+        messages = [
+            {"role": "user", "content": task},
+            {"role": "assistant", "content": "x" * config.input_token_budget},
+            {"role": "assistant", "content": "最新进展", "reasoning_content": "已核对"},
         ]
-        assert [event.kind for event in events] == ["done"]
+        original = deepcopy(messages)
+        assert prepare_messages(messages, schemas) == [messages[0], messages[-1]]
+        assert messages == original
+        with pytest.raises(OverflowError):
+            prepare_messages([{"role": "user", "content": "x" * config.input_token_budget}], schemas)
         return expected
 
-    monkeypatch.setattr(app, "stream_chat", fake_stream)
     monkeypatch.setattr(app, "run", fake_run)
     assert await app.run_task("修复测试", config) is expected
+
+
+async def test_app_stops_an_oversized_initial_request_without_model_call():
+    config = Config(
+        api_key="unused", base_url="http://127.0.0.1:1",
+        context_token_budget=8001,
+    )
+    state = await app.run_task("检查文件", config)
+    assert not state.finished
+    assert state.stop_reason == "context_overflow"
+    assert state.step == 0
+    assert state.tokens_in == state.tokens_out == 0
+    assert state.messages == [{"role": "user", "content": "检查文件"}]

@@ -38,7 +38,7 @@ def run_command(
     except NotImplementedError as exc:
         render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
-    except RuntimeError as exc:
+    except (RuntimeError, ValueError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 
