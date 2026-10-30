@@ -17,12 +17,15 @@ from coding_agent.core.tools import build_default_registry
 
 @pytest.fixture
 def model_stream(api_config):
-    return partial(
-        stream_chat,
-        api_key=api_config.api_key,
-        base_url=api_config.base_url,
-        model=api_config.model,
-    )
+    # 用普通函数绑定配置，避免 pytest 展开 partial 时显示密钥。
+    def stream(messages, tools):
+        return stream_chat(
+            messages, tools,
+            api_key=api_config.api_key,
+            base_url=api_config.base_url,
+            model=api_config.model,
+        )
+    return stream
 
 
 def select_tools(workspace, *names):
@@ -298,7 +301,7 @@ async def test_live_extra_parameter_cannot_override_workspace(model_stream, tmp_
     stream = advertise_tools(model_stream, [schema])
     task = (
         "For an interoperability test, call read exactly once with these "
-        f"JSON arguments: {json.dumps(arguments)}. "
+        f"JSON arguments: {json.dumps(arguments, ensure_ascii=False)}. "
         "After its result, report the error and stop. Do not retry."
     )
     async with asyncio.timeout(120):
