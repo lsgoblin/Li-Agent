@@ -3,6 +3,8 @@
 import asyncio
 from copy import deepcopy
 
+import pytest
+
 from agent_ai.deepseek import stream_chat
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
@@ -16,7 +18,10 @@ def read_registry(workspace):
     return registry
 
 
-async def test_live_truncated_requests_continue_without_losing_full_history(api_config, tmp_path):
+@pytest.mark.parametrize("async_prepare", [False, True])
+async def test_live_truncated_requests_continue_without_losing_full_history(
+    api_config, tmp_path, async_prepare,
+):
     (tmp_path / "note.txt").write_text("unchanged", encoding="utf-8")
     registry = read_registry(tmp_path)
     views = []
@@ -42,6 +47,10 @@ async def test_live_truncated_requests_continue_without_losing_full_history(api_
         views.append((original, deepcopy(sent)))
         return sent
 
+    async def prepare_async(messages, schemas):
+        await asyncio.sleep(0)
+        return prepare(messages, schemas)
+
     def stream(messages, schemas):
         requests.append(deepcopy(messages))
         return stream_chat(
@@ -52,7 +61,8 @@ async def test_live_truncated_requests_continue_without_losing_full_history(api_
     async with asyncio.timeout(120):
         state = await run(
             task, stream=stream, tools=registry,
-            max_steps=3, no_progress_limit=10, prepare_messages=prepare,
+            max_steps=3, no_progress_limit=10,
+            prepare_messages=prepare_async if async_prepare else prepare,
         )
 
     assert state.stop_reason == "max_steps"

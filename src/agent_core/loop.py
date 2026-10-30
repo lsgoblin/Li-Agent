@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from inspect import isawaitable
 from typing import Any
 
 from agent_ai.types import StreamEvent
@@ -17,7 +18,7 @@ StreamFn = Callable[
 
 PrepareMessagesFn = Callable[
     [list[dict[str, Any]], list[dict[str, Any]]],
-    list[dict[str, Any]],
+    list[dict[str, Any]] | Awaitable[list[dict[str, Any]]],
 ]
 
 async def run(
@@ -47,6 +48,8 @@ async def run(
                 if prepare_messages is not None
                 else state.messages
             )
+            if isawaitable(model_messages):
+                model_messages = await model_messages
         except OverflowError:
             state.stop_reason = "context_overflow"
             return state
