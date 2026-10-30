@@ -15,6 +15,10 @@ StreamFn = Callable[
     [list[dict[str, Any]], list[dict[str, Any]]], AsyncIterator[StreamEvent]
 ]
 
+PrepareMessagesFn = Callable[
+    [list[dict[str, Any]], list[dict[str, Any]]],
+    list[dict[str, Any]],
+]
 
 async def run(
     task: str,
@@ -23,6 +27,7 @@ async def run(
     tools: ToolRegistry,
     max_steps: int = 40,
     no_progress_limit: int = 3,
+    prepare_messages: PrepareMessagesFn | None = None,
 ) -> AgentState:
     """每步调用一次模型；仅在完整响应结束后执行工具。"""
     if not isinstance(task, str) or not task.strip():
@@ -36,6 +41,16 @@ async def run(
     schemas = tools.schemas()
 
     for step in range(1, max_steps + 1):
+        try:
+            model_messages = (
+                prepare_messages(state.messages, schemas)
+                if prepare_messages is not None
+                else state.messages
+            )
+        except OverflowError:
+            state.stop_reason = "context_overflow"
+            return state
+
         state.step = step
         text: list[str] = []
         reasoning: list[str] = []
@@ -45,7 +60,7 @@ async def run(
         invalid = False
 
         try:
-            async for event in stream(state.messages, schemas):
+            async for event in stream(model_messages, schemas):
                 if saw_done:
                     invalid = True
                     continue
