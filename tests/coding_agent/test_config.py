@@ -16,6 +16,7 @@ def test_config_defaults() -> None:
     assert config.max_output_tokens == config.context_safety_margin == 4_000
     assert config.input_token_budget == 32_000
     assert config.api_key not in repr(config)
+    assert config.use_summary is True
 
 
 def test_config_requires_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
@@ -74,3 +75,21 @@ def test_config_rejects_non_integer_environment_budget(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "not-an-integer")
     with pytest.raises(ValueError):
         Config.from_env()
+
+
+@pytest.mark.parametrize("value,enabled", [("true", True), (" FALSE ", False)])
+def test_config_reads_summary_switch(monkeypatch, tmp_path, value, enabled):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_USE_SUMMARY", value)
+    assert Config.from_env().use_summary is enabled
+
+
+def test_config_rejects_invalid_summary_switch(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_USE_SUMMARY", "maybe")
+    with pytest.raises(ValueError, match="AGENT_USE_SUMMARY"):
+        Config.from_env()
+    with pytest.raises(ValueError, match="use_summary"):
+        Config(api_key="test-key", use_summary=1)

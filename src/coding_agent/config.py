@@ -39,8 +39,11 @@ class Config:
     context_token_budget: int = 40_000
     max_output_tokens: int = 4_000
     context_safety_margin: int = 4_000
+    use_summary: bool = True
 
     def __post_init__(self) -> None:
+        if type(self.use_summary) is not bool:
+            raise ValueError("use_summary 必须是布尔值。")
         for name in (
             "context_token_budget",
             "max_output_tokens",
@@ -75,6 +78,12 @@ class Config:
                 "缺少 DEEPSEEK_API_KEY。把 .env.example 复制成 .env 并填好 key。"
             )
 
+        summary_switch = os.environ.get(
+            "AGENT_USE_SUMMARY", "true"
+        ).strip().lower()
+        if summary_switch not in ("true", "false"):
+            raise ValueError("AGENT_USE_SUMMARY 必须是 true 或 false。")
+
         return cls(
             api_key=api_key,
             base_url=os.environ.get(
@@ -93,4 +102,5 @@ class Config:
             context_safety_margin=int(
                 os.environ.get("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
             ),
+            use_summary=summary_switch == "true",
         )

@@ -16,6 +16,10 @@ class AgentState:
     recent_actions: list[str] = field(default_factory=list)
     finished: bool = False
     stop_reason: str = ""
+    summary: str = ""
+    summary_until: int = 0
+    summary_error: str = ""
+    session_id: str = ""
 
     def record_action(self, signature: str, limit: int) -> bool:
         """记录一次动作签名，返回是否已构成“无进展”。"""

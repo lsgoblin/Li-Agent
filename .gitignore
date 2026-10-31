@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .env
 .pytest_cache/
+.agent-sessions/
 .ruff_cache/
 *.log
 dist/

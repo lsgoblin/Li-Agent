@@ -16,6 +16,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch) -> None:
         model="test-model",
         max_steps=7,
         no_progress_limit=2,
+        use_summary=False,
     )
     expected = AgentState(finished=True, stop_reason="done")
 
@@ -34,10 +35,10 @@ async def test_app_injects_model_tools_and_limits(monkeypatch) -> None:
             {"role": "assistant", "content": "最新进展", "reasoning_content": "已核对"},
         ]
         original = deepcopy(messages)
-        assert prepare_messages(messages, schemas) == [messages[0], messages[-1]]
+        assert await prepare_messages(messages, schemas) == [messages[0], messages[-1]]
         assert messages == original
         with pytest.raises(OverflowError):
-            prepare_messages([{"role": "user", "content": "x" * config.input_token_budget}], schemas)
+            await prepare_messages([{"role": "user", "content": "x" * config.input_token_budget}], schemas)
         return expected
 
     monkeypatch.setattr(app, "run", fake_run)

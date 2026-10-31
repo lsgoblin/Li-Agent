@@ -139,9 +139,13 @@ async def test_live_summary_cancellation_propagates_and_closes_the_model(api_con
     running = asyncio.create_task(context.summarize(
         archive(), context.CompactPolicy(), stream=stream,
     ))
+    waiting = asyncio.create_task(started.wait())
     try:
         async with asyncio.timeout(90):
-            await started.wait()
+            await asyncio.wait({running, waiting}, return_when=asyncio.FIRST_COMPLETED)
+            if running.done():
+                await running
+                pytest.fail("真实摘要流提前结束，未进入取消验收窗口。")
             running.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await running
@@ -149,7 +153,5 @@ async def test_live_summary_cancellation_propagates_and_closes_the_model(api_con
         assert resources["response"].response.is_closed
     finally:
         running.cancel()
-        try:
-            await running
-        except asyncio.CancelledError:
-            pass
+        waiting.cancel()
+        await asyncio.gather(running, waiting, return_exceptions=True)
