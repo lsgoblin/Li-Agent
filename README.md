@@ -20,7 +20,7 @@ coding_agent -> agent_core -> agent_ai
 ```
 
 `coding_agent` 组装具体模型与工具，`agent_core` 通过注入的模型流和工具接口运行。
-完整目录、模块边界与后续扩展位置见 [架构说明](docs/architecture.md)。
+文档入口见 [文档导航](docs/README.md)，完整目录和模块边界见 [架构说明](docs/design/architecture.md)，产品范围见 [功能清单](docs/product/features.md)。
 
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
@@ -89,7 +89,7 @@ uv run python -m evals.runner --list
 uv run python -m evals.runner --only 001-sum-off-by-one
 ```
 
-runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执行独立验证命令。通过率、全部任务的平均步数与输入/输出 token、失败证据保存在 `evals/results/run-*/summary.json`，每条还保留工作区和会话；重复执行重新复制原件。默认组保留一条求和修复任务；另有 [Aider Polyglot Python 选定子集](evals/tasks/aider-python/README.md)，可用 `--tasks evals/tasks/aider-python` 运行 5 条公开任务。首轮结果和产品问题见 [公开子集报告](docs/day4-public-eval.md)。字段、固定统计口径和退出码见 [评测任务说明](evals/tasks/README.md)。
+runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执行独立验证命令。通过率、全部任务的平均步数与输入/输出 token、失败证据保存在 `evals/results/run-*/summary.json`，每条还保留工作区和会话；重复执行重新复制原件。默认组保留一条求和修复任务；另有 [Aider Polyglot Python 选定子集](evals/tasks/aider-python/README.md)，可用 `--tasks evals/tasks/aider-python` 运行 5 条公开任务。首轮结果和产品问题见 [公开子集报告](docs/reports/day4-public-eval.md)。字段、固定统计口径和退出码见 [评测任务说明](evals/tasks/README.md)。
 
 ## 实现顺序
 
@@ -97,8 +97,8 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 最终正文输出，以及 token 统计、步数限制与无进展检测；实时流式展示后续接入。
-5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/day3.md)。
-6. Day 4 已实现最小可复跑评测闭环与求和 fixture，输出结构化结果和汇总；后续再扩充小功能与跨文件任务。验收记录见 [Day 4](docs/day4.md)。
+5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/day3.md)。
+6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/day4.md)；后续按 [Pi 产品复刻路线](docs/product/roadmap.md) 推进交互式产品能力。
 
 新建、列出、查看和恢复会话已有命令入口；终端连续追问和交互式会话切换尚待设计。
 

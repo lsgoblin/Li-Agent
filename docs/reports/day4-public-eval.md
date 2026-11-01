@@ -5,7 +5,7 @@
 ## 来源与运行条件
 
 - 题目来自 [Aider-AI/polyglot-benchmark](https://github.com/Aider-AI/polyglot-benchmark)，固定提交 `7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f`；原始来源为 Exercism Python，保留 MIT 许可、作者与贡献者信息。
-- 从该版本的 34 条 Python 题中，按文本边界、输入校验、解析、数据结构和状态更新五个方向，运行前选定 5 条。原始骨架、测试、题面和补充说明原样保留，不导入参考答案。来源路径与 LF 归一化 SHA-256 见 [manifest](../evals/tasks/aider-python/manifest.json)。
+- 从该版本的 34 条 Python 题中，按文本边界、输入校验、解析、数据结构和状态更新五个方向，运行前选定 5 条。原始骨架、测试、题面和补充说明原样保留，不导入参考答案。来源路径与 LF 归一化 SHA-256 见 [manifest](../../evals/tasks/aider-python/manifest.json)。
 - 这是 **5 条选定子集的单次运行结果**，使用本项目 Agent；不是完整 225 题成绩，也不是 Aider 官方协议下的成绩。原始测试供 Agent 阅读，不是隐藏测试。
 - Agent 运行时基于提交 `2093199`，本轮只新增公开题、独立验证脚本及 runner 的 `{eval_root}` 路径替换，不修改 `src/`。
 - 模型 `deepseek-flash`，使用真实 API；每条最多 20 步、300 秒，验证最多 30 秒。当前应用默认总预算 40,000、输出上限 4,000、安全余量 4,000、输入粗估预算 32,000，摘要开启。运行配置另见本机证据目录中的 `run-config.json`。
