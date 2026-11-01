@@ -8,6 +8,8 @@ console = Console()
 
 
 def render_state(state: AgentState) -> None:
+    if state.session_id:
+        console.print(f"session_id={state.session_id}", markup=False)
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
     console.print(f"tokens in={state.tokens_in} out={state.tokens_out}")
 
@@ -28,5 +30,5 @@ def render_not_implemented(exc: NotImplementedError) -> None:
     console.print("先实现 src/agent_core/loop.py 的最小闭环，见 README 的实现顺序。")
 
 
-def render_error(exc: RuntimeError) -> None:
-    console.print(f"[red]{exc}[/red]")
+def render_error(exc: Exception) -> None:
+    console.print(str(exc), style="red", markup=False, highlight=False, emoji=False)

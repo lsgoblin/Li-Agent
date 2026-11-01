@@ -1,8 +1,9 @@
-"""保存和加载完整状态快照；自动保存与恢复入口后续接入。"""
+"""完整快照、工具执行前日志与进程锁。"""
 
 from __future__ import annotations
 
 from dataclasses import asdict, fields
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,10 @@ from uuid import uuid4
 from agent_core.state import AgentState
 
 from .context import group_messages
+
+
+class UncertainSessionError(RuntimeError):
+    """工具可能已执行但尚未保存结果，禁止自动重放。"""
 
 
 class SessionStore:
@@ -45,6 +50,8 @@ class SessionStore:
                 raise ValueError(f"无效的状态字段：{name}。")
         if type(state.finished) is not bool:
             raise ValueError("finished 必须是布尔值。")
+        if state.finished != (state.stop_reason == "done"):
+            raise ValueError("完成标记与停止原因不一致。")
         if (
             not isinstance(state.recent_actions, list)
             or any(not isinstance(item, str) for item in state.recent_actions)
@@ -91,7 +98,43 @@ class SessionStore:
         ):
             raise ValueError("快照的步数、用量或完整历史发生倒退。")
 
-    def _read(self, session_id: str) -> tuple[AgentState, int]:
+    @staticmethod
+    def _completes(old: AgentState, new: AgentState, pending: dict[str, Any]) -> None:
+        index = len(old.messages)
+        if (
+            new.step < pending["step"] or len(new.messages) <= index
+            or new.messages[index] != pending["assistant"]
+            or new.tokens_in < pending["tokens_in"] or new.tokens_out < pending["tokens_out"]
+        ):
+            raise UncertainSessionError("完整快照缺少待完成工具请求及其结果。")
+
+    @staticmethod
+    def _pending(data: Any, state: AgentState) -> dict[str, Any]:
+        if not isinstance(data, dict) or set(data) != {"step", "assistant", "tokens_in", "tokens_out"}:
+            raise ValueError("无效的工具执行前记录。")
+        if type(data["step"]) is not int or data["step"] <= state.step:
+            raise ValueError("无效的待完成工具步数。")
+        for name in ("tokens_in", "tokens_out"):
+            if type(data[name]) is not int or data[name] < getattr(state, name):
+                raise ValueError("待完成工具记录的用量无效。")
+        assistant = data["assistant"]
+        calls = assistant.get("tool_calls") if isinstance(assistant, dict) else None
+        if not isinstance(assistant, dict) or assistant.get("role") != "assistant" or not isinstance(calls, list) or not calls:
+            raise ValueError("待完成记录缺少工具请求。")
+        ids = set()
+        for call in calls:
+            call_id = call.get("id") if isinstance(call, dict) else None
+            function = call.get("function") if isinstance(call, dict) else None
+            if (
+                not isinstance(call_id, str) or not call_id or call_id in ids
+                or not isinstance(function, dict) or not isinstance(function.get("name"), str)
+                or not function["name"] or not isinstance(function.get("arguments"), str)
+            ):
+                raise ValueError("待完成记录的工具调用无效。")
+            ids.add(call_id)
+        return data
+
+    def _read(self, session_id: str) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
         records = []
         valid_end = 0
         for line in self._path(session_id).read_bytes().splitlines(keepends=True):
@@ -104,7 +147,7 @@ class SessionStore:
         header = records[0]
         if (
             type(header.get("version")) is not int
-            or header["version"] != 1
+            or header["version"] not in (1, 2)
             or header.get("session_id") != session_id
             or not isinstance(header.get("task"), str)
             or not header["task"].strip()
@@ -112,23 +155,41 @@ class SessionStore:
             raise ValueError("会话头记录无效或版本不受支持。")
 
         task = header["task"]
+        if "workspace" in header and (
+            not isinstance(header["workspace"], str) or not Path(header["workspace"]).is_absolute()
+        ):
+            raise ValueError("会话工作区必须是绝对路径。")
         state = AgentState(
             messages=[{"role": "user", "content": task}], session_id=session_id,
         )
+        pending = None
         for record in records[1:]:
-            if not isinstance(record, dict) or set(record) != {"state"}:
+            if not isinstance(record, dict):
                 raise ValueError("无效的会话记录。")
-            next_state = self._state(record["state"], task, session_id)
-            self._extends(state, next_state)
-            state = next_state
-        return state, valid_end
+            if set(record) == {"pending"}:
+                if header["version"] != 2:
+                    raise ValueError("旧版会话不支持工具执行前记录。")
+                if pending is not None or state.finished:
+                    raise ValueError("工具执行前记录顺序无效。")
+                pending = self._pending(record["pending"], state)
+            elif set(record) == {"state"}:
+                next_state = self._state(record["state"], task, session_id)
+                self._extends(state, next_state)
+                if pending is not None:
+                    self._completes(state, next_state, pending)
+                state, pending = next_state, None
+            else:
+                raise ValueError("无效的会话记录。")
+        return state, valid_end, header, pending
 
-    def new_session(self, task: str) -> str:
+    def new_session(self, task: str, *, workspace: str | Path | None = None) -> str:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         self.root.mkdir(parents=True, exist_ok=True)
         session_id = uuid4().hex
-        header = {"version": 1, "session_id": session_id, "task": task}
+        header = {"version": 2, "session_id": session_id, "task": task}
+        if workspace is not None:
+            header["workspace"] = str(Path(workspace).resolve())
         data = (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8")
         with self._path(session_id).open("xb") as file:
             file.write(data)
@@ -137,12 +198,33 @@ class SessionStore:
         return session_id
 
     def append_step(self, session_id: str, state: AgentState) -> None:
-        old, valid_end = self._read(session_id)
+        old, valid_end, _, pending = self._read(session_id)
         task = old.messages[0]["content"]
         checked = self._state(asdict(state), task, session_id)
         self._extends(old, checked)
+        if pending is not None:
+            self._completes(old, checked, pending)
+        self._append_record(session_id, valid_end, {"state": asdict(checked)})
+
+    def begin_tools(self, session_id: str, state: AgentState) -> None:
+        old, valid_end, header, pending = self._read(session_id)
+        if header["version"] != 2:
+            raise ValueError("旧版会话仅支持快照读取，不支持自动工具恢复。")
+        if old.finished:
+            raise ValueError("已完成的会话不能开始新的工具批次。")
+        if pending is not None:
+            raise UncertainSessionError("上一批工具状态不确定，禁止自动执行。")
+        if not state.messages or state.messages[:-1] != old.messages:
+            raise ValueError("工具执行前历史与上次快照不一致。")
+        data = self._pending({
+            "step": state.step, "assistant": state.messages[-1],
+            "tokens_in": state.tokens_in, "tokens_out": state.tokens_out,
+        }, old)
+        self._append_record(session_id, valid_end, {"pending": data})
+
+    def _append_record(self, session_id: str, valid_end: int, record: dict[str, Any]) -> None:
         data = (
-            json.dumps({"state": asdict(checked)}, ensure_ascii=False) + "\n"
+            json.dumps(record, ensure_ascii=False) + "\n"
         ).encode("utf-8")
         # ponytail: 单进程完整快照；多进程加锁，长会话再做增量。
         with self._path(session_id).open("r+b") as file:
@@ -152,8 +234,53 @@ class SessionStore:
             file.flush()
             os.fsync(file.fileno())
 
-    def load(self, session_id: str) -> AgentState:
-        return self._read(session_id)[0]
+    def load(self, session_id: str, *, allow_pending: bool = False) -> AgentState:
+        state, _, _, pending = self._read(session_id)
+        if pending is not None:
+            if not allow_pending:
+                raise UncertainSessionError(
+                    f"第 {pending['step']} 步工具可能已执行但结果未落盘；请先人工核对，禁止自动重放。"
+                )
+            state.finished = False
+            state.stop_reason = "interrupted_tools"
+        return state
+
+    def workspace(self, session_id: str) -> str | None:
+        return self._read(session_id)[2].get("workspace")
+
+    def pending(self, session_id: str) -> dict[str, Any] | None:
+        return self._read(session_id)[3]
+
+    @contextmanager
+    def claim(self, session_id: str):
+        path = self._path(session_id)
+        if not path.is_file():
+            raise FileNotFoundError(f"会话不存在：{session_id}")
+        lock_path = path.with_suffix(".lock")
+        if not lock_path.resolve().is_relative_to(self.root):
+            raise ValueError("锁文件路径超出存储目录。")
+        with lock_path.open("a+b") as lock:
+            if lock.seek(0, os.SEEK_END) == 0:
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as exc:
+                raise RuntimeError("会话正在另一个进程中运行。") from exc
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                if os.name == "nt":
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def list_sessions(self) -> list[str]:
         return sorted(

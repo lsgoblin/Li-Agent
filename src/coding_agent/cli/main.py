@@ -11,10 +11,11 @@ from dataclasses import replace
 
 import typer
 
-from coding_agent.app import run_task
+from coding_agent.app import resume_task, run_task
 from coding_agent.config import Config
+from coding_agent.core.session import SessionStore
 
-from .render import render_error, render_not_implemented, render_state
+from .render import console, render_error, render_not_implemented, render_state
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
 
@@ -28,22 +29,87 @@ def commands() -> None:
 def run_command(
     task: str = typer.Argument(..., help="要 agent 完成的任务"),
     workspace: str = typer.Option(".", "--workspace", "-w", help="agent 的工作目录"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="单次会话的总请求步数上限"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
 ) -> None:
     """执行一个任务。"""
     try:
         config = Config.from_env()
         if workspace != ".":
             config = replace(config, workspace=workspace)
+        if max_steps is not None:
+            config = replace(config, max_steps=max_steps)
+        if sessions_dir is not None:
+            config = replace(config, session_dir=sessions_dir)
         state = asyncio.run(run_task(task, config))
     except NotImplementedError as exc:
         render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
-    except (RuntimeError, ValueError) as exc:
+    except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 
     render_state(state)
     raise typer.Exit(code=0 if state.finished else 1)
+
+
+@app.command("resume")
+def resume_command(
+    session_id: str,
+    max_steps: int | None = typer.Option(None, "--max-steps", help="累计总步数上限，需大于已用步数"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """使用会话保存的任务和工作区继续执行。"""
+    try:
+        config = Config.from_env()
+        if max_steps is not None:
+            config = replace(config, max_steps=max_steps)
+        if sessions_dir is not None:
+            config = replace(config, session_dir=sessions_dir)
+        state = asyncio.run(resume_task(session_id, config))
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    render_state(state)
+    raise typer.Exit(code=0 if state.finished else 1)
+
+
+@app.command("sessions")
+def sessions_command(sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+    """列出本地会话，不需要 API key。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        ids = store.list_sessions()
+        if not ids:
+            console.print("暂无会话。")
+        for session_id in ids:
+            try:
+                state = store.load(session_id, allow_pending=True)
+                console.print(f"{session_id} steps={state.step} stop_reason={state.stop_reason or 'ready'}", markup=False)
+            except (RuntimeError, ValueError, OSError):
+                console.print(f"{session_id} unreadable", markup=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("show")
+def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+    """查看快照状态与未完成工具批次，不请求模型。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        state = store.load(session_id, allow_pending=True)
+        console.print(f"workspace={store.workspace(session_id) or 'unknown'}", markup=False)
+        render_state(state)
+        pending = store.pending(session_id)
+        if pending:
+            names = [call["function"]["name"] for call in pending["assistant"]["tool_calls"]]
+            console.print(f"pending_step={pending['step']} tools={','.join(names)}；需人工核对，禁止自动重放。", markup=False)
+        if state.summary:
+            console.print("summary:", state.summary, markup=False, highlight=False, emoji=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
 
 
 def main() -> None:

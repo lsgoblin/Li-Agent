@@ -2,7 +2,7 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止，以及保留完整历史的上下文截断和自动摘要。会话保存、加载 API 已实现，逐步自动保存、恢复入口与评测执行仍待实现。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。评测执行、人工审批交互与实时流式展示留待后续。
 
 read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
@@ -58,7 +58,21 @@ uv run --extra dev pytest -q
 ```
 
 `uv sync --extra dev` 会将三个源码包以可编辑模式安装，并安装测试依赖。
-`run` 已接通最小主循环。CLI 展示停止原因、步数和 token 统计，正常结束时再输出最后一条 assistant 正文；正文按纯文本显示，保留 Rich 标记和 emoji 写法，不展示 reasoning 或中间工具消息。实时流式渲染后续接入。模型正常结束时退出码为 0，运行未完成时为 1；配置缺失等已捕获错误返回 2。模型正常结束不代表修改已经通过测试，仍需检查任务结果。
+`run` 默认创建会话并打印 session_id，展示停止原因、累计步数和 token 统计，正常结束时再输出最后一条 assistant 正文；正文按纯文本显示，保留 Rich 标记和 emoji 写法，不展示 reasoning 或中间工具消息。实时流式渲染后续接入。模型正常结束时退出码为 0，运行未完成时为 1；配置、存储、锁冲突或恢复拒绝等已捕获错误返回 2。模型正常结束不代表修改已经通过测试，仍需检查任务结果。
+
+会话默认保存到启动目录的 `.agent-sessions/`，可通过 `AGENT_SESSION_DIR` 或 `--sessions-dir` 指定。以下命令中的 SESSION_ID 使用 run 输出的实际 ID：
+
+```powershell
+uv run coding-agent run "修改并验证代码" --workspace . --max-steps 10
+uv run coding-agent sessions
+uv run coding-agent show SESSION_ID
+uv run coding-agent resume SESSION_ID --max-steps 40
+# 自定义存储目录时，各命令均可传 --sessions-dir D:\agent-sessions
+```
+
+`--max-steps` 是累计总请求步数上限，恢复不会将已保存步数归零。resume 使用保存的原始任务和绝对工作区，保留完整消息、用量、近期动作及已成功生成的摘要；摘要已报告费用不会重复计入。已完成的会话直接展示保存结果，不再请求模型。sessions 和 show 无需 API key，也不请求模型。
+
+工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
 
 应用默认在每次模型请求前检查上下文，按完整消息组删除最旧的可删内容，保留全部 system、初始任务和最新组及对应 reasoning。完整历史留在状态中；固定内容仍超预算时以 `context_overflow` 停止，不发送下一次请求，也不增加请求步数。
 
@@ -74,10 +88,10 @@ uv run --extra dev pytest -q
 2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 最终正文输出，以及 token 统计、步数限制与无进展检测；实时流式展示后续接入。
-5. 已接入上下文预算、完整消息组截断、自动摘要及缓存，并实现 JSONL 会话保存、加载和完整性校验；接下来接入逐步保存、恢复与 CLI。阶段记录见 [Day 3](docs/day3.md)。
+5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/day3.md)。
 6. 补齐 `evals/fixtures/`，实现 runner 并记录可复跑的评测结果。
 
-新建、列出和恢复会话已有接口规划；终端连续追问和会话切换的交互入口尚待设计。
+新建、列出、查看和恢复会话已有命令入口；终端连续追问和交互式会话切换尚待设计。
 
 ## 验收线
 

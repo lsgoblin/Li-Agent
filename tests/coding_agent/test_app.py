@@ -9,7 +9,7 @@ from coding_agent import app
 from coding_agent.config import Config
 
 
-async def test_app_injects_model_tools_and_limits(monkeypatch) -> None:
+async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None:
     config = Config(
         api_key="test-key",
         base_url="https://example.invalid",
@@ -17,10 +17,15 @@ async def test_app_injects_model_tools_and_limits(monkeypatch) -> None:
         max_steps=7,
         no_progress_limit=2,
         use_summary=False,
+        session_dir=str(tmp_path / "sessions"),
     )
     expected = AgentState(finished=True, stop_reason="done")
 
-    async def fake_run(task, *, stream, tools, max_steps, no_progress_limit, prepare_messages):
+    async def fake_run(task, *, stream, tools, max_steps, no_progress_limit, prepare_messages,
+                       initial_state, on_checkpoint, before_tools):
+        assert initial_state.messages == [{"role": "user", "content": task}]
+        assert initial_state.session_id
+        assert callable(on_checkpoint) and callable(before_tools)
         assert (max_steps, no_progress_limit) == (7, 2)
         assert stream.func is app.stream_chat
         assert stream.keywords == {
@@ -45,10 +50,11 @@ async def test_app_injects_model_tools_and_limits(monkeypatch) -> None:
     assert await app.run_task("修复测试", config) is expected
 
 
-async def test_app_stops_an_oversized_initial_request_without_model_call():
+async def test_app_stops_an_oversized_initial_request_without_model_call(tmp_path):
     config = Config(
         api_key="unused", base_url="http://127.0.0.1:1",
         context_token_budget=8001,
+        session_dir=str(tmp_path / "sessions"),
     )
     state = await app.run_task("检查文件", config)
     assert not state.finished

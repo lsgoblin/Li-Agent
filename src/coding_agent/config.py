@@ -35,6 +35,7 @@ class Config:
     no_progress_limit: int = 3
     # read/edit 的工作区根目录，也是 bash 的初始目录。
     workspace: str = "."
+    session_dir: str = ".agent-sessions"
 
     context_token_budget: int = 40_000
     max_output_tokens: int = 4_000
@@ -42,9 +43,13 @@ class Config:
     use_summary: bool = True
 
     def __post_init__(self) -> None:
+        if not isinstance(self.session_dir, str) or not self.session_dir.strip():
+            raise ValueError("session_dir 必须是非空路径。")
         if type(self.use_summary) is not bool:
             raise ValueError("use_summary 必须是布尔值。")
         for name in (
+            "max_steps",
+            "no_progress_limit",
             "context_token_budget",
             "max_output_tokens",
             "context_safety_margin",
@@ -70,6 +75,14 @@ class Config:
         )
 
     @classmethod
+    def session_dir_from_env(cls) -> str:
+        load_dotenv()
+        directory = os.environ.get("AGENT_SESSION_DIR", ".agent-sessions").strip()
+        if not directory:
+            raise ValueError("AGENT_SESSION_DIR 必须是非空路径。")
+        return directory
+
+    @classmethod
     def from_env(cls) -> "Config":
         load_dotenv()
         api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
@@ -93,6 +106,7 @@ class Config:
                 "DEEPSEEK_MODEL", DEFAULT_MODEL
             ).strip(),
             workspace=os.environ.get("AGENT_WORKSPACE", ".").strip(),
+            session_dir=cls.session_dir_from_env(),
             context_token_budget=int(
                 os.environ.get("AGENT_CONTEXT_TOKEN_BUDGET", "40000")
             ),

@@ -155,7 +155,7 @@ def test_rejects_unsupported_session_version(tmp_path):
     session_id = store.new_session("检查文件")
     path = tmp_path / f"{session_id}.jsonl"
     header = json.loads(path.read_text(encoding="utf-8"))
-    header["version"] = 2
+    header["version"] = 99
     path.write_text(json.dumps(header) + "\n", encoding="utf-8")
     with pytest.raises(ValueError, match="版本"):
         store.load(session_id)

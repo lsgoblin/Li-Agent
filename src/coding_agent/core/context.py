@@ -343,3 +343,11 @@ class SummaryContext:
         state.tokens_in += self.usage.prompt_tokens
         state.tokens_out += self.usage.completion_tokens
         self.usage = Usage()
+
+    def restore(self, state: AgentState) -> None:
+        """复用已保存摘要，不将旧摘要费用再次计入。"""
+        self.summary = state.summary
+        self.summary_until = state.summary_until
+        self.error = state.summary_error
+        self._attempted_until = state.summary_until
+        self.usage = Usage()
