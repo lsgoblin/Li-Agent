@@ -173,8 +173,9 @@ async def run_task(
 
         # 即使 Agent 提前停止，也保留独立验证的结果；不能靠最终正文判通过。
         phase = "verify"
+        command = task.verify_command.replace("{eval_root}", str(EVAL_ROOT))
         verification = await execute_command(
-            task.verify_command, task.verify_timeout_sec, workspace_root=str(workspace),
+            command, task.verify_timeout_sec, workspace_root=str(workspace),
         )
         result.extra["verification"] = asdict(verification)
         if not result.failure_kind and not verification.ok:

@@ -1,6 +1,6 @@
 # 评测任务
 
-每条任务一个 yaml，对应 `evals/fixtures/<fixture>` 里的一个小仓库。目前只有一条求和修复任务，用于验证可复跑闭环，不代表通用编程能力基准。
+每条任务一个 yaml，对应 `evals/fixtures/<fixture>` 里的一个小仓库。默认目录有一条求和修复任务，用于验证可复跑闭环；公开题目单独放在 [Aider Polyglot Python 选定子集](aider-python/README.md)，共 5 条，通过 `--tasks evals/tasks/aider-python` 选择，两组不混算。
 
 ## 运行与判定
 

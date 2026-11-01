@@ -1,0 +1,12 @@
+id: aider-python-rest-api
+fixture: aider-python/rest-api
+prompt: Implement the rest-api exercise. Read .docs/instructions.md and any instructions.append.md in
+  .docs for the requirements. Complete the provided Python implementation and preserve its public interface.
+  Run python -m unittest -q rest_api_test to check your work. Do not modify the tests or instructions.
+  Use only the Python standard library. Finish after verifying the implementation.
+verify_command: python -I "{eval_root}/verify_aider.py" rest-api
+max_steps: 20
+timeout_sec: 300
+verify_timeout_sec: 30
+notes: Aider Polyglot Python 选定子集（5/34），非完整基准成绩。能力：JSON 接口、多对象状态和余额更新。来源 https://github.com/Aider-AI/polyglot-benchmark/tree/7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f/python/exercises/practice/rest-api；原始测试
+  9 项；自研 Agent 单次轨迹，不采用 Aider 官方协议。

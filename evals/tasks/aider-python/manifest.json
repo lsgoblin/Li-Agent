@@ -1,0 +1,162 @@
+{
+  "name": "Aider Polyglot Python 选定子集",
+  "upstream": "https://github.com/Aider-AI/polyglot-benchmark",
+  "revision": "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f",
+  "hash_format": "SHA-256 of original bytes with CRLF normalized to LF",
+  "python_pool_size": 34,
+  "selection_policy": "运行前按能力覆盖选定 5 题；不按本 Agent 的运行结果筛选。",
+  "protocol": "自研 Agent 单次轨迹、20 步、300 秒；使用上游原始测试。不是 Aider 官方评测协议。",
+  "license_source": "https://github.com/exercism/python/blob/6105f6d9d3ef66ce3d5c8f529d2882af3d76b706/LICENSE",
+  "tasks": [
+    {
+      "id": "aider-python-transpose",
+      "slug": "transpose",
+      "upstream_path": "python/exercises/practice/transpose",
+      "reason": "不等长文本转置与空白边界",
+      "files": {
+        "transpose.py": "009152d0e004d0e7ec4de2c7aec36bdfbb0c3dd7061553e9494cabeaae7c4797",
+        "transpose_test.py": "7ac879485ac2de3e925a39b0ebe65788543491625b0931bd08b450293e1f681b",
+        ".docs/instructions.md": "4107fc3ed25cb2106df05774f9e6328663bf96777712df14ab5c3090438c6c66"
+      },
+      "test_file": "transpose_test.py",
+      "test_count": 12,
+      "authors": [
+        "nithin-vijayan"
+      ],
+      "contributors": [
+        "behrtam",
+        "cmccandless",
+        "Dog",
+        "dvermd",
+        "Grociu",
+        "ikhadykin",
+        "N-Parsons",
+        "parinporecha",
+        "pheanex",
+        "tqa236"
+      ]
+    },
+    {
+      "id": "aider-python-phone-number",
+      "slug": "phone-number",
+      "upstream_path": "python/exercises/practice/phone-number",
+      "reason": "输入清洗、校验顺序和异常信息",
+      "files": {
+        "phone_number.py": "be4018194beaf2c67df5d95e277d5cf7a7344c03a3c64d283aabcf0a2a0480d7",
+        "phone_number_test.py": "68c6fc5c281f12eb0a0d5f4e9c963e33b5f1a69576cccce2c712bec9788b6c8e",
+        ".docs/instructions.append.md": "c093e2195d15a182ea018a10043a58945b5238d8f1d9a8d10dade09a7c70e5de",
+        ".docs/instructions.md": "ca1e2c1c43454c151e519a2f784439621c243bb2824715c69a8e0904abc473a5"
+      },
+      "test_file": "phone_number_test.py",
+      "test_count": 21,
+      "authors": [],
+      "contributors": [
+        "AnAccountForReportingBugs",
+        "behrtam",
+        "cmccandless",
+        "Dog",
+        "GascaK",
+        "ikhadykin",
+        "jeremystucki",
+        "kytrinyx",
+        "lowks",
+        "N-Parsons",
+        "pheanex",
+        "sjakobi",
+        "Sukhj1nder",
+        "tqa236",
+        "yawpitch"
+      ]
+    },
+    {
+      "id": "aider-python-wordy",
+      "slug": "wordy",
+      "upstream_path": "python/exercises/practice/wordy",
+      "reason": "表达式解析、计算顺序和语法错误",
+      "files": {
+        "wordy.py": "3a8e9cf28b599898ff62c4714ad747b95ec84e8e04034b3dbf14b9f40afe0ee1",
+        "wordy_test.py": "3c8bf5b17e14c8f8953107c0ae9600be0c0d96e578cf442526dbedf0c57889da",
+        ".docs/instructions.append.md": "485af0a0036cda1cf3415813f8a8317472b56de1af6d9a3e591d38a1af015e19",
+        ".docs/instructions.md": "b9e24dd95b27fa04f706e4dd9e5c7f430684b1af13a1cfde34faee705300aeee"
+      },
+      "test_file": "wordy_test.py",
+      "test_count": 25,
+      "authors": [
+        "betegelse"
+      ],
+      "contributors": [
+        "behrtam",
+        "BethanyG",
+        "cmccandless",
+        "Dog",
+        "dvermd",
+        "fluxusfrequency",
+        "fortrieb",
+        "Grociu",
+        "ikhadykin",
+        "jackattack24",
+        "kytrinyx",
+        "N-Parsons",
+        "Nishant23",
+        "parinporecha",
+        "pheanex",
+        "rootulp",
+        "sjakobi",
+        "tqa236",
+        "yawpitch"
+      ]
+    },
+    {
+      "id": "aider-python-simple-linked-list",
+      "slug": "simple-linked-list",
+      "upstream_path": "python/exercises/practice/simple-linked-list",
+      "reason": "多方法对象协议与数据结构状态",
+      "files": {
+        "simple_linked_list.py": "99ae2a714c113f895a899f79728ead86001e0a3c2c8042485bea4279269e0101",
+        "simple_linked_list_test.py": "2ac2c242c2348058a7ce1319b2d8dd653a33f1cc39a7df4d1a6552bdff3b4229",
+        ".docs/instructions.append.md": "487457a2de0c72dbc330020b15d86e664fe6c4d57c218d7660e63261bac1e7f8",
+        ".docs/instructions.md": "ddf0b0d7a6d0a7b39a70a8dac0ae2e5cc4b7d9ad4163f4a103988bb53abeb914",
+        ".docs/introduction.md": "5bbc19ccbd143e879220f07c20986ce4571c485a216c7eba04a3810a997f42c2"
+      },
+      "test_file": "simple_linked_list_test.py",
+      "test_count": 20,
+      "authors": [
+        "cmccandless"
+      ],
+      "contributors": [
+        "Bethanyg",
+        "Dog",
+        "N-Parsons",
+        "rootulp",
+        "tqa236"
+      ]
+    },
+    {
+      "id": "aider-python-rest-api",
+      "slug": "rest-api",
+      "upstream_path": "python/exercises/practice/rest-api",
+      "reason": "JSON 接口、多对象状态和余额更新",
+      "files": {
+        "rest_api.py": "249967634165d5b28853c6b7ce2ff83f384b864c2547bcdaf82f93d00df7575a",
+        "rest_api_test.py": "3fae966db6e7935a9338a72f017f764d36c6cbff6c6f9c812d4fe6d9b49af47e",
+        ".docs/instructions.md": "bcbbaeccabfca6fa8e8958c623f2ac972205c94e69e7b6c61310201a9fd131b2"
+      },
+      "test_file": "rest_api_test.py",
+      "test_count": 9,
+      "authors": [
+        "cmccandless"
+      ],
+      "contributors": [
+        "AnAccountForReportingBugs",
+        "BethanyG",
+        "Dog",
+        "omer-g",
+        "rpalo",
+        "tqa236",
+        "vgerak",
+        "yawpitch"
+      ]
+    }
+  ],
+  "license_sha256": "e52f804e74f0fbd34e8927962319df346166b8194094309a0aee318693df44df"
+}

@@ -89,7 +89,7 @@ uv run python -m evals.runner --list
 uv run python -m evals.runner --only 001-sum-off-by-one
 ```
 
-runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执行独立验证命令。通过率、全部任务的平均步数与输入/输出 token、失败证据保存在 `evals/results/run-*/summary.json`，每条还保留工作区和会话；重复执行重新复制原件。当前只有一条求和修复任务，用于验收闭环。字段、固定统计口径和退出码见 [评测任务说明](evals/tasks/README.md)。
+runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执行独立验证命令。通过率、全部任务的平均步数与输入/输出 token、失败证据保存在 `evals/results/run-*/summary.json`，每条还保留工作区和会话；重复执行重新复制原件。默认组保留一条求和修复任务；另有 [Aider Polyglot Python 选定子集](evals/tasks/aider-python/README.md)，可用 `--tasks evals/tasks/aider-python` 运行 5 条公开任务。首轮结果和产品问题见 [公开子集报告](docs/day4-public-eval.md)。字段、固定统计口径和退出码见 [评测任务说明](evals/tasks/README.md)。
 
 ## 实现顺序
 
