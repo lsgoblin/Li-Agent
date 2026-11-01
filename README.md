@@ -2,7 +2,7 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。评测执行、人工审批交互与实时流式展示留待后续。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；人工审批交互与实时流式展示留待后续。
 
 read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
@@ -82,6 +82,15 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 `tests/ai/test_deepseek.py` 使用真实 DeepSeek API，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `DEEPSEEK_API_KEY` 时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
 
+## 评测
+
+```powershell
+uv run python -m evals.runner --list
+uv run python -m evals.runner --only 001-sum-off-by-one
+```
+
+runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执行独立验证命令。通过率、全部任务的平均步数与输入/输出 token、失败证据保存在 `evals/results/run-*/summary.json`，每条还保留工作区和会话；重复执行重新复制原件。当前只有一条求和修复任务，用于验收闭环。字段、固定统计口径和退出码见 [评测任务说明](evals/tasks/README.md)。
+
 ## 实现顺序
 
 1. 已完成：read、edit、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
@@ -89,7 +98,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 最终正文输出，以及 token 统计、步数限制与无进展检测；实时流式展示后续接入。
 5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/day3.md)。
-6. 补齐 `evals/fixtures/`，实现 runner 并记录可复跑的评测结果。
+6. Day 4 已实现最小可复跑评测闭环与求和 fixture，输出结构化结果和汇总；后续再扩充小功能与跨文件任务。验收记录见 [Day 4](docs/day4.md)。
 
 新建、列出、查看和恢复会话已有命令入口；终端连续追问和交互式会话切换尚待设计。
 

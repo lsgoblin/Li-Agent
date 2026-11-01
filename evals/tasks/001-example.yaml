@@ -2,9 +2,11 @@ id: 001-sum-off-by-one
 fixture: calc
 prompt: |
   tests/test_calc.py 里的 test_sum 是失败的，请把代码修好，让全部测试通过。
-verify_command: python -m pytest -q
+verify_command: >-
+  python -I -c "import runpy; f = runpy.run_path('calc.py')['sum_to']; assert [f(n) for n in (0, 1, 2, 5, 10, 100)] == [0, 1, 3, 15, 55, 5050]"
 max_steps: 20
+timeout_sec: 300
+verify_timeout_sec: 30
 notes: |
   最小闭环任务：单文件、单函数、测试已存在。
-  用途是验证 agent 能完成 read -> edit -> bash 的完整链路，
-  以及工具返回的错误信息是否足够让它自救。
+  验证命令由 runner 持有，独立检查边界值，不能靠删改工作区测试得到通过。
