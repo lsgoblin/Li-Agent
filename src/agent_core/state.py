@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from copy import deepcopy
 from typing import Any
 
 
@@ -20,6 +21,21 @@ class AgentState:
     summary_until: int = 0
     summary_error: str = ""
     session_id: str = ""
+    turn_start_step: int = 0
+
+    def next_turn(self, prompt: str) -> AgentState:
+        """仅在正常完成后追加要求；累计历史与用量保持不变。"""
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("prompt 必须是非空字符串。")
+        if not self.finished or self.stop_reason != "done":
+            raise ValueError(f"仅正常完成的会话可提交新一轮：{self.stop_reason}。")
+        state = deepcopy(self)
+        state.messages.append({"role": "user", "content": prompt})
+        state.finished = False
+        state.stop_reason = ""
+        state.recent_actions = []
+        state.turn_start_step = state.step
+        return state
 
     def record_action(self, signature: str, limit: int) -> bool:
         """记录一次动作签名，返回是否已构成“无进展”。"""

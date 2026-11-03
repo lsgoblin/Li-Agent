@@ -29,7 +29,7 @@ def commands() -> None:
 def run_command(
     task: str = typer.Argument(..., help="要 agent 完成的任务"),
     workspace: str = typer.Option(".", "--workspace", "-w", help="agent 的工作目录"),
-    max_steps: int | None = typer.Option(None, "--max-steps", help="单次会话的总请求步数上限"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
 ) -> None:
     """执行一个任务。"""
@@ -56,7 +56,7 @@ def run_command(
 @app.command("resume")
 def resume_command(
     session_id: str,
-    max_steps: int | None = typer.Option(None, "--max-steps", help="累计总步数上限，需大于已用步数"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限，恢复沿用已用步数"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""

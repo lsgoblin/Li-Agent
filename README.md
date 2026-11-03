@@ -70,7 +70,9 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 # 自定义存储目录时，各命令均可传 --sessions-dir D:\agent-sessions
 ```
 
-`--max-steps` 是累计总请求步数上限，恢复不会将已保存步数归零。resume 使用保存的原始任务和绝对工作区，保留完整消息、用量、近期动作及已成功生成的摘要；摘要已报告费用不会重复计入。已完成的会话直接展示保存结果，不再请求模型。sessions 和 show 无需 API key，也不请求模型。
+`--max-steps` 是本轮请求步数上限，恢复沿用本轮已用步数，不归零；单轮旧会话行为与原来一致。resume 使用保存的原始任务和绝对工作区，保留完整消息、用量、近期动作及已成功生成的摘要；摘要已报告用量不会重复计入。已完成的会话直接展示保存结果，不再请求模型。sessions 和 show 无需 API key，也不请求模型。
+
+应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。当前可用 Python 调用此函数，持续输入的终端入口尚未接入；见 [Day 5 第一小步](docs/history/day5.md)。
 
 工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
 

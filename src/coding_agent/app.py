@@ -87,3 +87,17 @@ async def resume_task(session_id: str, config: Config, *, store: SessionStore | 
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         return await _execute(task, replace(config, workspace=workspace), store, initial)
+
+
+async def submit_turn(session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None) -> AgentState:
+    """重新打开正常完成的会话，保存新要求后执行；不等同于恢复。"""
+    store = store or SessionStore(config.session_dir)
+    with store.claim(session_id):
+        initial = await _disk(store.load, session_id)
+        workspace = await _disk(store.workspace, session_id)
+        if workspace is None or not Path(workspace).is_dir():
+            raise ValueError("会话缺少有效工作区绑定，不能追加要求。")
+        initial = initial.next_turn(prompt)
+        await _disk(store.append_step, session_id, initial)
+        task = next(m["content"] for m in initial.messages if m["role"] == "user")
+        return await _execute(task, replace(config, workspace=workspace), store, initial)

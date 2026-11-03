@@ -51,10 +51,12 @@ async def run(
     state = deepcopy(initial_state) if initial_state is not None else AgentState(
         messages=[{"role": "user", "content": task}]
     )
-    for name in ("step", "tokens_in", "tokens_out"):
+    for name in ("step", "tokens_in", "tokens_out", "turn_start_step"):
         value = getattr(state, name)
         if type(value) is not int or value < 0:
             raise ValueError(f"恢复字段 {name} 必须是非负整数。")
+    if state.turn_start_step > state.step:
+        raise ValueError("本轮起始步数不能超过累计步数。")
     if not isinstance(state.messages, list) or any(not isinstance(m, dict) for m in state.messages):
         raise ValueError("恢复消息必须是字典列表。")
     if type(state.finished) is not bool or not isinstance(state.stop_reason, str):
@@ -86,7 +88,7 @@ async def run(
                 raise
 
     try:
-        for step in range(state.step + 1, max_steps + 1):
+        for step in range(state.step + 1, state.turn_start_step + max_steps + 1):
             try:
                 model_messages = (
                     prepare_messages(state.messages, schemas)

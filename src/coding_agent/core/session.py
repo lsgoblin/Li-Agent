@@ -38,13 +38,18 @@ class SessionStore:
     @staticmethod
     def _state(data: dict[str, Any], task: str, session_id: str) -> AgentState:
         names = {item.name for item in fields(AgentState)}
+        # Day 3/4 快照缺少本轮起点，原单轮预算从累计第 0 步开始。
+        if isinstance(data, dict) and set(data) == names - {"turn_start_step"}:
+            data = {**data, "turn_start_step": 0}
         if not isinstance(data, dict) or set(data) != names:
             raise ValueError("会话快照字段不完整或不受支持。")
         state = AgentState(**data)
-        for name in ("step", "tokens_in", "tokens_out", "summary_until"):
+        for name in ("step", "tokens_in", "tokens_out", "summary_until", "turn_start_step"):
             value = getattr(state, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"无效的状态字段：{name}。")
+        if state.turn_start_step > state.step:
+            raise ValueError("本轮起始步数不能超过累计步数。")
         for name in ("stop_reason", "summary", "summary_error", "session_id"):
             if not isinstance(getattr(state, name), str):
                 raise ValueError(f"无效的状态字段：{name}。")
@@ -97,6 +102,22 @@ class SessionStore:
             or new.messages[:len(old.messages)] != old.messages
         ):
             raise ValueError("快照的步数、用量或完整历史发生倒退。")
+        added = new.messages[len(old.messages):]
+        new_turn = any(m.get("role") == "user" for m in added)
+        if new_turn:
+            if (
+                not old.finished or old.stop_reason != "done"
+                or len(added) != 1 or added[0].get("role") != "user"
+                or not isinstance(added[0].get("content"), str)
+                or not added[0]["content"].strip()
+                or new != old.next_turn(added[0]["content"])
+            ):
+                raise ValueError("新轮必须从正常完成快照追加一条用户消息。")
+        elif (
+            new.turn_start_step != old.turn_start_step
+            or (old.finished and not new.finished)
+        ):
+            raise ValueError("不能在恢复时重置本轮起点或完成状态。")
 
     @staticmethod
     def _completes(old: AgentState, new: AgentState, pending: dict[str, Any]) -> None:
