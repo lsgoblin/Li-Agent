@@ -9,6 +9,7 @@ from pathlib import Path
 
 from agent_ai.deepseek import stream_chat
 from agent_core.loop import run
+from agent_core.events import EventHook
 from agent_core.state import AgentState
 
 from .config import Config
@@ -27,7 +28,7 @@ async def _disk(function, *args, **kwargs):
         raise
 
 
-async def _execute(task: str, config: Config, store: SessionStore, initial: AgentState) -> AgentState:
+async def _execute(task: str, config: Config, store: SessionStore, initial: AgentState, *, on_event: EventHook | None = None) -> AgentState:
     stream = partial(
         stream_chat,
         api_key=config.api_key,
@@ -60,12 +61,13 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
         initial_state=initial,
         on_checkpoint=checkpoint,
         before_tools=before_tools,
+        on_event=on_event,
     )
     context.flush(state)
     return state
 
 
-async def run_task(task: str, config: Config, *, store: SessionStore | None = None) -> AgentState:
+async def run_task(task: str, config: Config, *, store: SessionStore | None = None, on_event: EventHook | None = None) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
     if not workspace.is_dir():
@@ -74,10 +76,10 @@ async def run_task(task: str, config: Config, *, store: SessionStore | None = No
     session_id = await _disk(store.new_session, task, workspace=workspace)
     with store.claim(session_id):
         initial = await _disk(store.load, session_id)
-        return await _execute(task, replace(config, workspace=str(workspace)), store, initial)
+        return await _execute(task, replace(config, workspace=str(workspace)), store, initial, on_event=on_event)
 
 
-async def resume_task(session_id: str, config: Config, *, store: SessionStore | None = None) -> AgentState:
+async def resume_task(session_id: str, config: Config, *, store: SessionStore | None = None, on_event: EventHook | None = None) -> AgentState:
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
@@ -86,10 +88,10 @@ async def resume_task(session_id: str, config: Config, *, store: SessionStore | 
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        return await _execute(task, replace(config, workspace=workspace), store, initial)
+        return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event)
 
 
-async def submit_turn(session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None) -> AgentState:
+async def submit_turn(session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None, on_event: EventHook | None = None) -> AgentState:
     """重新打开正常完成的会话，保存新要求后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
@@ -100,4 +102,4 @@ async def submit_turn(session_id: str, prompt: str, config: Config, *, store: Se
         initial = initial.next_turn(prompt)
         await _disk(store.append_step, session_id, initial)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        return await _execute(task, replace(config, workspace=workspace), store, initial)
+        return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event)

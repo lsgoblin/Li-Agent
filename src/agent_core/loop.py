@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from copy import deepcopy
 from inspect import isawaitable
 from typing import Any
+from time import monotonic
+from uuid import uuid4
 
 from agent_ai.types import StreamEvent
 
 from .state import AgentState
+from .events import EventHook, RunEvent
 from .tools import ToolRegistry, ToolResult
 
 StreamFn = Callable[
@@ -37,6 +41,7 @@ async def run(
     initial_state: AgentState | None = None,
     on_checkpoint: StateHook | None = None,
     before_tools: StateHook | None = None,
+    on_event: EventHook | None = None,
 ) -> AgentState:
     """每步调用一次模型；仅在完整响应结束后执行工具。"""
     if not isinstance(task, str) or not task.strip():
@@ -66,15 +71,36 @@ async def run(
     first_task = next((m.get("content") for m in state.messages if m.get("role") == "user"), None)
     if first_task != task:
         raise ValueError("恢复状态与原始任务不一致。")
-    if state.finished:
-        return state
     if state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
         raise ValueError(f"当前停止原因禁止自动恢复：{state.stop_reason}。")
-    state.stop_reason = ""
-    schemas = tools.schemas()
+    if not state.finished:
+        state.stop_reason = ""
+    schemas = [] if state.finished else tools.schemas()
+    already_finished = state.finished
 
     stable = True
     checkpoint_failed = False
+    turn_active = False
+    active_tool: StreamEvent | None = None
+    tool_started = 0.0
+    failure = ""
+    run_id = uuid4().hex
+    sequence = 0
+
+    async def emit(kind, **data) -> None:
+        nonlocal sequence, on_event
+        sequence += 1
+        if on_event is None:
+            return
+        try:
+            event = RunEvent(kind, run_id, sequence, state.session_id, state.step, deepcopy(data))
+            result = on_event(event)
+            if isawaitable(result):
+                await result
+        except Exception as exc:
+            # 显示失败不能打断工具结果配对或磁盘保存；不记录异常正文。
+            on_event = None
+            logging.getLogger(__name__).warning("运行事件回调已停用：%s", type(exc).__name__)
 
     async def checkpoint() -> None:
         nonlocal checkpoint_failed
@@ -88,6 +114,9 @@ async def run(
                 raise
 
     try:
+        await emit("run_start", turn_start_step=state.turn_start_step)
+        if state.finished:
+            return state
         for step in range(state.step + 1, state.turn_start_step + max_steps + 1):
             try:
                 model_messages = (
@@ -103,6 +132,8 @@ async def run(
 
             await checkpoint()
             state.step = step
+            turn_active = True
+            await emit("turn_start", message_index=len(state.messages))
             text: list[str] = []
             reasoning: list[str] = []
             calls: list[StreamEvent] = []
@@ -110,15 +141,19 @@ async def run(
             saw_done = False
             invalid = False
 
+            response = None
             try:
-                async for event in stream(model_messages, schemas):
+                response = stream(model_messages, schemas)
+                async for event in response:
                     if saw_done:
                         invalid = True
                         continue
                     if event.kind == "text_delta":
                         text.append(event.text)
+                        await emit("text_delta", text=event.text, message_index=len(state.messages))
                     elif event.kind == "reasoning_delta":
                         reasoning.append(event.text)
+                        await emit("reasoning_delta", text=event.text, message_index=len(state.messages))
                     elif event.kind == "tool_call":
                         calls.append(event)
                     elif event.kind == "usage" and event.usage is not None:
@@ -132,6 +167,10 @@ async def run(
             except Exception as exc:
                 state.stop_reason = f"model_error:{type(exc).__name__}"
                 return state
+            finally:
+                close = getattr(response, "aclose", None)
+                if close is not None:
+                    await close()
 
             if invalid or not saw_done or finish_reason is None:
                 state.stop_reason = "invalid_response"
@@ -167,6 +206,7 @@ async def run(
                     }
                     for call in calls
                 ]
+            await emit("message_end", message_index=len(state.messages), message=assistant)
             state.messages.append(assistant)
 
             if finish_reason == "stop":
@@ -181,6 +221,11 @@ async def run(
                     await result
 
             for call in calls:
+                active_tool = call
+                tool_started = monotonic()
+                skipped = bool(state.stop_reason)
+                await emit("tool_start", tool_call_id=call.tool_call_id,
+                           tool_name=call.tool_name, arguments=call.tool_args_raw, skipped=skipped)
                 if state.stop_reason:
                     result = ToolResult(
                         False, f"调用未执行：运行已停止（{state.stop_reason}）。"
@@ -217,9 +262,15 @@ async def run(
                     "tool_call_id": call.tool_call_id,
                     "content": result.to_message(),
                 })
+                active_tool = None
+                await emit("tool_end", tool_call_id=call.tool_call_id,
+                           tool_name=call.tool_name, result=result, skipped=skipped,
+                           elapsed=monotonic() - tool_started)
 
             stable = True
             await checkpoint()
+            turn_active = False
+            await emit("turn_end", stop_reason=state.stop_reason, persisted=on_checkpoint is not None)
             if state.stop_reason:
                 return state
 
@@ -227,9 +278,32 @@ async def run(
         return state
 
     except asyncio.CancelledError:
-        if stable:
+        failure = "cancelled" if stable else "interrupted_tools"
+        if stable and not already_finished:
             state.stop_reason = "cancelled"
         raise
+    except Exception as exc:
+        failure = f"{'checkpoint_error' if checkpoint_failed else 'runtime_error'}:{type(exc).__name__}"
+        raise
     finally:
-        if stable and not checkpoint_failed:
-            await checkpoint()
+        persisted = False
+        try:
+            if stable and not checkpoint_failed and not already_finished:
+                await checkpoint()
+                persisted = on_checkpoint is not None
+        except BaseException as exc:
+            failure = f"checkpoint_error:{type(exc).__name__}"
+            raise
+        finally:
+            reason = failure or state.stop_reason
+            if active_tool is not None:
+                await emit("tool_end", tool_call_id=active_tool.tool_call_id,
+                           tool_name=active_tool.tool_name, result=None, interrupted=True,
+                           elapsed=monotonic() - tool_started)
+            if turn_active:
+                await emit("turn_end", stop_reason=reason, persisted=persisted)
+            if failure or reason.startswith(("model_", "invalid_response", "context_overflow")):
+                await emit("error", stop_reason=reason)
+            await emit("run_end", stop_reason=reason, finished=state.finished and not failure,
+                       persisted=persisted, tokens_in=state.tokens_in, tokens_out=state.tokens_out,
+                       interrupted_tools=not stable)

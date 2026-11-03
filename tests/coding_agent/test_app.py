@@ -22,10 +22,11 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
     expected = AgentState(finished=True, stop_reason="done")
 
     async def fake_run(task, *, stream, tools, max_steps, no_progress_limit, prepare_messages,
-                       initial_state, on_checkpoint, before_tools):
+                       initial_state, on_checkpoint, before_tools, on_event):
         assert initial_state.messages == [{"role": "user", "content": task}]
         assert initial_state.session_id
         assert callable(on_checkpoint) and callable(before_tools)
+        assert on_event is None
         assert (max_steps, no_progress_limit) == (7, 2)
         assert stream.func is app.stream_chat
         assert stream.keywords == {

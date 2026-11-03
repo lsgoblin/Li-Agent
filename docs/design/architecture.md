@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第一小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第二小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
 
 阶段过程见 [文档导航](../README.md#阶段历史)。
 
@@ -18,6 +18,7 @@ coding-agent/
 │   │   └── types.py
 │   ├── agent_core/
 │   │   ├── __init__.py
+│   │   ├── events.py
 │   │   ├── loop.py
 │   │   ├── state.py
 │   │   └── tools.py
@@ -89,6 +90,8 @@ __main__ / coding-agent
 `loop.run` 已实现消息组装、模型调用、顺序调度工具与结果回灌。每步代表一次模型请求尝试，消费完整响应并确认 done 后才执行工具。CLI 通过 `render.py` 展示停止原因、步数和 token 统计，正常结束时输出最后一条 assistant 正文。正文关闭 Rich 标记解析、语法高亮和 emoji 替换，不展示 reasoning 或中间工具消息；实时流式渲染后续接入。
 
 `AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、bash 及默认工具集的组装属于编程应用。
+
+`agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件](runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 实时渲染与工具 stdout 更新尚未接入。
 
 运行时的可选 `prepare_messages(messages, schemas)` 回调支持同步结果或 Awaitable，接收完整历史并返回本次发送视图，不覆盖 `AgentState.messages`。应用默认注入 `SummaryContext`，按完整 assistant 与本批全部 tool 结果分组，保留所有 system、初始任务和最新非 system 组，reasoning 随对应消息保留。超预算时对移除范围生成事实摘要，成功与失败范围分别缓存；失败时回退到 `compact()`。固定内容仍无法容纳时以 `context_overflow` 停止，不增加请求步数；取消向上传播。
 

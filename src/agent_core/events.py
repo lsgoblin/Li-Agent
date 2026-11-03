@@ -1,0 +1,23 @@
+"""运行时通知；与模型流事件、持久化回调分别定义。"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+
+@dataclass(frozen=True)
+class RunEvent:
+    kind: Literal[
+        "run_start", "turn_start", "text_delta", "reasoning_delta",
+        "message_end", "tool_start", "tool_end", "turn_end", "error", "run_end",
+    ]
+    run_id: str
+    sequence: int
+    session_id: str
+    step: int
+    data: dict[str, Any] = field(default_factory=dict)
+
+
+EventHook = Callable[[RunEvent], None | Awaitable[None]]

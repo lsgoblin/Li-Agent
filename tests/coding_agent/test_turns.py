@@ -124,7 +124,7 @@ async def test_new_request_is_saved_before_execution(tmp_path, monkeypatch):
     store = SessionStore(tmp_path / "sessions")
     first = completed(store, tmp_path)
 
-    async def failing_execute(task, config, actual_store, initial):
+    async def failing_execute(task, config, actual_store, initial, *, on_event=None):
         assert task == "first" and config.workspace == str(tmp_path.resolve())
         assert asdict(actual_store.load(first.session_id)) == asdict(initial)
         assert initial.messages[-1] == {"role": "user", "content": "second"}

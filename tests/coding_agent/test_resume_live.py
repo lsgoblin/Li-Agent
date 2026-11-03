@@ -83,9 +83,13 @@ async def test_live_write_succeeded_but_checkpoint_failed_blocks_replay(api_conf
 
     store = FailingStore(tmp_path / "sessions")
     config = replace(api_config, workspace=str(tmp_path), use_summary=False)
+    events = []
     async with asyncio.timeout(120):
         with pytest.raises(OSError, match="checkpoint failed"):
-            await app.run_task(TASK, config, store=store)
+            await app.run_task(TASK, config, store=store, on_event=events.append)
+    assert events[-1].kind == "run_end"
+    assert events[-1].data["stop_reason"] == "checkpoint_error:OSError"
+    assert not events[-1].data["persisted"] and not events[-1].data["finished"]
     assert (tmp_path / "target.txt").read_text(encoding="utf-8") == "version=2\n"
     sid = store.list_sessions()[0]
     with pytest.raises(UncertainSessionError):
@@ -102,6 +106,7 @@ async def test_live_cancellation_after_edit_leaves_a_blocking_pending_record(api
     real_registry = app.build_default_registry
     edited = asyncio.Event()
     cleaned = asyncio.Event()
+    events = []
 
     def observed_registry(path):
         registry = real_registry(path)
@@ -120,6 +125,7 @@ async def test_live_cancellation_after_edit_leaves_a_blocking_pending_record(api
     monkeypatch.setattr(app, "build_default_registry", observed_registry)
     running = asyncio.create_task(app.run_task(
         TASK, replace(api_config, workspace=str(tmp_path), use_summary=False), store=store,
+        on_event=events.append,
     ))
     waiting = asyncio.create_task(edited.wait())
     try:
@@ -132,6 +138,11 @@ async def test_live_cancellation_after_edit_leaves_a_blocking_pending_record(api
             with pytest.raises(asyncio.CancelledError):
                 await running
         assert cleaned.is_set()
+        assert events[-1].kind == "run_end"
+        assert events[-1].data["stop_reason"] == "interrupted_tools"
+        assert events[-1].data["interrupted_tools"] and not events[-1].data["persisted"]
+        interrupted = [e for e in events if e.kind == "tool_end"][-1]
+        assert interrupted.data["interrupted"] and interrupted.data["result"] is None
         assert (tmp_path / "target.txt").read_text(encoding="utf-8") == "version=2\n"
         sid = store.list_sessions()[0]
         with store.claim(sid):

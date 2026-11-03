@@ -74,6 +74,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。当前可用 Python 调用此函数，持续输入的终端入口尚未接入；见 [Day 5 第一小步](docs/history/day5.md)。
 
+`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；当前 CLI 仍展示最终结果，尚未接入实时渲染或工具 stdout 更新。
+
 工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
 
 应用默认在每次模型请求前检查上下文，按完整消息组删除最旧的可删内容，保留全部 system、初始任务和最新组及对应 reasoning。完整历史留在状态中；固定内容仍超预算时以 `context_overflow` 停止，不发送下一次请求，也不增加请求步数。
