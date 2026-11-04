@@ -1,8 +1,9 @@
 import asyncio
 import os
 import shlex
-import subprocess
 import sys
+from io import BytesIO
+from pathlib import Path
 
 import pytest
 
@@ -14,11 +15,7 @@ def python_command(tmp_path, source, name="run.py"):
     script = tmp_path / name
     script.write_text(source, encoding="utf-8")
 
-    args = [sys.executable, str(script)]
-    if os.name == "nt":
-        return subprocess.list2cmdline(args)
-
-    return shlex.join(args)
+    return shlex.join([Path(sys.executable).as_posix(), script.as_posix()])
 
 
 @pytest.mark.parametrize("exit_code", [0, 7])
@@ -33,16 +30,49 @@ async def test_bash_reports_cwd_output_and_exit(
         "print('中文输出')\n"
         "print('error-message', file=sys.stderr)\n"
         f"raise SystemExit({exit_code})\n",
+        name="a script.py",
     )
 
     bash = build_default_registry(str(tmp_path)).get("bash")
-    result = await bash.execute(command)
+    result = await bash.execute(f"[[ -n $BASH_VERSION ]] && {command}")
 
     assert result.ok is (exit_code == 0)
     assert result.meta["exit_code"] == exit_code
     assert str(tmp_path.resolve()) in result.meta["stdout"]
     assert "中文输出" in result.meta["stdout"]
     assert "error-message" in result.meta["stderr"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows CMD 输出代码页")
+async def test_bash_decodes_native_chinese_output(tmp_path):
+    (tmp_path / "中文.txt").touch()
+    bash = build_default_registry(str(tmp_path), bash_fallback_encoding="gbk").get("bash")
+    result = await bash.execute('MSYS2_ARG_CONV_EXCL="*" cmd.exe /d /c "chcp 936 >nul & dir /b"')
+    assert result.ok, result.content
+    assert result.meta["stdout"].strip() == "中文.txt"
+
+
+def test_truncated_utf8_does_not_trigger_fallback_at_split_characters():
+    data = BytesIO(("中文" * 8).encode("utf-8"))
+    output = bash_module._read_output(data, "latin-1", limit=10)
+    assert output.splitlines() == ["中", "...省略 38 字节...", "文"]
+
+
+async def test_bash_reports_missing_explicit_path_without_falling_back(tmp_path):
+    bash = build_default_registry(str(tmp_path), bash_path=str(tmp_path / "absent-bash")).get("bash")
+    result = await bash.execute("echo unexpected")
+    assert not result.ok
+    assert "AGENT_BASH_PATH" in result.content
+
+
+async def test_bash_reports_no_installation(tmp_path, monkeypatch):
+    monkeypatch.delenv("ProgramFiles", raising=False)
+    monkeypatch.delenv("ProgramFiles(x86)", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    bash = build_default_registry(str(tmp_path)).get("bash")
+    result = await bash.execute("echo unexpected")
+    assert not result.ok
+    assert "找不到 Bash" in result.content
 
 
 async def test_bash_truncates_both_streams(tmp_path):
@@ -86,7 +116,7 @@ async def test_bash_checks_policy_before_start(
 
     monkeypatch.setattr(
         bash_module.asyncio,
-        "create_subprocess_shell",
+        "create_subprocess_exec",
         must_not_start,
     )
 
@@ -155,14 +185,14 @@ async def test_bash_cancellation_kills_child_tree(tmp_path, monkeypatch, during_
     bash = build_default_registry(str(tmp_path)).get("bash")
     launch_gate = asyncio.Event()
     if during_launch:
-        launch = asyncio.create_subprocess_shell
+        launch = asyncio.create_subprocess_exec
 
         async def delayed_launch(*args, **kwargs):
             process = await launch(*args, **kwargs)
             await launch_gate.wait()
             return process
 
-        monkeypatch.setattr(asyncio, "create_subprocess_shell", delayed_launch)
+        monkeypatch.setattr(asyncio, "create_subprocess_exec", delayed_launch)
     task = asyncio.create_task(bash.execute(command))
 
     try:

@@ -33,7 +33,7 @@ class Config:
     model: str = DEFAULT_MODEL
     max_steps: int = 40
     no_progress_limit: int = 3
-    # read/edit 的工作区根目录，也是 bash 的初始目录。
+    # 文件工具的工作区根目录，也是 Bash 的初始目录。
     workspace: str = "."
     session_dir: str = ".agent-sessions"
 
@@ -41,12 +41,19 @@ class Config:
     max_output_tokens: int = 4_000
     context_safety_margin: int = 4_000
     use_summary: bool = True
+    bash_path: str | None = None
+    bash_fallback_encoding: str | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
             raise ValueError("session_dir 必须是非空路径。")
         if type(self.use_summary) is not bool:
             raise ValueError("use_summary 必须是布尔值。")
+        if self.bash_fallback_encoding is not None:
+            try:
+                b"\x00".decode(self.bash_fallback_encoding, errors="replace")
+            except LookupError as exc:
+                raise ValueError("AGENT_BASH_FALLBACK_ENCODING 必须是有效的文本编码。") from exc
         for name in (
             "max_steps",
             "no_progress_limit",
@@ -117,4 +124,6 @@ class Config:
                 os.environ.get("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
             ),
             use_summary=summary_switch == "true",
+            bash_path=os.environ.get("AGENT_BASH_PATH", "").strip() or None,
+            bash_fallback_encoding=os.environ.get("AGENT_BASH_FALLBACK_ENCODING", "").strip() or None,
         )

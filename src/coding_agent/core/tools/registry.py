@@ -11,8 +11,16 @@ from .read import READ
 from .write import WRITE
 
 
-def build_default_registry(workspace_root: str = ".",) -> ToolRegistry:
+def build_default_registry(
+    workspace_root: str = ".",
+    *,
+    bash_path: str | None = None,
+    bash_fallback_encoding: str | None = None,
+) -> ToolRegistry:
     registry = ToolRegistry()
     for tool in (READ, EDIT, BASH, WRITE):
-        registry.register(replace(tool, execute=partial(tool.execute, workspace_root=workspace_root)))
+        options = {"workspace_root": workspace_root}
+        if tool is BASH:
+            options.update(shell_path=bash_path, fallback_encoding=bash_fallback_encoding)
+        registry.register(replace(tool, execute=partial(tool.execute, **options)))
     return registry

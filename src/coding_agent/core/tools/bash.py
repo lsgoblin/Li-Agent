@@ -14,8 +14,10 @@ Windows 进程清理已有测试，POSIX 分支尚未实测。
 from __future__ import annotations
 
 import asyncio
+import codecs
 import logging
 import os
+import shutil
 import signal
 import subprocess
 from pathlib import Path
@@ -29,7 +31,7 @@ from agent_core.tools import Tool, ToolResult
 SCHEMA: dict = {
     "type": "object",
     "properties": {
-        "command": {"type": "string", "description": "要执行的 shell 命令"},
+        "command": {"type": "string", "description": "要执行的 Bash 命令"},
         "timeout_sec": {
             "type": "integer",
             "description": "超时秒数，默认 60",
@@ -40,21 +42,67 @@ SCHEMA: dict = {
 }
 
 
-def _read_output(file, limit: int = 12000) -> str:
+def _resolve_bash(shell_path: str | None) -> Path:
+    if shell_path is not None:
+        candidate = Path(shell_path).expanduser()
+        if not candidate.is_absolute() or not candidate.is_file():
+            raise ValueError(f"AGENT_BASH_PATH 必须指向存在的 Bash 可执行文件（绝对路径）：{shell_path}")
+        return candidate
+
+    if os.name == "nt":
+        for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+            if directory := os.environ.get(variable):
+                candidate = Path(directory) / "Git" / "bin" / "bash.exe"
+                if candidate.is_absolute() and candidate.is_file():
+                    return candidate
+
+        path_dirs = [Path(entry) for entry in os.get_exec_path() if Path(entry).is_absolute()]
+        for directory in path_dirs:
+            if directory.name.lower() == "cmd" and (directory / "git.exe").is_file():
+                candidate = directory.parent / "bin" / "bash.exe"
+                if candidate.is_file():
+                    return candidate
+        for directory in path_dirs:
+            # 系统的旧 WSL 入口和商店别名需要单独处理命令传递与工作目录。
+            if directory.name.lower() in {"system32", "sysnative", "windowsapps"}:
+                continue
+            candidate = directory / "bash.exe"
+            if candidate.is_file():
+                return candidate
+    elif bash := shutil.which("bash"):
+        return Path(bash).absolute()
+
+    raise FileNotFoundError("找不到 Bash。请将 Bash 加入 PATH，或设置 AGENT_BASH_PATH。Windows 可安装 Git for Windows。")
+
+
+def _read_output(file, fallback_encoding: str, limit: int = 12000) -> str:
     file.seek(0, os.SEEK_END)
     size = file.tell()
     file.seek(0)
 
     if size <= limit:
-        return file.read(limit).decode("utf-8", errors="replace")
+        data = file.read(limit)
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            return data.decode(fallback_encoding, errors="replace")
 
     half = limit // 2
-    head = file.read(half).decode("utf-8", errors="replace")
-
+    head = file.read(half)
     file.seek(-half, os.SEEK_END)
-    tail = file.read(half).decode("utf-8", errors="replace")
+    tail = file.read(half)
 
-    return f"{head}\n...省略 {size - limit} 字节...\n{tail}"
+    try:
+        # 截断可能切开 UTF-8 字符，只忽略切口处的不完整字节。
+        utf8_head = codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
+        tail_start = tail[:3].lstrip(bytes(range(0x80, 0xC0)))
+        utf8_tail = (tail_start + tail[3:]).decode("utf-8")
+        decoded_head, decoded_tail = utf8_head, utf8_tail
+    except UnicodeDecodeError:
+        decoded_head = head.decode(fallback_encoding, errors="replace")
+        decoded_tail = tail.decode(fallback_encoding, errors="replace")
+
+    return f"{decoded_head}\n...省略 {size - len(head) - len(tail)} 字节...\n{decoded_tail}"
 
 
 async def _kill_tree(
@@ -109,6 +157,8 @@ async def execute(
     timeout_sec: int = 60,
     *,
     workspace_root: str,
+    shell_path: str | None = None,
+    fallback_encoding: str | None = None,
 ) -> ToolResult:
     if not isinstance(command, str) or not command.strip():
         return ToolResult(False, "command 必须是非空字符串。")
@@ -145,6 +195,8 @@ async def execute(
         if not workspace.is_dir():
             return ToolResult(False, "工作区必须是目录。")
 
+        shell = _resolve_bash(shell_path)
+        fallback = fallback_encoding or ("oem" if os.name == "nt" else "utf-8")
         options = (
             {"creationflags": subprocess.CREATE_NO_WINDOW}
             if os.name == "nt"
@@ -160,8 +212,8 @@ async def execute(
         # 日志暂存磁盘；
         # 需要实时展示或磁盘限额时改用有界 PIPE。
         with TemporaryFile() as out_file, TemporaryFile() as err_file:
-            launch = asyncio.create_task(asyncio.create_subprocess_shell(
-                command,
+            launch = asyncio.create_task(asyncio.create_subprocess_exec(
+                str(shell), "-c", command,
                 cwd=workspace,
                 stdin=asyncio.subprocess.DEVNULL,
                 stdout=out_file,
@@ -189,8 +241,8 @@ async def execute(
                     )
                 raise
 
-            stdout = await run_disk(_read_output, out_file)
-            stderr = await run_disk(_read_output, err_file)
+            stdout = await run_disk(_read_output, out_file, fallback)
+            stderr = await run_disk(_read_output, err_file, fallback)
 
         status = f"exit_code={process.returncode}"
         if timed_out:
@@ -212,6 +264,7 @@ async def execute(
         )
     except (
         OSError,
+        LookupError,
         ValueError,
         RuntimeError,
         TimeoutError,
@@ -221,7 +274,7 @@ async def execute(
 
 BASH = Tool(
     name="bash",
-    description="在工作目录下执行 shell 命令，返回退出码、stdout 和 stderr。",
+    description="使用 Bash 语法执行命令，初始目录为工作区，返回退出码、stdout 和 stderr。",
     parameters=SCHEMA,
     execute=execute,
 )

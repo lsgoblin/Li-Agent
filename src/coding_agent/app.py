@@ -44,7 +44,11 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
     state = await run(
         task,
         stream=stream,
-        tools=build_default_registry(config.workspace),
+        tools=build_default_registry(
+            config.workspace,
+            bash_path=config.bash_path,
+            bash_fallback_encoding=config.bash_fallback_encoding,
+        ),
         max_steps=config.max_steps,
         no_progress_limit=config.no_progress_limit,
         prepare_messages=context,

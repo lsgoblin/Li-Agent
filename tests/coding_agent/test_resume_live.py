@@ -31,9 +31,9 @@ async def test_live_resume_keeps_workspace_history_steps_and_does_not_repeat_edi
     real_registry = app.build_default_registry
     edits = []
 
-    def observed_registry(path):
+    def observed_registry(path, **options):
         assert str(workspace.resolve()) == str(path)
-        registry = real_registry(path)
+        registry = real_registry(path, **options)
         edit = registry.get("edit")
         execute = edit.execute
         async def observed_edit(**kwargs):
@@ -108,8 +108,8 @@ async def test_live_cancellation_after_edit_leaves_a_blocking_pending_record(api
     cleaned = asyncio.Event()
     events = []
 
-    def observed_registry(path):
-        registry = real_registry(path)
+    def observed_registry(path, **options):
+        registry = real_registry(path, **options)
         edit = registry.get("edit")
         execute = edit.execute
         async def interrupted_edit(**kwargs):

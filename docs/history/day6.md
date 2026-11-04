@@ -1,4 +1,6 @@
-# 第二阶段第一小步 · write 工具
+# 第二阶段 · write 工具与 Bash 配置
+
+## 第一小步 · write 工具
 
 Day 5 的中止改动经审核提交到本地，提交为 `9d6df9f`。
 
@@ -8,4 +10,12 @@ write 和 edit 共用临时文件准备、刷盘和清理逻辑。Windows 上删
 
 修复后 Windows 离线回归为 265 passed，50 deselected，并手动复验了覆盖只读文件失败时原文件和只读属性保留、临时文件清理。修复前的真实 API 验收 1 项通过。Agent 用 write 新建嵌套目录中的 Python 模块，测试核对完整文件内容、函数返回值和工具记录的落盘顺序。
 
-本小步已获确认，可单独提交。
+本小步已单独提交到本地，提交为 `838200a`。
+
+## 第二小步 · Bash 配置与输出编码
+
+命令审批通过后，执行器直接启动 Bash 并传入 `-c`，初始目录绑定到当前会话工作区。显式路径优先，Windows 会自动查找 Git Bash 和 PATH 中的 Bash。Git Bash 安装在非默认目录时，也可通过 PATH 中的 Git 定位。缺失 Bash 或显式路径错误时，工具返回配置提示。
+
+每个输出流优先解码 UTF-8，Windows 默认回退到系统 OEM 代码页，也可配置其他回退编码。长输出仍只读取头尾，解码时识别截断处被切开的 UTF-8 字符。
+
+Windows 使用 `D:/Git/bin/bash.exe` 验收。离线回归 272 passed，50 deselected，覆盖 Bash 语法、工作区初始目录、Python UTF-8、CMD 中文、审批拦截、输出截断、超时及进程树取消。真实 DeepSeek CLI 测试 1 项通过，覆盖 Ctrl+C 中止 Bash 后返回输入。Bash 这一步待审核。

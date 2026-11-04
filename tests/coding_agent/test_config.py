@@ -27,6 +27,22 @@ def test_config_requires_api_key(monkeypatch: pytest.MonkeyPatch, tmp_path) -> N
         Config.from_env()
 
 
+def test_config_reads_bash_settings(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_BASH_PATH", " D:/Git/bin/bash.exe ")
+    monkeypatch.setenv("AGENT_BASH_FALLBACK_ENCODING", " gbk ")
+    config = Config.from_env()
+    assert config.bash_path == "D:/Git/bin/bash.exe"
+    assert config.bash_fallback_encoding == "gbk"
+
+
+@pytest.mark.parametrize("encoding", ["not-a-codec", "base64"])
+def test_config_rejects_invalid_bash_encoding(encoding):
+    with pytest.raises(ValueError, match="AGENT_BASH_FALLBACK_ENCODING"):
+        Config(api_key="test-key", bash_fallback_encoding=encoding)
+
+
 @pytest.mark.parametrize("field,value", [
     ("context_token_budget", 0),
     ("context_token_budget", True),
