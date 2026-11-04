@@ -42,7 +42,7 @@ SCHEMA: dict = {
 }
 
 
-def _resolve_bash(shell_path: str | None) -> Path:
+def resolve_bash(shell_path: str | None) -> Path:
     if shell_path is not None:
         candidate = Path(shell_path).expanduser()
         if not candidate.is_absolute() or not candidate.is_file():
@@ -195,7 +195,7 @@ async def execute(
         if not workspace.is_dir():
             return ToolResult(False, "工作区必须是目录。")
 
-        shell = _resolve_bash(shell_path)
+        shell = resolve_bash(shell_path)
         fallback = fallback_encoding or ("oem" if os.name == "nt" else "utf-8")
         options = (
             {"creationflags": subprocess.CREATE_NO_WINDOW}

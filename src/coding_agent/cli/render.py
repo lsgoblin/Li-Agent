@@ -51,6 +51,8 @@ class StreamRenderer:
         if event.kind == "run_start":
             self.status(f"[准备上下文] model={self.model} session_id={event.session_id}")
         elif event.kind == "turn_start":
+            for path in data.get("rule_files", ()):
+                self.status(f"[项目规则] {path}")
             self.status(f"[等待模型] step={event.step}")
         elif event.kind == "text_delta":
             self.message_index = data["message_index"]

@@ -91,6 +91,10 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 stdout 和 stderr 分别优先按 UTF-8 解码。Windows 默认使用系统 OEM 代码页处理非 UTF-8 输出，可用 `AGENT_BASH_FALLBACK_ENCODING` 指定已知编码，例如 `gbk`。长输出按字节保留头尾，编码判断基于保留的片段。同一输出流混用编码时可能出现乱码。
 
+模型请求带有系统提示，说明工作区、操作系统、可用工具和 Bash 环境。规则先从 `~/.coding-agent/` 加载，再从最近的 Git 根目录向下加载到工作区。工作区不在 Git 仓库内时只检查工作区本身和用户目录。每个目录按 `AGENTS.md`、`AGENTS.MD`、`.AGENTS.md`、`CLAUDE.md`、`CLAUDE.MD` 的顺序选第一个有效候选。越接近工作区的规则优先，解析后的同一文件只加载一次，指向作用域外的链接会被跳过。
+
+规则须为 UTF-8，可带 BOM。规则与工具 Schema、历史消息共用输入预算。默认流式 CLI 在首次主模型请求前显示已加载路径。规则在每次运行、恢复或继续对话时重新读取，恢复和追问使用会话原工作区。运行时将规则组装到请求视图，保存会话时沿用原始对话历史。
+
 `AGENT_USE_SUMMARY` 默认 true，超预算时尝试生成事实摘要，后续只摘要新增的历史范围并复用已有摘要。摘要作为 user 数据消息加入发送视图，保留原始完整历史；来源超限、生成失败或摘要过大时回退到截断。同一失败范围不会反复发起摘要请求，已报告的摘要用量并入总用量；设为 false 可仅使用截断。
 
 `.env` 支持 `AGENT_CONTEXT_TOKEN_BUDGET`（默认 40000）、`AGENT_MAX_OUTPUT_TOKENS`（4000）和 `AGENT_CONTEXT_SAFETY_MARGIN`（4000）。有效输入预算为总预算减去输出上限与安全余量，默认 32000；输入计数使用 UTF-8 字节数加封装余量粗估。该值是开发预算，不是模型窗口或精确 token 数，预算校准与 tokenizer 留待后期。输出上限通过 API 的 `max_tokens` 参数执行；配置不合法时 CLI 返回 2，达到生成上限时运行以 `model_length` 停止。

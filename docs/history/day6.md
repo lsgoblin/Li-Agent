@@ -1,4 +1,4 @@
-# 第二阶段 · write 工具与 Bash 配置
+# 第二阶段 · write、Bash 与项目上下文
 
 ## 第一小步 · write 工具
 
@@ -18,4 +18,12 @@ write 和 edit 共用临时文件准备、刷盘和清理逻辑。Windows 上删
 
 每个输出流优先解码 UTF-8，Windows 默认回退到系统 OEM 代码页，也可配置其他回退编码。长输出仍只读取头尾，解码时识别截断处被切开的 UTF-8 字符。
 
-Windows 使用 `D:/Git/bin/bash.exe` 验收。离线回归 272 passed，50 deselected，覆盖 Bash 语法、工作区初始目录、Python UTF-8、CMD 中文、审批拦截、输出截断、超时及进程树取消。真实 DeepSeek CLI 测试 1 项通过，覆盖 Ctrl+C 中止 Bash 后返回输入。Bash 这一步待审核。
+Windows 使用 `D:/Git/bin/bash.exe` 验收。离线回归 272 passed，50 deselected，覆盖 Bash 语法、工作区初始目录、Python UTF-8、CMD 中文、审批拦截、输出截断、超时及进程树取消。真实 DeepSeek CLI 测试 1 项通过，覆盖 Ctrl+C 中止 Bash 后返回输入。Bash 已单独提交为 `01b4aa8`。
+
+## 第三小步 · 基础系统提示与项目规则
+
+应用入口按会话工作区组装系统提示，包含助手职责、工具、操作系统、Bash 路径或不可用状态。系统提示保留在主请求的输入预算内，压缩和摘要仍以原始历史索引为准。
+
+规则文本从用户目录及最近 Git 根目录到工作区加载，兼容 `.AGENTS.md`，流式 CLI 显示文件路径。规则每次运行或继续会话时重新读取。
+
+2026-11-05 Windows 离线回归 274 passed，51 deselected。真实 DeepSeek 测试 4 项通过，覆盖固定预算下的压缩与溢出、追问时规则重载、恢复时读取原工作区规则。本小步待审核。

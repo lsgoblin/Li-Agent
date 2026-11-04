@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述第二阶段接入 write 和 Bash 配置后的代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述第二阶段接入 write、Bash 配置和项目规则后的代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
 
 阶段过程见 [文档导航](../README.md#阶段历史)。
 
@@ -30,6 +30,7 @@ coding-agent/
 │       ├── core/
 │       │   ├── __init__.py
 │       │   ├── context.py
+│       │   ├── prompt.py
 │       │   ├── session.py
 │       │   ├── safety.py
 │       │   └── tools/
@@ -125,7 +126,8 @@ Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CL
 预算、截断、摘要和持久化在 Day 3 分步接入；过程与历史验收见 [Day 3 开发记录](../history/day3.md)。
 
 - `session.py` 已实现 v2 快照与执行前日志，校验状态类型、原始任务、工具配对、摘要边界和状态不倒退。完整的 pending 记录尚未被对应请求和结果快照结束时拒绝自动恢复。旧 v1 快照只保留读取兼容，不能作为新式工具执行日志使用。Windows 使用 msvcrt、POSIX 使用 flock 的非阻塞进程锁；本轮实测 Windows，POSIX 分支未在此环境实测。
-- `context.py` 已实现预算估算、完整消息组截断和增量摘要缓存；手动压缩等产品功能按功能清单推进。
+- `prompt.py` 按工作区发现规则，读取文本并组装基础系统提示。`app.py` 在一轮首次准备模型请求时读取，流式终端通过 `turn_start` 显示路径。
+- `context.py` 实现预算估算、完整消息组截断和增量摘要缓存。系统提示是主请求的固定内容，规则文本与历史共用预算，摘要覆盖范围仍按会话历史索引计算。
 - `safety.py` 已在具体工具执行前接入路径和命令检查；人工审批交互后续由应用层接入。
 - `app.py` 已绑定上下文、持久化回调与模型输出上限。默认 32000 是开发用的粗估阈值，不等于模型窗口大小，预算校准和 tokenizer 留待后期。`cli/chat.py` 使用 prompt_toolkit 实现多行编辑、输入历史与基础命令。新任务调用 `run_task`，后续追问调用 `submit_turn`，每轮复用 StreamRenderer。打开会话时检查锁、快照、完成状态及工作区，追问时由应用层再次检查；chat 不自动恢复未完成任务。运行时将 SIGINT 转给当前轮次，等待模型、工具和文件操作清理后再显示输入。工具中止可能留下 pending，阻止自动续跑。
 

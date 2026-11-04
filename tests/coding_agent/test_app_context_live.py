@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from coding_agent import app
 from coding_agent.core.context import estimate_prompt_tokens, group_messages
+from coding_agent.core.prompt import build_system_prompt
 from coding_agent.core.tools import build_default_registry
 
 
@@ -53,12 +54,14 @@ async def test_live_app_compacts_with_a_fixed_budget(api_config, tmp_path, monke
     assert len(summaries) == 1
     assert state.summary and state.summary_until == 3
     assert state.summary_error == ""
-    assert requests[2][0] == state.messages[0]
-    assert requests[2][1]["role"] == "user"
-    assert state.summary in requests[2][1]["content"]
-    assert requests[2][2:] == groups[2]
-    assert len(requests[2]) < len(state.messages[:-2])
-    assert state.messages[:len(requests[1])] == requests[1]
+    assert requests[0][0] == requests[1][0] == requests[2][0]
+    assert requests[2][0]["role"] == "system"
+    assert requests[2][1] == state.messages[0]
+    assert requests[2][2]["role"] == "user"
+    assert state.summary in requests[2][2]["content"]
+    assert requests[2][3:] == groups[2]
+    assert len(requests[2][1:]) < len(state.messages[:-2])
+    assert state.messages[:len(requests[1][1:])] == requests[1][1:]
     assert groups[-1][0]["tool_calls"][0]["function"]["name"] == "read"
     assert (state.tokens_in, state.tokens_out) == tuple(reported)
     assert 0 < state.tokens_out <= config.max_output_tokens * (state.step + len(summaries))
@@ -67,8 +70,12 @@ async def test_live_app_compacts_with_a_fixed_budget(api_config, tmp_path, monke
 async def test_live_app_preserves_a_large_tool_result_and_stops(api_config, tmp_path):
     (tmp_path / "large.txt").write_text("x" * 8000, encoding="utf-8")
     task = "Call read exactly once for large.txt. Wait for its result before answering."
-    schemas = build_default_registry(str(tmp_path)).schemas()
-    initial_size = estimate_prompt_tokens([{"role": "user", "content": task}], tools=schemas)
+    tools = build_default_registry(str(tmp_path))
+    system, _ = build_system_prompt(tmp_path.resolve(), tools.names(), api_config.bash_path, 32000)
+    initial_size = estimate_prompt_tokens(
+        [{"role": "system", "content": system}, {"role": "user", "content": task}],
+        tools=tools.schemas(),
+    )
     config = replace(
         api_config, workspace=str(tmp_path), max_steps=3,
         context_token_budget=initial_size + 8000,
@@ -84,3 +91,20 @@ async def test_live_app_preserves_a_large_tool_result_and_stops(api_config, tmp_
     assert "x" * 100 in state.messages[-1]["content"]
     assert state.tokens_in > 0
     assert 0 < state.tokens_out <= config.max_output_tokens
+
+
+async def test_live_project_rules_reload_between_turns(api_config, tmp_path, monkeypatch):
+    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    config = replace(api_config, workspace=str(tmp_path), use_summary=False)
+    rules = tmp_path / ".AGENTS.md"
+    rules.write_text("When asked for the project code, reply with exactly PINE-591.", encoding="utf-8")
+    events = []
+    first = await app.run_task("What is the project code?", config, on_event=events.append)
+    assert first.finished and first.messages[-1]["content"].strip() == "PINE-591"
+    assert next(e for e in events if e.kind == "turn_start").data["rule_files"] == (rules.as_posix(),)
+
+    rules.write_text("When asked for the project code, reply with exactly OAK-372.", encoding="utf-8")
+    second = await app.submit_turn(first.session_id, "What is the current project code?", config)
+    assert second.finished and second.messages[-1]["content"].strip() == "OAK-372"
+    assert second.messages[:len(first.messages)] == first.messages
+    assert all(message["role"] != "system" for message in second.messages)

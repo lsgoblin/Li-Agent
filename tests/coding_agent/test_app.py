@@ -17,6 +17,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
         max_steps=7,
         no_progress_limit=2,
         use_summary=False,
+        workspace=str(tmp_path),
         session_dir=str(tmp_path / "sessions"),
     )
     expected = AgentState(finished=True, stop_reason="done")
@@ -41,7 +42,10 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
             {"role": "assistant", "content": "最新进展", "reasoning_content": "已核对"},
         ]
         original = deepcopy(messages)
-        assert await prepare_messages(messages, schemas) == [messages[0], messages[-1]]
+        prepared = await prepare_messages(messages, schemas)
+        assert prepared[0]["role"] == "system"
+        assert tmp_path.as_posix() in prepared[0]["content"]
+        assert prepared[1:] == [messages[0], messages[-1]]
         assert messages == original
         with pytest.raises(OverflowError):
             await prepare_messages([{"role": "user", "content": "x" * config.input_token_budget}], schemas)
@@ -55,6 +59,7 @@ async def test_app_stops_an_oversized_initial_request_without_model_call(tmp_pat
     config = Config(
         api_key="unused", base_url="http://127.0.0.1:1",
         context_token_budget=8001,
+        workspace=str(tmp_path),
         session_dir=str(tmp_path / "sessions"),
     )
     state = await app.run_task("检查文件", config)

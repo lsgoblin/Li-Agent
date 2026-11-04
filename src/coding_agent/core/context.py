@@ -255,6 +255,7 @@ class SummaryContext:
         self.policy = policy
         self.stream = stream
         self.enabled = enabled
+        self.system_prompt = ""
         self.summary = ""
         self.summary_until = 0
         self.error = ""
@@ -276,7 +277,7 @@ class SummaryContext:
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         if not self.enabled:
-            return compact(messages, self.policy, tools=tools)
+            return compact(self._request(messages), self.policy, tools=tools)
 
         group_messages(messages)
         first_user = next(
@@ -286,10 +287,10 @@ class SummaryContext:
             raise ValueError("上下文缺少初始 user 任务。")
         if self.summary_until > len(messages):
             raise ValueError("摘要覆盖范围超过历史长度。")
-        raw = [
+        raw = self._request([
             message for i, message in enumerate(messages)
             if i >= self.summary_until or i == first_user or message["role"] == "system"
-        ]
+        ])
         base = self._insert(raw, self.summary)
         if not should_compact(base, self.policy, tools=tools):
             return base
@@ -334,6 +335,11 @@ class SummaryContext:
         self.summary_until = target
         self.error = ""
         return candidate
+
+    def _request(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if self.system_prompt:
+            return [{"role": "system", "content": self.system_prompt}, *messages]
+        return messages
 
     def flush(self, state: AgentState) -> None:
         """同步摘要状态与已报告用量，重复调用不重复计费。"""

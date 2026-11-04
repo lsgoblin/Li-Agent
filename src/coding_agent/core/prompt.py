@@ -1,0 +1,70 @@
+"""为当前工作区发现文本规则并组装编程助手提示。"""
+
+from pathlib import Path
+from platform import system
+
+from .tools.bash import resolve_bash
+
+
+RULE_NAMES = ("AGENTS.md", "AGENTS.MD", ".AGENTS.md", "CLAUDE.md", "CLAUDE.MD")
+
+
+def build_system_prompt(
+    workspace: Path, tool_names: list[str], bash_path: str | None, input_budget: int,
+) -> tuple[str, tuple[str, ...]]:
+    sections = [
+        "你是终端编程助手。使用可用工具检查工作区、修改文件并验证结果。"
+        "简要报告实际完成的修改、涉及的路径和已运行的验证。",
+        f"工作区及命令初始目录：{workspace.as_posix()}",
+        f"操作系统：{system()}",
+        f"可用工具：{', '.join(tool_names)}",
+    ]
+    if "bash" in tool_names:
+        try:
+            shell = resolve_bash(bash_path).as_posix()
+        except (OSError, ValueError, RuntimeError):
+            sections.append("Bash 不可用。需要运行命令时，请用户检查 AGENT_BASH_PATH。")
+        else:
+            sections.append(
+                f"命令解释器为 Bash（{shell}），请使用 Bash 语法。"
+                "命令需要审批时，向用户报告并等待审批。"
+            )
+    sections.append(
+        "文件工具的路径限于工作区。项目规则用于指导当前任务，"
+        "遵循用户要求和工具权限。规则冲突时，优先采用更接近工作区的规则。"
+    )
+
+    project_root = next(
+        (directory for directory in (workspace, *workspace.parents) if (directory / ".git").exists()),
+        workspace,
+    )
+    project_dirs = [workspace]
+    while project_dirs[-1] != project_root:
+        project_dirs.append(project_dirs[-1].parent)
+    user_dir = (Path.home() / ".coding-agent").resolve()
+    locations = [(user_dir, user_dir), *((directory, project_root) for directory in reversed(project_dirs))]
+
+    loaded: list[str] = []
+    seen: set[Path] = set()
+    remaining = input_budget
+    for directory, boundary in locations:
+        for name in RULE_NAMES:
+            candidate = directory / name
+            path = candidate.resolve()
+            if not path.is_relative_to(boundary) or not path.is_file():
+                continue
+            if path not in seen:
+                with path.open("rb") as file:
+                    data = file.read(remaining + 1)
+                if len(data) > remaining:
+                    raise ValueError(f"项目规则超过输入预算：{candidate}")
+                try:
+                    content = data.decode("utf-8-sig")
+                except UnicodeDecodeError as exc:
+                    raise ValueError(f"项目规则必须是 UTF-8 文本：{candidate}") from exc
+                remaining -= len(data)
+                seen.add(path)
+                loaded.append(candidate.as_posix())
+                sections.append(f"## 规则文件 {candidate.as_posix()}\n{content}")
+            break
+    return "\n\n".join(sections), tuple(loaded)

@@ -8,12 +8,13 @@ from pathlib import Path
 
 from agent_ai.deepseek import stream_chat
 from agent_core.loop import run
-from agent_core.events import EventHook
+from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
 from .config import Config
 from .core.context import CompactPolicy, SummaryContext
 from .core.disk import run_disk as _disk
+from .core.prompt import build_system_prompt
 from .core.session import SessionStore
 from .core.tools import build_default_registry
 
@@ -33,6 +34,26 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
         enabled=config.use_summary,
     )
     context.restore(initial)
+    tools = build_default_registry(
+        config.workspace,
+        bash_path=config.bash_path,
+        bash_fallback_encoding=config.bash_fallback_encoding,
+    )
+    rule_files: tuple[str, ...] = ()
+
+    async def prepare_messages(messages, schemas):
+        nonlocal rule_files
+        if not context.system_prompt:
+            context.system_prompt, rule_files = await _disk(
+                build_system_prompt, Path(config.workspace), tools.names(),
+                config.bash_path, config.input_token_budget,
+            )
+        return await context(messages, schemas)
+
+    def observe(event: RunEvent):
+        if event.kind == "turn_start" and event.step == initial.step + 1:
+            event = replace(event, data={**event.data, "rule_files": rule_files})
+        return on_event(event)
 
     async def checkpoint(state: AgentState) -> None:
         context.flush(state)
@@ -44,18 +65,14 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
     state = await run(
         task,
         stream=stream,
-        tools=build_default_registry(
-            config.workspace,
-            bash_path=config.bash_path,
-            bash_fallback_encoding=config.bash_fallback_encoding,
-        ),
+        tools=tools,
         max_steps=config.max_steps,
         no_progress_limit=config.no_progress_limit,
-        prepare_messages=context,
+        prepare_messages=prepare_messages,
         initial_state=initial,
         on_checkpoint=checkpoint,
         before_tools=before_tools,
-        on_event=on_event,
+        on_event=observe if on_event is not None else None,
     )
     context.flush(state)
     return state

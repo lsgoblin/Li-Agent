@@ -21,12 +21,16 @@ TASK = (
 
 
 async def test_live_resume_keeps_workspace_history_steps_and_does_not_repeat_edit(api_config, tmp_path, monkeypatch):
+    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
     workspace = tmp_path / "repo"
     workspace.mkdir()
     (workspace / "target.txt").write_text("version=1\n", encoding="utf-8")
+    rules = workspace / "AGENTS.md"
+    rules.write_text("Preserve files unrelated to the task.", encoding="utf-8")
     wrong = tmp_path / "other"
     wrong.mkdir()
     (wrong / "target.txt").write_text("DO-NOT-TOUCH", encoding="utf-8")
+    (wrong / "AGENTS.md").write_bytes(b"\xff")
     store = SessionStore(tmp_path / "sessions")
     real_registry = app.build_default_registry
     edits = []
@@ -48,15 +52,20 @@ async def test_live_resume_keeps_workspace_history_steps_and_does_not_repeat_edi
 
     monkeypatch.setattr(app, "build_default_registry", observed_registry)
     config = replace(api_config, workspace=str(workspace), max_steps=1, use_summary=False)
+    events = []
     async with asyncio.timeout(180):
-        first = await app.run_task(TASK, config, store=store)
+        first = await app.run_task(TASK, config, store=store, on_event=events.append)
         assert first.stop_reason == "max_steps" and first.step == 1
         assert (workspace / "target.txt").read_text(encoding="utf-8") == "version=2\n"
         saved = store.load(first.session_id)
         assert saved == first and store.pending(first.session_id) is None
         final = await app.resume_task(
-            first.session_id, replace(config, max_steps=5, workspace=str(wrong)), store=store,
+            first.session_id, replace(config, max_steps=5, workspace=str(wrong)),
+            store=store, on_event=events.append,
         )
+    assert [event.data["rule_files"] for event in events if "rule_files" in event.data] == [
+        (rules.as_posix(),), (rules.as_posix(),),
+    ]
     assert final.finished, final.stop_reason
     assert final.step > first.step
     assert final.tokens_in > first.tokens_in and final.tokens_out > first.tokens_out
