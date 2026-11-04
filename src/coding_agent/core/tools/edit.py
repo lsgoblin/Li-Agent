@@ -9,7 +9,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import os
 import shutil
@@ -17,6 +16,7 @@ from difflib import get_close_matches
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
 
 
@@ -147,7 +147,7 @@ async def execute(
 
     try:
         target = (Path(workspace_root).resolve() / path).resolve()
-        return await asyncio.to_thread(
+        return await run_disk(
             _edit_text, target, old_string, new_string
         )
     except FileNotFoundError:

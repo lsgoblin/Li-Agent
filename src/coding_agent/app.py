@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -14,18 +13,9 @@ from agent_core.state import AgentState
 
 from .config import Config
 from .core.context import CompactPolicy, SummaryContext
+from .core.disk import run_disk as _disk
 from .core.session import SessionStore
 from .core.tools import build_default_registry
-
-
-async def _disk(function, *args, **kwargs):
-    """取消时先等正在写入的快照结束，再释放会话锁。"""
-    work = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
-    try:
-        return await asyncio.shield(work)
-    except asyncio.CancelledError:
-        await work
-        raise
 
 
 async def _execute(task: str, config: Config, store: SessionStore, initial: AgentState, *, on_event: EventHook | None = None) -> AgentState:

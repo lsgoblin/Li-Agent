@@ -1,4 +1,5 @@
 import asyncio
+import signal
 from dataclasses import replace
 from uuid import uuid4
 
@@ -94,3 +95,80 @@ async def test_live_chat_follows_up_and_reopens(api_config, tmp_path, monkeypatc
     assert [m["content"] for m in final.messages if m["role"] == "user"] == [first, followup, reopened]
     assert target.read_text(encoding="utf-8") == "version=3\n"
     assert store.list_sessions() == [session_id]
+
+
+async def test_ctrl_c_waits_for_turn_cleanup_and_restores_signal_handler():
+    previous = signal.getsignal(signal.SIGINT)
+    cleaned = False
+
+    async def turn():
+        nonlocal cleaned
+        try:
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.Event().wait()
+        finally:
+            signal.raise_signal(signal.SIGINT)
+            await asyncio.sleep(0)
+            cleaned = True
+
+    assert await asyncio.wait_for(cli.run_interruptibly(turn()), 5) is None
+    assert cleaned
+    assert signal.getsignal(signal.SIGINT) == previous
+
+
+async def test_live_chat_interrupts_model_and_bash_then_returns_to_input(api_config, tmp_path, monkeypatch, capsys):
+    config = replace(api_config, workspace=str(tmp_path), max_steps=5, use_summary=False)
+    store = SessionStore(config.session_dir)
+    marker = tmp_path / "started"
+    late = tmp_path / "late"
+    (tmp_path / "job.py").write_text(
+        "from pathlib import Path\nimport time\n"
+        "Path('started').touch()\ntime.sleep(5)\nPath('late').touch()\n", encoding="utf-8",
+    )
+    watch = None
+    stop_model = True
+    renderer = cli.StreamRenderer
+
+    async def interrupt_started_process():
+        while not marker.exists():
+            await asyncio.sleep(0.02)
+        signal.raise_signal(signal.SIGINT)
+
+    class ObservedRenderer(renderer):
+        def __call__(self, event):
+            nonlocal watch, stop_model
+            super().__call__(event)
+            if stop_model and event.kind == "text_delta":
+                stop_model = False
+                signal.raise_signal(signal.SIGINT)
+            if watch is None and event.kind == "tool_start" and event.data["tool_name"] == "bash":
+                watch = asyncio.create_task(interrupt_started_process())
+
+    monkeypatch.setattr(cli, "StreamRenderer", ObservedRenderer)
+    script_input(
+        monkeypatch,
+        "Do not call tools. Explain sorting in at least 500 words.",
+        "/session", "/new",
+        "Immediately call bash once with the exact command python job.py and timeout_sec 30. Do not use other tools.",
+        "/session", "不要执行任何命令。", "/exit",
+    )
+    try:
+        async with asyncio.timeout(90):
+            await cli.chat(config)
+    finally:
+        if watch is not None:
+            watch.cancel()
+            await asyncio.gather(watch, return_exceptions=True)
+
+    ids = store.list_sessions()
+    assert sorted(store.load(sid, allow_pending=True).stop_reason for sid in ids) == ["cancelled", "interrupted_tools"]
+    for sid in ids:
+        with store.claim(sid):
+            state = store.load(sid, allow_pending=True)
+            assert sum(m["role"] == "user" for m in state.messages) == 1
+    output = capsys.readouterr().out
+    assert output.count("已停止当前任务，返回输入") == 2
+    assert "工具可能已执行但结果未落盘" in output
+    assert marker.exists()
+    await asyncio.sleep(5)
+    assert not late.exists()

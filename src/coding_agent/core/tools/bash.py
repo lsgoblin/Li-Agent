@@ -14,12 +14,14 @@ Windows 进程清理已有测试，POSIX 分支尚未实测。
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryFile
 
+from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
 
 from agent_core.tools import Tool, ToolResult
@@ -158,7 +160,7 @@ async def execute(
         # 日志暂存磁盘；
         # 需要实时展示或磁盘限额时改用有界 PIPE。
         with TemporaryFile() as out_file, TemporaryFile() as err_file:
-            process = await asyncio.create_subprocess_shell(
+            launch = asyncio.create_task(asyncio.create_subprocess_shell(
                 command,
                 cwd=workspace,
                 stdin=asyncio.subprocess.DEVNULL,
@@ -166,26 +168,29 @@ async def execute(
                 stderr=err_file,
                 env=environment,
                 **options,
-            )
+            ))
 
             timed_out = False
 
             try:
-                await asyncio.wait_for(
-                    process.wait(),
-                    timeout=timeout_sec,
-                )
-            except TimeoutError:
-                timed_out = True
-            finally:
-                # 超时和任务取消都要清理进程。
-                if process.returncode is None or timed_out:
+                process = await asyncio.shield(launch)
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=timeout_sec)
+                except TimeoutError:
+                    timed_out = True
                     await _kill_tree(process)
+            except asyncio.CancelledError:
+                # 即使取消发生在启动期间，也先取得进程句柄再清理。
+                try:
+                    await _kill_tree(await launch)
+                except (OSError, RuntimeError, TimeoutError) as exc:
+                    logging.getLogger(__name__).error(
+                        "命令取消时无法确认进程树清理完成（%s），请核对残留进程。", type(exc).__name__
+                    )
+                raise
 
-            stdout, stderr = await asyncio.gather(
-                asyncio.to_thread(_read_output, out_file),
-                asyncio.to_thread(_read_output, err_file),
-            )
+            stdout = await run_disk(_read_output, out_file)
+            stderr = await run_disk(_read_output, err_file)
 
         status = f"exit_code={process.returncode}"
         if timed_out:

@@ -1,9 +1,40 @@
+import asyncio
 import hashlib
+import threading
 
 import pytest
 
 from coding_agent.core.tools import build_default_registry
 from coding_agent.core.tools import edit as edit_module
+
+
+async def test_edit_cancel_waits_for_active_write(tmp_path, monkeypatch):
+    path = tmp_path / "sample.py"
+    path.write_text("before", encoding="utf-8")
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    original = edit_module._edit_text
+
+    def delayed_edit(*args):
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(5)
+        return original(*args)
+
+    monkeypatch.setattr(edit_module, "_edit_text", delayed_edit)
+    edit = build_default_registry(str(tmp_path)).get("edit")
+    task = asyncio.create_task(edit.execute("sample.py", "before", "after"))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        assert path.read_text(encoding="utf-8") == "before"
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert path.read_text(encoding="utf-8") == "after"
 
 
 @pytest.mark.parametrize(

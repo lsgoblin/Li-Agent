@@ -149,9 +149,20 @@ async def test_bash_timeout_kills_child_tree(tmp_path):
     assert not (tmp_path / "leaked.txt").exists()
 
 
-async def test_bash_cancellation_kills_child_tree(tmp_path):
+@pytest.mark.parametrize("during_launch", [False, True])
+async def test_bash_cancellation_kills_child_tree(tmp_path, monkeypatch, during_launch):
     command = child_command(tmp_path)
     bash = build_default_registry(str(tmp_path)).get("bash")
+    launch_gate = asyncio.Event()
+    if during_launch:
+        launch = asyncio.create_subprocess_shell
+
+        async def delayed_launch(*args, **kwargs):
+            process = await launch(*args, **kwargs)
+            await launch_gate.wait()
+            return process
+
+        monkeypatch.setattr(asyncio, "create_subprocess_shell", delayed_launch)
     task = asyncio.create_task(bash.execute(command))
 
     try:
@@ -160,6 +171,8 @@ async def test_bash_cancellation_kills_child_tree(tmp_path):
                 await asyncio.sleep(0.05)
     finally:
         task.cancel()
+        await asyncio.sleep(0)
+        launch_gate.set()
         with pytest.raises(asyncio.CancelledError):
             await task
 

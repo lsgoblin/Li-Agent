@@ -1,11 +1,16 @@
 """交互输入与会话选择，任务仍由应用层运行。"""
 
+import asyncio
+import signal
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 
+from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
@@ -50,13 +55,43 @@ def check_open(store: SessionStore, session_id: str) -> None:
             raise ValueError("会话缺少有效工作区绑定。")
 
 
+async def run_interruptibly(turn: Coroutine[Any, Any, AgentState]) -> AgentState | None:
+    """在终端主线程中，将 Ctrl+C 转给当前轮次并等待其清理。"""
+    loop = asyncio.get_running_loop()
+    parent = asyncio.current_task()
+    interrupted = False
+
+    def cancel_turn() -> None:
+        nonlocal interrupted
+        if not task.done() and not task.cancelling():
+            interrupted = task.cancel()
+
+    def interrupt(_signum, _frame) -> None:
+        loop.call_soon_threadsafe(cancel_turn)
+
+    try:
+        previous = signal.signal(signal.SIGINT, interrupt)
+    except ValueError:
+        turn.close()
+        raise
+    try:
+        task = loop.create_task(turn)
+        return await task
+    except asyncio.CancelledError:
+        if not interrupted or (parent is not None and parent.cancelling()):
+            raise
+        return None
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
 async def chat(config: Config, *, session_id: str | None = None, verbose_tools: bool = False) -> None:
     store = SessionStore(config.session_dir)
     if session_id is not None:
         check_open(store, session_id)
         console.print(f"已打开会话 {session_id}", markup=False)
     prompt = new_prompt()
-    console.print("Enter 提交 · Ctrl+J 换行 · 上下键浏览输入历史 · /help 查看命令", markup=False)
+    console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
 
     while True:
         try:
@@ -64,7 +99,7 @@ async def chat(config: Config, *, session_id: str | None = None, verbose_tools: 
         except EOFError:
             return
         except KeyboardInterrupt:
-            # 空闲时 Ctrl+C 清掉当前输入；运行中的取消交给外层处理。
+            # 空闲时 Ctrl+C 清掉当前输入。
             continue
         stripped = message.strip()
         if not stripped:
@@ -113,9 +148,18 @@ async def chat(config: Config, *, session_id: str | None = None, verbose_tools: 
                 renderer(event)
 
             if session_id is None:
-                state = await run_task(message, config, store=store, on_event=observe)
+                turn = run_task(message, config, store=store, on_event=observe)
             else:
-                state = await submit_turn(session_id, message, config, store=store, on_event=observe)
+                turn = submit_turn(session_id, message, config, store=store, on_event=observe)
+            state = await run_interruptibly(turn)
+            if state is None:
+                renderer.close()
+                console.print("已停止当前任务，返回输入。")
+                if session_id is not None and store.pending(session_id) is not None:
+                    console.print("工具可能已执行但结果未落盘。请先核对工作区，输入 /new 开始新任务。")
+                elif session_id is not None:
+                    console.print("输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。")
+                continue
             session_id = state.session_id
             renderer.finish(state)
             if not state.finished:

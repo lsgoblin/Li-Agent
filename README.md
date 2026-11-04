@@ -77,7 +77,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/session` 查看会话 ID、工作区、停止原因与累计用量。
 - `/new` 切换到新会话，提交第一条任务时才创建记录。
 - `/open <会话 ID>` 打开已完成会话；也可启动时传 `chat --session <会话 ID>`，ID 可由 `sessions` 查到。追问沿用保存的工作区。
-- `/exit` 或 EOF 退出。等待输入时 Ctrl+C 清空编辑；运行中 Ctrl+C 结束本次 CLI，中止后返回输入将在下一步实现。
+- `/exit` 或 EOF 退出。等待输入时 Ctrl+C 清空编辑。运行中 Ctrl+C 停止当前任务，清理结束后返回输入。可输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。有未决工具记录时，先核对工作区。
 
 应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
 
