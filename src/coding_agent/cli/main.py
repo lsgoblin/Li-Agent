@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from dataclasses import replace
 
 import typer
@@ -16,6 +17,7 @@ from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
 from .render import StreamRenderer, console, render_error, render_not_implemented, render_state
+from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
 
@@ -85,6 +87,32 @@ def resume_command(
     else:
         render_state(state)
     raise typer.Exit(code=0 if state.finished else 1)
+
+
+@app.command("chat")
+def chat_command(
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="新会话工作目录"),
+    session_id: str | None = typer.Option(None, "--session", help="打开已完成的会话"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
+    verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
+) -> None:
+    """启动交互式多轮会话。"""
+    try:
+        if not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise ValueError("chat 需要交互式终端；脚本请使用 run 或 resume。")
+        config = Config.from_env()
+        config = replace(config, **{
+            name: value for name, value in (
+                ("workspace", workspace), ("session_dir", sessions_dir), ("max_steps", max_steps),
+            ) if value is not None
+        })
+        asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools))
+    except KeyboardInterrupt:
+        raise typer.Exit(code=130) from None
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
 
 
 @app.command("sessions")

@@ -2,7 +2,7 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 已支持实时正文与工具状态；持续输入与人工审批交互留待后续。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 支持实时正文与工具状态，chat 支持持续对话；人工审批交互留待后续。
 
 read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
@@ -72,7 +72,14 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 `--max-steps` 是本轮请求步数上限，恢复沿用本轮已用步数，不归零；单轮旧会话行为与原来一致。resume 使用保存的原始任务和绝对工作区，保留完整消息、用量、近期动作及已成功生成的摘要；摘要已报告用量不会重复计入。已完成的会话直接展示保存结果，不再请求模型。sessions 和 show 无需 API key，也不请求模型。
 
-应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。当前可用 Python 调用此函数，持续输入的终端入口尚未接入；见 [Day 5 第一小步](docs/history/day5.md)。
+在交互式终端运行 `uv run coding-agent chat --workspace .`。Enter 提交，Ctrl+J 插入换行，空白输入时可用上下键浏览本会话的输入历史。输入 `/help` 看命令，输入 `/` 后按 Tab 补全。
+
+- `/session` 查看会话 ID、工作区、停止原因与累计用量。
+- `/new` 切换到新会话，提交第一条任务时才创建记录。
+- `/open <会话 ID>` 打开已完成会话；也可启动时传 `chat --session <会话 ID>`，ID 可由 `sessions` 查到。追问沿用保存的工作区。
+- `/exit` 或 EOF 退出。等待输入时 Ctrl+C 清空编辑；运行中 Ctrl+C 结束本次 CLI，中止后返回输入将在下一步实现。
+
+应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
 
 `run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 已消费事件显示实时正文与工具开始/最终结果，尚无工具 stdout 中途更新。
 
@@ -104,7 +111,7 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/day3.md)。
 6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/day4.md)；后续按 [Pi 产品复刻路线](docs/product/roadmap.md) 推进交互式产品能力。
 
-新建、列出、查看和恢复会话已有命令入口；终端连续追问和交互式会话切换尚待设计。
+新建、列出、查看和恢复会话已有命令入口；chat 可连续追问、切换到新会话或打开已完成会话。
 
 ## 验收线
 

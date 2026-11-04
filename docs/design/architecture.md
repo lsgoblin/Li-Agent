@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第三小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第四小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
 
 阶段过程见 [文档导航](../README.md#阶段历史)。
 
@@ -81,7 +81,7 @@ coding_agent -> agent_core -> agent_ai
 
 ```text
 __main__ / coding-agent
-    -> cli.main：解析 run / resume / sessions / show
+    -> cli.main：解析 run / resume / chat / sessions / show
     -> config：读取应用配置
     -> app.run_task：绑定模型参数、输出上限、上下文策略和编程工具注册表
     -> agent_core.loop.run：恢复状态、准备发送视图、工具前写日志、稳定边界保存
@@ -117,7 +117,7 @@ DeepSeek 流式适配已实现正文和 reasoning 分流、按 index 累积工�
 
 最小 Agent 主循环已接通模型与实际工具执行，按调用 ID 回灌结果，并保留 reasoning。工具参数需为 JSON 对象且参数名必须在工具 Schema 中声明；工具错误回传模型，步数耗尽、重复动作、审批需求和模型异常都有明确的停止原因。真实集成测试已验证读取、修改和再次读取文件的闭环，以及步数上限、重复动作停止、工具错误回传、鉴权失败和 CLI 启动。补充验收覆盖审批后不执行同批后续工具并补齐结果配对、缺参、错误参数类型、未知工具及额外 workspace_root 参数拦截；取消继续向上传播。
 
-Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CLI 提供 run、resume、sessions、show。Day 4 已接通评测执行和固定公开子集；Day 5 第一小步增加应用层连续追问，实时展示已接入 run/resume，人工审批交互及终端连续追问尚未实现。非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序等模型异常情况尚无专项验收；主动断开真实 HTTP 响应的测试不等同于穷尽所有服务端断流方式。
+Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CLI 提供 run、resume、chat、sessions、show。Day 4 已接通评测执行和固定公开子集；Day 5 第一小步增加应用层连续追问，实时展示已接入 run/resume，chat 已支持终端连续追问，人工审批交互尚未实现。非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序等模型异常情况尚无专项验收；主动断开真实 HTTP 响应的测试不等同于穷尽所有服务端断流方式。
 
 ## 会话与上下文的实现边界
 
@@ -126,7 +126,7 @@ Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CL
 - `session.py` 已实现 v2 快照与执行前日志，校验状态类型、原始任务、工具配对、摘要边界和状态不倒退。完整的 pending 记录尚未被对应请求和结果快照结束时拒绝自动恢复。旧 v1 快照只保留读取兼容，不能作为新式工具执行日志使用。Windows 使用 msvcrt、POSIX 使用 flock 的非阻塞进程锁；本轮实测 Windows，POSIX 分支未在此环境实测。
 - `context.py` 已实现预算估算、完整消息组截断和增量摘要缓存；手动压缩等产品功能按功能清单推进。
 - `safety.py` 已在具体工具执行前接入路径和命令检查；人工审批交互后续由应用层接入。
-- `app.py` 已绑定上下文、持久化回调与模型输出上限。默认 32000 是开发用的粗估阈值，不等于模型窗口大小，预算校准和 tokenizer 留待后期。终端连续追问和交互式会话切换需后续设计。
+- `app.py` 已绑定上下文、持久化回调与模型输出上限。默认 32000 是开发用的粗估阈值，不等于模型窗口大小，预算校准和 tokenizer 留待后期。`cli/chat.py` 使用 prompt_toolkit 实现多行编辑、输入历史与基础命令。新任务调用 `run_task`，后续追问调用 `submit_turn`，每轮复用 StreamRenderer。打开会话时检查锁、快照、完成状态及工作区，追问时由应用层再次检查；chat 不自动恢复未完成任务。
 
 ## 新功能放在哪里
 

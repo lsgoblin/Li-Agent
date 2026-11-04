@@ -1,0 +1,96 @@
+import asyncio
+from dataclasses import replace
+from uuid import uuid4
+
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from typer.testing import CliRunner
+
+from coding_agent.cli import chat as cli
+from coding_agent.cli.main import app
+from coding_agent.config import Config
+from coding_agent.core.session import SessionStore
+
+
+def script_input(monkeypatch, *messages):
+    class Script:
+        async def prompt_async(self):
+            return next(inputs)
+
+    inputs = iter(messages)
+    monkeypatch.setattr(cli, "new_prompt", Script)
+
+
+async def test_multiline_keys_and_history():
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        prompt = cli.new_prompt()
+        pipe.send_text("中文\nprint(1)\r")
+        assert await asyncio.wait_for(prompt.prompt_async(), 5) == "中文\nprint(1)"
+        pipe.send_text("\x1b[A\r")
+        assert await asyncio.wait_for(prompt.prompt_async(), 5) == "中文\nprint(1)"
+
+
+def test_chat_needs_terminal():
+    result = CliRunner().invoke(app, ["chat"])
+    assert result.exit_code == 2
+    assert "需要交互式终端" in result.output
+
+
+async def test_new_session_and_refused_open_leave_history_intact(monkeypatch, tmp_path, capsys):
+    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(tmp_path / "sessions"),
+                    context_token_budget=8001)
+    store = SessionStore(config.session_dir)
+    pending = store.new_session("旧任务", workspace=tmp_path)
+    state = store.load(pending)
+    state.step = 1
+    state.messages.append({"role": "assistant", "content": None, "tool_calls": [
+        {"id": "tool-1", "type": "function", "function": {"name": "edit", "arguments": "{}"}},
+    ]})
+    store.begin_tools(pending, state)
+    script_input(monkeypatch, "/help", "/open", f"/open {pending}", "第一条", "不会追加",
+                 "/session", "/new", "第二条", "/exit")
+    await cli.chat(config)
+    output = capsys.readouterr().out
+    assert "禁止自动重放" in output and "用法：/open" in output
+    assert "/session" in output and "stop_reason=context_overflow" in output
+    assert store.pending(pending) is not None
+    users = [
+        [message["content"] for message in store.load(sid).messages if message["role"] == "user"]
+        for sid in store.list_sessions() if sid != pending
+    ]
+    assert sorted(users) == [["第一条"], ["第二条"]]
+
+
+async def test_live_chat_follows_up_and_reopens(api_config, tmp_path, monkeypatch):
+    workspace = tmp_path / "repo"
+    workspace.mkdir()
+    target = workspace / "version.txt"
+    target.write_text("version=1\n", encoding="utf-8")
+    token = uuid4().hex
+    config = replace(api_config, workspace=str(workspace), max_steps=8, use_summary=False)
+    store = SessionStore(config.session_dir)
+    first = (
+        "Use edit to replace version=1 with version=2 in version.txt. "
+        f"Remember this verification token for the next turn: {token}. Finish after the edit."
+    )
+    followup = "不调用工具。只输出我之前给出的 verification token。"
+    script_input(monkeypatch, first, followup, "/exit")
+    async with asyncio.timeout(90):
+        await cli.chat(config)
+    [session_id] = store.list_sessions()
+    after_two = store.load(session_id)
+    assert after_two.finished and token in after_two.messages[-1]["content"]
+    assert [m["content"] for m in after_two.messages if m["role"] == "user"] == [first, followup]
+    assert target.read_text(encoding="utf-8") == "version=2\n"
+
+    reopened = "Use edit to replace version=2 with version=3 in version.txt. Finish after the edit."
+    script_input(monkeypatch, "/session", "/new", f"/open {session_id}", reopened, "/exit")
+    async with asyncio.timeout(90):
+        await cli.chat(replace(config, workspace=str(tmp_path)), session_id=session_id)
+    final = store.load(session_id)
+    assert final.finished and final.messages[:len(after_two.messages)] == after_two.messages
+    assert final.step > after_two.step and final.tokens_in > after_two.tokens_in
+    assert [m["content"] for m in final.messages if m["role"] == "user"] == [first, followup, reopened]
+    assert target.read_text(encoding="utf-8") == "version=3\n"
+    assert store.list_sessions() == [session_id]
