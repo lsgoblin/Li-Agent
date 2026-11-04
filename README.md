@@ -2,7 +2,7 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；人工审批交互与实时流式展示留待后续。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 已支持实时正文与工具状态；持续输入与人工审批交互留待后续。
 
 read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
@@ -58,7 +58,7 @@ uv run --extra dev pytest -q
 ```
 
 `uv sync --extra dev` 会将三个源码包以可编辑模式安装，并安装测试依赖。
-`run` 默认创建会话并打印 session_id，展示停止原因、累计步数和 token 统计，正常结束时再输出最后一条 assistant 正文；正文按纯文本显示，保留 Rich 标记和 emoji 写法，不展示 reasoning 或中间工具消息。实时流式渲染后续接入。模型正常结束时退出码为 0，运行未完成时为 1；配置、存储、锁冲突或恢复拒绝等已捕获错误返回 2。模型正常结束不代表修改已经通过测试，仍需检查任务结果。
+`run` 默认创建会话并打印 session_id，展示停止原因、累计步数和 token 统计，默认逐片输出 assistant 正文，并在 stderr 显示等待模型、工具动作、结果摘要、耗时和错误；最终汇总不重复正文。正文保留 Rich 标记和 emoji 原文，不展示 reasoning。`--no-stream` 恢复仅最终结果的展示，`--verbose-tools` 显示工具完整返回与参数（工具自身的截断仍有效）。模型正常结束时退出码为 0，运行未完成时为 1；配置、存储、锁冲突或恢复拒绝等已捕获错误返回 2。模型正常结束不代表修改已经通过测试，仍需检查任务结果。
 
 会话默认保存到启动目录的 `.agent-sessions/`，可通过 `AGENT_SESSION_DIR` 或 `--sessions-dir` 指定。以下命令中的 SESSION_ID 使用 run 输出的实际 ID：
 
@@ -74,7 +74,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。当前可用 Python 调用此函数，持续输入的终端入口尚未接入；见 [Day 5 第一小步](docs/history/day5.md)。
 
-`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；当前 CLI 仍展示最终结果，尚未接入实时渲染或工具 stdout 更新。
+`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 已消费事件显示实时正文与工具开始/最终结果，尚无工具 stdout 中途更新。
 
 工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
 
@@ -100,7 +100,7 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 1. 已完成：read、edit、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
 2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
-4. 已接入 CLI 最终正文输出，以及 token 统计、步数限制与无进展检测；实时流式展示后续接入。
+4. 已接入 CLI 实时正文、工具状态与最终汇总，以及 token 统计、步数限制与无进展检测。
 5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/day3.md)。
 6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/day4.md)；后续按 [Pi 产品复刻路线](docs/product/roadmap.md) 推进交互式产品能力。
 

@@ -3,17 +3,19 @@
 from rich.console import Console
 
 from agent_core.state import AgentState
+from agent_core.events import RunEvent
 
 console = Console()
+status_console = Console(stderr=True)
 
 
-def render_state(state: AgentState) -> None:
+def render_state(state: AgentState, *, show_content: bool = True) -> None:
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
     console.print(f"tokens in={state.tokens_in} out={state.tokens_out}")
 
-    if not state.finished or not state.messages:
+    if not show_content or not state.finished or not state.messages:
         return
     last = state.messages[-1]
     if last.get("role") != "assistant" or last.get("tool_calls"):
@@ -23,6 +25,73 @@ def render_state(state: AgentState) -> None:
     if isinstance(content, str) and content.strip():
         console.print()
         console.print(content, markup=False, highlight=False, emoji=False)
+
+
+class StreamRenderer:
+    """仅消费事件；不修改运行状态或执行存储操作。"""
+
+    def __init__(self, model: str, *, verbose_tools: bool = False) -> None:
+        self.model = model
+        self.verbose_tools = verbose_tools
+        self.message_index: int | None = None
+        self.complete = False
+        self.line_open = False
+
+    def close(self) -> None:
+        if self.line_open:
+            console.print()
+            self.line_open = False
+
+    def status(self, text: str) -> None:
+        self.close()
+        status_console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
+
+    def __call__(self, event: RunEvent) -> None:
+        data = event.data
+        if event.kind == "run_start":
+            self.status(f"[准备上下文] model={self.model} session_id={event.session_id}")
+        elif event.kind == "turn_start":
+            self.status(f"[等待模型] step={event.step}")
+        elif event.kind == "text_delta":
+            self.message_index = data["message_index"]
+            self.complete = False
+            text = data["text"]
+            console.print(text, end="", markup=False, highlight=False, emoji=False, soft_wrap=True)
+            if text:
+                self.line_open = not text.endswith("\n")
+        elif event.kind == "message_end":
+            self.complete = True
+            self.close()
+        elif event.kind == "tool_start":
+            label = "工具跳过" if data["skipped"] else "执行工具"
+            args = data["arguments"]
+            if not self.verbose_tools and len(args) > 160:
+                args = args[:160] + "…"
+            self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {args}")
+        elif event.kind == "tool_end":
+            result = data["result"]
+            if result is None:
+                self.status(f"[工具中断] {data['tool_name']}：结果未确认保存，请核对会话状态。")
+                return
+            label = ("工具跳过" if data["skipped"] else
+                     "工具超时" if result.meta.get("timed_out") else
+                     "工具完成" if result.ok else "工具失败")
+            content = result.to_message()
+            if not self.verbose_tools and len(content) > 600:
+                content = content[:400] + "\n…\n" + content[-200:] + "\n（已省略；--verbose-tools 查看完整返回）"
+            self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {data['elapsed']:.2f}s\n{content}")
+        elif event.kind == "error":
+            self.status(f"[运行错误] {data['stop_reason']}")
+        elif event.kind == "run_end":
+            if self.message_index is not None and not self.complete:
+                self.status("[未完成正文] 上方分片未保存为完整消息。")
+            saved = "已保存" if data["persisted"] else "本次未确认写入"
+            self.status(f"[运行结束] stop_reason={data['stop_reason']}；{saved}")
+
+    def finish(self, state: AgentState) -> None:
+        self.close()
+        streamed_final = self.complete and self.message_index == len(state.messages) - 1
+        render_state(state, show_content=not streamed_final)
 
 
 def render_not_implemented(exc: NotImplementedError) -> None:

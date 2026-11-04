@@ -38,7 +38,8 @@ def test_run_creates_session_and_local_commands_need_no_key(monkeypatch, tmp_pat
     assert shown.exit_code == 0 and "context_overflow" in shown.output
 
 
-def test_resume_completed_session_is_offline_and_keeps_final_text(monkeypatch, tmp_path):
+@pytest.mark.parametrize("stream_option", [[], ["--no-stream"]])
+def test_resume_completed_session_is_offline_and_keeps_final_text(monkeypatch, tmp_path, stream_option):
     environment(monkeypatch, tmp_path)
     store = SessionStore(tmp_path / "sessions")
     sid = store.new_session("task", workspace=tmp_path)
@@ -46,9 +47,10 @@ def test_resume_completed_session_is_offline_and_keeps_final_text(monkeypatch, t
                        messages=[{"role": "user", "content": "task"},
                                  {"role": "assistant", "content": "[red]DONE[/red] :smile:"}])
     store.append_step(sid, state)
-    result = runner.invoke(app, ["resume", sid, "--max-steps", "3"])
+    result = runner.invoke(app, ["resume", sid, "--max-steps", "3", *stream_option])
     assert result.exit_code == 0, result.output
     assert "[red]DONE[/red] :smile:" in result.output
+    assert result.output.count("[red]DONE[/red] :smile:") == 1
     assert asdict(store.load(sid)) == asdict(state)
 
 

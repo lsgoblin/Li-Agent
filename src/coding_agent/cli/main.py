@@ -15,7 +15,7 @@ from coding_agent.app import resume_task, run_task
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
-from .render import console, render_error, render_not_implemented, render_state
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
 
@@ -31,8 +31,11 @@ def run_command(
     workspace: str = typer.Option(".", "--workspace", "-w", help="agent 的工作目录"),
     max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
+    stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
+    verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
 ) -> None:
     """执行一个任务。"""
+    renderer = None
     try:
         config = Config.from_env()
         if workspace != ".":
@@ -41,7 +44,8 @@ def run_command(
             config = replace(config, max_steps=max_steps)
         if sessions_dir is not None:
             config = replace(config, session_dir=sessions_dir)
-        state = asyncio.run(run_task(task, config))
+        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
+        state = asyncio.run(run_task(task, config, on_event=renderer))
     except NotImplementedError as exc:
         render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
@@ -49,7 +53,10 @@ def run_command(
         render_error(exc)
         raise typer.Exit(code=2) from exc
 
-    render_state(state)
+    if renderer is not None:
+        renderer.finish(state)
+    else:
+        render_state(state)
     raise typer.Exit(code=0 if state.finished else 1)
 
 
@@ -58,6 +65,8 @@ def resume_command(
     session_id: str,
     max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限，恢复沿用已用步数"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
+    verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""
     try:
@@ -66,11 +75,15 @@ def resume_command(
             config = replace(config, max_steps=max_steps)
         if sessions_dir is not None:
             config = replace(config, session_dir=sessions_dir)
-        state = asyncio.run(resume_task(session_id, config))
+        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
+        state = asyncio.run(resume_task(session_id, config, on_event=renderer))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
-    render_state(state)
+    if renderer is not None:
+        renderer.finish(state)
+    else:
+        render_state(state)
     raise typer.Exit(code=0 if state.finished else 1)
 
 

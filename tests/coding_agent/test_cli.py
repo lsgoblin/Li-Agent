@@ -10,21 +10,23 @@ runner = CliRunner()
 
 
 @pytest.mark.parametrize("finished,exit_code", [(True, 0), (False, 1)])
+@pytest.mark.parametrize("stream_option", [[], ["--no-stream"]])
 def test_run_command_passes_workspace_and_reports_result(
-    monkeypatch, tmp_path, finished, exit_code
+    monkeypatch, tmp_path, finished, exit_code, stream_option
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
 
-    async def fake_run_task(task, config):
+    async def fake_run_task(task, config, *, on_event=None):
         assert task == "修复测试"
         assert config.workspace == "repo"
+        assert (on_event is None) == bool(stream_option)
         return AgentState(
             finished=finished, stop_reason="test", step=2, tokens_in=10, tokens_out=5
         )
 
     monkeypatch.setattr(cli, "run_task", fake_run_task)
-    result = runner.invoke(cli.app, ["run", "修复测试", "--workspace", "repo"])
+    result = runner.invoke(cli.app, ["run", "修复测试", "--workspace", "repo", *stream_option])
     assert result.exit_code == exit_code
     assert "stop_reason=test steps=2" in result.output
     assert "tokens in=10 out=5" in result.output
@@ -40,6 +42,8 @@ def test_run_command_executes_real_task(api_config, tmp_path) -> None:
     assert "stop_reason=done steps=1" in result.output
     assert "tokens in=" in result.output
     assert expected in result.output
+    assert result.output.count(expected) == 1
+    assert "[等待模型]" in result.output and "[运行结束]" in result.output
 
 
 def test_run_command_reports_missing_key(monkeypatch, tmp_path) -> None:

@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第二小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第三小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
 
 阶段过程见 [文档导航](../README.md#阶段历史)。
 
@@ -87,11 +87,11 @@ __main__ / coding-agent
     -> agent_core.loop.run：恢复状态、准备发送视图、工具前写日志、稳定边界保存
 ```
 
-`loop.run` 已实现消息组装、模型调用、顺序调度工具与结果回灌。每步代表一次模型请求尝试，消费完整响应并确认 done 后才执行工具。CLI 通过 `render.py` 展示停止原因、步数和 token 统计，正常结束时输出最后一条 assistant 正文。正文关闭 Rich 标记解析、语法高亮和 emoji 替换，不展示 reasoning 或中间工具消息；实时流式渲染后续接入。
+`loop.run` 已实现消息组装、模型调用、顺序调度工具与结果回灌。每步代表一次模型请求尝试，消费完整响应并确认 done 后才执行工具。CLI 通过 `render.py` 的 `StreamRenderer` 消费通知，stdout 逐片显示正文，stderr 显示模型/会话、等待模型、工具开始、结果摘要、耗时和错误；最终展示累计步数及 token 汇总并抑制已显示的最终正文。正文关闭 Rich 标记解析、语法高亮和 emoji 替换，不展示 reasoning。`--no-stream` 使用原最终结果渲染，`--verbose-tools` 展示完整工具返回。渲染器不修改状态或驱动保存。
 
 `AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、bash 及默认工具集的组装属于编程应用。
 
-`agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件](runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 实时渲染与工具 stdout 更新尚未接入。
+`agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件](runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 已消费事件实时渲染，工具 stdout 更新尚未接入。
 
 运行时的可选 `prepare_messages(messages, schemas)` 回调支持同步结果或 Awaitable，接收完整历史并返回本次发送视图，不覆盖 `AgentState.messages`。应用默认注入 `SummaryContext`，按完整 assistant 与本批全部 tool 结果分组，保留所有 system、初始任务和最新非 system 组，reasoning 随对应消息保留。超预算时对移除范围生成事实摘要，成功与失败范围分别缓存；失败时回退到 `compact()`。固定内容仍无法容纳时以 `context_overflow` 停止，不增加请求步数；取消向上传播。
 
@@ -117,7 +117,7 @@ DeepSeek 流式适配已实现正文和 reasoning 分流、按 index 累积工�
 
 最小 Agent 主循环已接通模型与实际工具执行，按调用 ID 回灌结果，并保留 reasoning。工具参数需为 JSON 对象且参数名必须在工具 Schema 中声明；工具错误回传模型，步数耗尽、重复动作、审批需求和模型异常都有明确的停止原因。真实集成测试已验证读取、修改和再次读取文件的闭环，以及步数上限、重复动作停止、工具错误回传、鉴权失败和 CLI 启动。补充验收覆盖审批后不执行同批后续工具并补齐结果配对、缺参、错误参数类型、未知工具及额外 workspace_root 参数拦截；取消继续向上传播。
 
-Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CLI 提供 run、resume、sessions、show。Day 4 已接通评测执行和固定公开子集；Day 5 第一小步增加应用层连续追问，人工审批交互、实时展示及终端连续追问尚未实现。非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序等模型异常情况尚无专项验收；主动断开真实 HTTP 响应的测试不等同于穷尽所有服务端断流方式。
+Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CLI 提供 run、resume、sessions、show。Day 4 已接通评测执行和固定公开子集；Day 5 第一小步增加应用层连续追问，实时展示已接入 run/resume，人工审批交互及终端连续追问尚未实现。非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序等模型异常情况尚无专项验收；主动断开真实 HTTP 响应的测试不等同于穷尽所有服务端断流方式。
 
 ## 会话与上下文的实现边界
 
