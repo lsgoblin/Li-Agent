@@ -14,9 +14,7 @@ import os
 import shutil
 from difflib import get_close_matches
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-
-from coding_agent.core.disk import run_disk
+from coding_agent.core.disk import run_disk, staged_write
 from coding_agent.core.safety import Decision, SafetyPolicy
 
 
@@ -85,17 +83,7 @@ def _edit_text(
         text[:start] + new + text[start + len(old):]
     ).encode("utf-8")
 
-    temp_path = None
-
-    try:
-        with NamedTemporaryFile(
-            mode="wb", dir=target.parent, delete=False
-        ) as temporary:
-            temp_path = Path(temporary.name)
-            temporary.write(updated)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-
+    with staged_write(target, updated) as temp_path:
         shutil.copymode(target, temp_path)
 
         if target.read_bytes() != before:
@@ -104,9 +92,6 @@ def _edit_text(
             )
 
         os.replace(temp_path, target)
-    finally:
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
 
     number = text.count("\n", 0, start) + 1
 

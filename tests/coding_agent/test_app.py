@@ -34,7 +34,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
             "model": config.model, "max_tokens": config.max_output_tokens,
         }
         schemas = tools.schemas()
-        assert {tool["function"]["name"] for tool in schemas} == {"read", "edit", "bash"}
+        assert {tool["function"]["name"] for tool in schemas} == {"read", "edit", "bash", "write"}
         messages = [
             {"role": "user", "content": task},
             {"role": "assistant", "content": "x" * config.input_token_budget},

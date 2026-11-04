@@ -2,9 +2,9 @@
 
 自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 支持实时正文与工具状态，chat 支持持续对话；人工审批交互留待后续。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、write、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 支持实时正文与工具状态，chat 支持持续对话；人工审批交互留待后续。
 
-read、edit 的目标路径受工作区检查；bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
+read、edit、write 的目标路径受工作区检查。write 接受完整 UTF-8 文本，创建缺失的父目录或原子替换已有文件。局部替换使用 edit。bash 以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；人工审批交互待实现。
 
 ## 定位
 
@@ -28,7 +28,7 @@ coding_agent -> agent_core -> agent_ai
 | `src/agent_core/loop.py`、`state.py` | 通用主循环、终止条件、无进展检测与状态 | 必须自己写 |
 | `src/agent_core/tools.py` | 通用工具类型与注册表 | 必须自己写 |
 | `src/coding_agent/app.py` | 组装模型、工具与运行时，后续接入会话等应用能力 | 必须自己写 |
-| `src/coding_agent/core/tools/` | 编程工具定义、默认工具集与执行（read / edit / bash） | 必须自己写 |
+| `src/coding_agent/core/tools/` | 编程工具定义、默认工具集与执行（read / edit / write / bash） | 必须自己写 |
 | `src/coding_agent/core/context.py` | 上下文压缩（截断 / 摘要 / 可选检索召回） | 必须自己写 |
 | `src/coding_agent/core/safety.py` | 危险命令审批、路径白名单 | 必须自己写 |
 | `src/coding_agent/core/session.py` | session 持久化、崩溃恢复 | 必须自己写 |
@@ -104,7 +104,7 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 
 ## 实现顺序
 
-1. 已完成：read、edit、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
+1. 已完成：read、edit、write、bash 工具，以及路径和命令安全检查；人工审批交互待实现。
 2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 实时正文、工具状态与最终汇总，以及 token 统计、步数限制与无进展检测。

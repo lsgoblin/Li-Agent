@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 Day 5 第五小步后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述 第二阶段接入 write 后的实际代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
 
 阶段过程见 [文档导航](../README.md#阶段历史)。
 
@@ -37,6 +37,7 @@ coding-agent/
 │       │       ├── registry.py
 │       │       ├── read.py
 │       │       ├── edit.py
+│       │       ├── write.py
 │       │       └── bash.py
 │       └── cli/
 │           ├── __init__.py
@@ -89,7 +90,7 @@ __main__ / coding-agent
 
 `loop.run` 已实现消息组装、模型调用、顺序调度工具与结果回灌。每步代表一次模型请求尝试，消费完整响应并确认 done 后才执行工具。CLI 通过 `render.py` 的 `StreamRenderer` 消费通知，stdout 逐片显示正文，stderr 显示模型/会话、等待模型、工具开始、结果摘要、耗时和错误；最终展示累计步数及 token 汇总并抑制已显示的最终正文。正文关闭 Rich 标记解析、语法高亮和 emoji 替换，不展示 reasoning。`--no-stream` 使用原最终结果渲染，`--verbose-tools` 展示完整工具返回。渲染器不修改状态或驱动保存。
 
-`AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、bash 及默认工具集的组装属于编程应用。
+`AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、write、bash 及默认工具集的组装属于编程应用。
 
 `agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件](runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 已消费事件实时渲染，工具 stdout 更新尚未接入。
 
@@ -107,9 +108,9 @@ __main__ / coding-agent
 
 ## 当前完成范围
 
-已实现配置读取、状态结构、重复动作检测、通用工具注册表、编程工具 Schema、应用组装、CLI 参数与结果展示，以及 read、edit、bash 的实际执行。
+已实现配置读取、状态结构、重复动作检测、通用工具注册表、编程工具 Schema、应用组装、CLI 参数与结果展示，以及 read、edit、write、bash 的实际执行。
 
-默认工具注册表为三个工具绑定工作区。read、edit 在访问文件前检查解析后的目标路径；bash 执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。ASK 返回 `requires_approval`，命令不会启动，人工审批交互尚未实现。
+默认工具注册表为四个工具绑定工作区。read、edit、write 在访问文件前检查解析后的目标路径。write 自动创建父目录，与 edit 共用同目录临时文件和等待磁盘操作收尾的机制。bash 执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。ASK 返回 `requires_approval`，命令不会启动，人工审批交互尚未实现。
 
 bash 支持输出截断、退出码回收，以及超时和取消时的进程树清理。工作区仅作为 shell 的初始目录，命令仍可能访问工作区外的路径；当前检查不构成文件系统沙箱。Windows 进程清理已有测试，POSIX 分支尚未实测。
 

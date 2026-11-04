@@ -8,37 +8,11 @@ from agent_core.tools import ToolRegistry
 from .bash import BASH
 from .edit import EDIT
 from .read import READ
+from .write import WRITE
 
 
 def build_default_registry(workspace_root: str = ".",) -> ToolRegistry:
-
-
-    bound_read = replace(
-        READ,
-        execute=partial(
-            READ.execute,
-            workspace_root=workspace_root,
-        ),
-    )
-
-    bound_edit = replace(
-        EDIT,
-        execute=partial(
-            EDIT.execute,
-            workspace_root=workspace_root,
-        ),
-    )
-
-    bound_bash = replace(
-        BASH,
-        execute=partial(
-            BASH.execute,
-            workspace_root=workspace_root,
-        ),
-    )
-
-
     registry = ToolRegistry()
-    for tool in (bound_read, bound_edit, bound_bash):
-        registry.register(tool)
+    for tool in (READ, EDIT, BASH, WRITE):
+        registry.register(replace(tool, execute=partial(tool.execute, workspace_root=workspace_root)))
     return registry
