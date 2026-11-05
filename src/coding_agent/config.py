@@ -43,12 +43,15 @@ class Config:
     use_summary: bool = True
     bash_path: str | None = None
     bash_fallback_encoding: str | None = None
+    discovery_tools: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
             raise ValueError("session_dir 必须是非空路径。")
         if type(self.use_summary) is not bool:
             raise ValueError("use_summary 必须是布尔值。")
+        if type(self.discovery_tools) is not bool:
+            raise ValueError("discovery_tools 必须是布尔值。")
         if self.bash_fallback_encoding is not None:
             try:
                 b"\x00".decode(self.bash_fallback_encoding, errors="replace")
@@ -103,6 +106,9 @@ class Config:
         ).strip().lower()
         if summary_switch not in ("true", "false"):
             raise ValueError("AGENT_USE_SUMMARY 必须是 true 或 false。")
+        discovery_switch = os.environ.get("AGENT_DISCOVERY_TOOLS", "false").strip().lower()
+        if discovery_switch not in ("true", "false"):
+            raise ValueError("AGENT_DISCOVERY_TOOLS 必须是 true 或 false。")
 
         return cls(
             api_key=api_key,
@@ -126,4 +132,5 @@ class Config:
             use_summary=summary_switch == "true",
             bash_path=os.environ.get("AGENT_BASH_PATH", "").strip() or None,
             bash_fallback_encoding=os.environ.get("AGENT_BASH_FALLBACK_ENCODING", "").strip() or None,
+            discovery_tools=discovery_switch == "true",
         )

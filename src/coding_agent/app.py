@@ -38,6 +38,7 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
         config.workspace,
         bash_path=config.bash_path,
         bash_fallback_encoding=config.bash_fallback_encoding,
+        discovery_tools=config.discovery_tools,
     )
     rule_files: tuple[str, ...] = ()
 

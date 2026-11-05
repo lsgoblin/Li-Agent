@@ -39,6 +39,7 @@ coding-agent/
 │       │       ├── read.py
 │       │       ├── edit.py
 │       │       ├── write.py
+│       │       ├── discovery.py
 │       │       └── bash.py
 │       └── cli/
 │           ├── __init__.py
@@ -112,6 +113,8 @@ __main__ / coding-agent
 已实现配置读取、状态结构、重复动作检测、通用工具注册表、编程工具 Schema、应用组装、CLI 参数与结果展示，以及 read、edit、write、bash 的实际执行。
 
 默认工具注册表为四个工具绑定工作区。read、edit、write 在访问文件前检查解析后的目标路径。write 自动创建父目录，与 edit 共用同目录临时文件和等待磁盘操作收尾的机制。bash 执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。ASK 返回 `requires_approval`，命令不会启动，人工审批交互尚未实现。
+
+可选的 grep、find、ls 共用工作区路径检查和输出上限。grep 和 find 直接启动 ripgrep 进程，从管道按记录读取。ls 在磁盘线程中读取一层目录。
 
 bash 直接启动选定的 Bash，命令作为 `-c` 参数传入。应用配置经工具注册表传递给执行器。stdout 和 stderr 分别按 UTF-8 优先、指定编码回退的规则解码，支持头尾截断、退出码回收，以及超时和取消时的进程树清理。工作区仅作为 Bash 的初始目录，命令仍可能访问工作区外的路径；当前检查不构成文件系统沙箱。Windows 进程清理已有测试，POSIX 分支尚未实测。
 

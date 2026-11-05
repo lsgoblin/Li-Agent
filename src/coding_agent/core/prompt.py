@@ -29,6 +29,8 @@ def build_system_prompt(
                 f"命令解释器为 Bash（{shell}），请使用 Bash 语法。"
                 "命令需要审批时，向用户报告并等待审批。"
             )
+    if {"grep", "find", "ls"}.issubset(tool_names):
+        sections.append("优先用 grep 搜索内容、find 查找文件、ls 浏览目录。")
     sections.append(
         "文件工具的路径限于工作区。项目规则用于指导当前任务，"
         "遵循用户要求和工具权限。规则冲突时，优先采用更接近工作区的规则。"

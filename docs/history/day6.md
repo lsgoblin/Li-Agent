@@ -26,4 +26,10 @@ Windows 使用 `D:/Git/bin/bash.exe` 验收。离线回归 272 passed，50 desel
 
 规则文本从用户目录及最近 Git 根目录到工作区加载，兼容 `.AGENTS.md`，流式 CLI 显示文件路径。规则每次运行或继续会话时重新读取。
 
-2026-11-05 Windows 离线回归 274 passed，51 deselected。真实 DeepSeek 测试 4 项通过，覆盖固定预算下的压缩与溢出、追问时规则重载、恢复时读取原工作区规则。本小步待审核。
+2026-11-05 Windows 离线回归 274 passed，51 deselected。真实 DeepSeek 测试 4 项通过，覆盖固定预算下的压缩与溢出、追问时规则重载、恢复时读取原工作区规则。本小步已单独提交为 `be5f01e`。
+
+## 第四小步 · grep / find / ls
+
+通过 `AGENT_DISCOVERY_TOOLS=true` 启用三项只读工具。grep 与 find 使用 PATH 上的 ripgrep，沿用忽略规则和工作区路径检查，输出按条数与字节数限制。ls 直接读取一层目录并按名称排序。真实 DeepSeek 测试成功使用三项工具查找文本。Windows 手动检查确认递归搜索跳过了指向工作区外的目录联接。
+
+Windows 离线回归 279 passed，52 deselected，真实 DeepSeek 测试 1 项通过。本小步待审核。
