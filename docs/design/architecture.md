@@ -106,6 +106,8 @@ __main__ / coding-agent
 
 应用默认创建会话，使用存储在头记录的绝对工作区续跑，并通过线程执行文件 IO；取消时等待在途写入结束后才释放锁。每次 checkpoint 先 flush 摘要元数据及新增已报告用量，恢复时重用保存的摘要与边界。
 
+会话名称使用独立的 name 日志记录，修改时获取会话锁。`SessionStore.summaries` 按绝对工作区筛选，按文件修改时间排序，供离线 sessions 和 chat 的列表及最近会话选择复用。打开时仍使用已有的完整状态检查。
+
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
 ## 当前完成范围

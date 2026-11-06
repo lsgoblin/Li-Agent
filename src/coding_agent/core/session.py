@@ -187,7 +187,9 @@ class SessionStore:
         for record in records[1:]:
             if not isinstance(record, dict):
                 raise ValueError("无效的会话记录。")
-            if set(record) == {"pending"}:
+            if set(record) == {"name"}:
+                header["name"] = self._validate_name(record["name"])
+            elif set(record) == {"pending"}:
                 if header["version"] != 2:
                     raise ValueError("旧版会话不支持工具执行前记录。")
                 if pending is not None or state.finished:
@@ -268,6 +270,48 @@ class SessionStore:
 
     def workspace(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("workspace")
+
+    @staticmethod
+    def _validate_name(name: str) -> str:
+        if (
+            not isinstance(name, str) or not name.strip() or len(name) > 80
+            or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        ):
+            raise ValueError("会话名称须为 1 至 80 个字符的单行文本。")
+        return name.strip()
+
+    def set_name(self, session_id: str, name: str) -> None:
+        name = self._validate_name(name)
+        with self.claim(session_id):
+            _, valid_end, _, _ = self._read(session_id)
+            self._append_record(session_id, valid_end, {"name": name})
+
+    def describe(self, session_id: str) -> dict[str, Any]:
+        state, _, header, pending = self._read(session_id)
+        return {
+            "session_id": session_id,
+            "name": header.get("name") or " ".join(header["task"].split())[:80],
+            "workspace": header.get("workspace"),
+            "step": state.step,
+            "stop_reason": "interrupted_tools" if pending else state.stop_reason or "ready",
+            "modified_ns": self._path(session_id).stat().st_mtime_ns,
+        }
+
+    def summaries(self, workspace: str | Path | None = None) -> list[dict[str, Any]]:
+        root = Path(workspace).resolve() if workspace is not None else None
+        result = []
+        for session_id in self.list_sessions():
+            try:
+                entry = self.describe(session_id)
+            except (OSError, ValueError, RuntimeError):
+                if root is None:
+                    result.append({"session_id": session_id, "error": True, "modified_ns": 0})
+                continue
+            if root is None or (
+                entry["workspace"] is not None and Path(entry["workspace"]).resolve() == root
+            ):
+                result.append(entry)
+        return sorted(result, key=lambda entry: (entry["modified_ns"], entry["session_id"]), reverse=True)
 
     def pending(self, session_id: str) -> dict[str, Any] | None:
         return self._read(session_id)[3]

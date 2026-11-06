@@ -16,7 +16,7 @@ from coding_agent.app import resume_task, run_task
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
@@ -96,6 +96,7 @@ def chat_command(
     max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
+    continue_recent: bool = typer.Option(False, "--continue", "-c", help="打开当前工作区最近会话"),
 ) -> None:
     """启动交互式多轮会话。"""
     try:
@@ -107,7 +108,7 @@ def chat_command(
                 ("workspace", workspace), ("session_dir", sessions_dir), ("max_steps", max_steps),
             ) if value is not None
         })
-        asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools))
+        asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools, continue_recent=continue_recent))
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None
     except (RuntimeError, ValueError, OSError) as exc:
@@ -116,19 +117,28 @@ def chat_command(
 
 
 @app.command("sessions")
-def sessions_command(sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+def sessions_command(
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="只列出指定工作区的会话"),
+) -> None:
     """列出本地会话，不需要 API key。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        ids = store.list_sessions()
-        if not ids:
-            console.print("暂无会话。")
-        for session_id in ids:
-            try:
-                state = store.load(session_id, allow_pending=True)
-                console.print(f"{session_id} steps={state.step} stop_reason={state.stop_reason or 'ready'}", markup=False)
-            except (RuntimeError, ValueError, OSError):
-                console.print(f"{session_id} unreadable", markup=False)
+        render_sessions(store.summaries(workspace))
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("name")
+def name_command(
+    session_id: str, name: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """修改会话显示名称，不请求模型。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        store.set_name(session_id, name)
+        render_sessions([store.describe(session_id)])
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

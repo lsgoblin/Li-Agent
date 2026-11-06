@@ -1,5 +1,7 @@
 """Rich 终端展示，供 CLI 消费运行结果与后续流式事件。"""
 
+import json
+
 from rich.console import Console
 
 from agent_core.state import AgentState
@@ -7,6 +9,22 @@ from agent_core.events import RunEvent
 
 console = Console()
 status_console = Console(stderr=True)
+
+
+def render_sessions(entries: list[dict]) -> None:
+    if not entries:
+        console.print("暂无会话。")
+    for entry in entries:
+        if entry.get("error"):
+            console.print(f"{entry['session_id']} unreadable", markup=False)
+            continue
+        name = json.dumps(entry["name"], ensure_ascii=False)
+        workspace = json.dumps(entry["workspace"], ensure_ascii=False)
+        console.print(
+            f"{entry['session_id']} name={name} workspace={workspace} "
+            f"steps={entry['step']} stop_reason={entry['stop_reason']}",
+            markup=False, highlight=False, emoji=False,
+        )
 
 
 def render_state(state: AgentState, *, show_content: bool = True) -> None:

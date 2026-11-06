@@ -32,4 +32,4 @@ Windows 使用 `D:/Git/bin/bash.exe` 验收。离线回归 272 passed，50 desel
 
 通过 `AGENT_DISCOVERY_TOOLS=true` 启用三项只读工具。grep 与 find 使用 PATH 上的 ripgrep，沿用忽略规则和工作区路径检查，输出按条数与字节数限制。ls 直接读取一层目录并按名称排序。真实 DeepSeek 测试成功使用三项工具查找文本。Windows 手动检查确认递归搜索跳过了指向工作区外的目录联接。
 
-Windows 离线回归 279 passed，52 deselected，真实 DeepSeek 测试 1 项通过。本小步待审核。
+Windows 离线回归 279 passed，52 deselected，真实 DeepSeek 测试 1 项通过。本小步已单独提交为 `12b4ccb`。

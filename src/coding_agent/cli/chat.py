@@ -14,15 +14,18 @@ from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
+from coding_agent.core.disk import run_disk
 
-from .render import StreamRenderer, console, render_error
+from .render import StreamRenderer, console, render_error, render_sessions
 
 
 COMMANDS = {
     "/help": "显示帮助",
     "/session": "查看当前会话",
+    "/sessions": "列出当前工作区会话，最近修改的在前",
+    "/name": "命名当前会话：/name <名称>",
     "/new": "切换到新会话（提交第一条消息时创建）",
-    "/open": "打开已完成的会话：/open <会话 ID>",
+    "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
     "/exit": "退出",
 }
 
@@ -85,8 +88,17 @@ async def run_interruptibly(turn: Coroutine[Any, Any, AgentState]) -> AgentState
         signal.signal(signal.SIGINT, previous)
 
 
-async def chat(config: Config, *, session_id: str | None = None, verbose_tools: bool = False) -> None:
+async def chat(
+    config: Config, *, session_id: str | None = None, verbose_tools: bool = False,
+    continue_recent: bool = False,
+) -> None:
     store = SessionStore(config.session_dir)
+    if continue_recent:
+        if session_id is not None:
+            raise ValueError("--continue 与 --session 只能选择一个。")
+        entries = await run_disk(store.summaries, config.workspace)
+        if entries:
+            session_id = entries[0]["session_id"]
     if session_id is not None:
         check_open(store, session_id)
         console.print(f"已打开会话 {session_id}", markup=False)
@@ -109,6 +121,13 @@ async def chat(config: Config, *, session_id: str | None = None, verbose_tools: 
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
+                if command == "/name":
+                    if session_id is None:
+                        raise ValueError("尚未提交任务，请先创建会话。")
+                    name = stripped.split(maxsplit=1)[1] if args else ""
+                    await run_disk(store.set_name, session_id, name)
+                    console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
+                    continue
                 if len(args) != (1 if command == "/open" else 0):
                     raise ValueError(f"用法：{command}" + (" <会话 ID>" if command == "/open" else ""))
                 if command == "/exit":
@@ -123,18 +142,28 @@ async def chat(config: Config, *, session_id: str | None = None, verbose_tools: 
                         state = store.load(session_id, allow_pending=True)
                         workspace = store.workspace(session_id)
                         console.print(
-                            f"session_id={session_id} workspace={workspace} "
+                            f"session_id={session_id} name={store.describe(session_id)['name']!r} workspace={workspace} "
                             f"stop_reason={state.stop_reason or 'ready'} steps={state.step} "
                             f"tokens in={state.tokens_in} out={state.tokens_out}",
                             markup=False,
                         )
+                elif command == "/sessions":
+                    workspace = store.workspace(session_id) if session_id is not None else config.workspace
+                    render_sessions(await run_disk(store.summaries, workspace))
                 elif command == "/new":
                     session_id = None
                     prompt = new_prompt()
                     console.print("已切换到新会话。")
                 elif command == "/open":
-                    check_open(store, args[0])
-                    session_id = args[0]
+                    selected = args[0]
+                    if selected == "last":
+                        workspace = store.workspace(session_id) if session_id is not None else config.workspace
+                        entries = await run_disk(store.summaries, workspace)
+                        if not entries:
+                            raise ValueError("当前工作区暂无会话。")
+                        selected = entries[0]["session_id"]
+                    check_open(store, selected)
+                    session_id = selected
                     prompt = new_prompt()
                     console.print(f"已打开会话 {session_id}", markup=False)
                 continue
