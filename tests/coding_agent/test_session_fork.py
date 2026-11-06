@@ -88,6 +88,8 @@ def test_fork_refuses_pending_and_locked_sessions(tmp_path):
     store.begin_tools(sid, state)
     with pytest.raises(UncertainSessionError):
         store.fork(sid)
+    with pytest.raises(UncertainSessionError):
+        store.fork(sid, turn=1)
     assert store.pending(sid) is not None
     assert store.list_sessions() == [sid]
 
@@ -145,3 +147,61 @@ async def test_fork_cli_and_chat_are_offline(tmp_path, monkeypatch):
     assert store.describe(grandchild)["parent_session_id"] == child
     assert store.describe(grandchild)["name"] == "分叉会话"
     assert store.describe(child)["name"] == store.describe(source)["name"] == "原会话"
+
+
+def test_historical_fork_keeps_only_selected_turns_and_their_summary(tmp_path):
+    store = SessionStore(tmp_path / "sessions")
+    source = completed(store, tmp_path)
+    original = store.load(source)
+    before = (store.root / f"{source}.jsonl").read_bytes()
+    turns = store.history(source)
+    assert [(item["turn"], item["step"]) for item in turns] == [(1, 1), (2, 2)]
+    child = store.fork(source, turn=1)
+    state = store.load(child)
+    assert state.messages == original.messages[:2]
+    assert state.step == 1 and state.tokens_in == 10 and state.tokens_out == 2
+    assert state.summary == "" and state.summary_until == 0
+    assert store.describe(child)["parent_turn"] == 1
+    assert store.describe(child)["name"] == "原会话"
+    next_state = state.next_turn("从第一轮尝试新方案")
+    with store.claim(child):
+        store.append_step(child, next_state)
+    assert store.load(child).messages[-1]["content"] == "从第一轮尝试新方案"
+    assert (store.root / f"{source}.jsonl").read_bytes() == before
+
+
+@pytest.mark.parametrize("turn", [0, -1, True, 99])
+def test_invalid_history_selection_creates_no_branch(tmp_path, turn):
+    store = SessionStore(tmp_path / "sessions")
+    source = completed(store, tmp_path)
+    with pytest.raises(ValueError):
+        store.fork(source, turn=turn)
+    assert store.list_sessions() == [source]
+
+
+async def test_history_cli_and_chat_select_completed_turn(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    store = SessionStore(tmp_path / "sessions")
+    source = completed(store, tmp_path)
+    runner = CliRunner()
+    shown = runner.invoke(app, ["history", source, "--sessions-dir", str(store.root)])
+    assert shown.exit_code == 0 and "turn=1" in shown.output and "turn=2" in shown.output
+    result = runner.invoke(app, ["fork", source, "--turn", "1", "--sessions-dir", str(store.root)])
+    assert result.exit_code == 0, result.output
+    [child] = [sid for sid in store.list_sessions() if sid != source]
+    assert len(store.load(child).messages) == 2
+
+    messages = iter(["/history", "/fork 1", "/session", "/exit"])
+
+    class Input:
+        async def prompt_async(self):
+            return next(messages)
+
+    monkeypatch.setattr(chat_cli, "new_prompt", Input)
+    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    await chat_cli.chat(config, session_id=source)
+    [other] = [sid for sid in store.list_sessions() if sid not in (source, child)]
+    assert store.describe(other)["parent_turn"] == 1
+    assert len(store.load(other).messages) == 2
+    assert "turn=2" in capsys.readouterr().out

@@ -16,7 +16,7 @@ from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.disk import run_disk
 
-from .render import StreamRenderer, console, render_error, render_sessions
+from .render import StreamRenderer, console, render_error, render_sessions, render_history
 
 
 COMMANDS = {
@@ -24,7 +24,8 @@ COMMANDS = {
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
-    "/fork": "从当前已完成会话创建并切换到新分支",
+    "/fork": "创建并切换到新分支：/fork [已完成轮次]",
+    "/history": "列出当前会话可选择的已完成轮次",
     "/compact": "主动压缩历史：/compact [保留重点]",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
@@ -143,7 +144,8 @@ async def chat(
                     await run_disk(store.set_name, session_id, name)
                     console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
                     continue
-                if len(args) != (1 if command == "/open" else 0):
+                expected = 1 if command == "/open" else 0
+                if len(args) != expected and not (command == "/fork" and len(args) == 1):
                     raise ValueError(f"用法：{command}" + (" <会话 ID>" if command == "/open" else ""))
                 if command == "/exit":
                     return
@@ -165,6 +167,10 @@ async def chat(
                 elif command == "/sessions":
                     workspace = store.workspace(session_id) if session_id is not None else config.workspace
                     render_sessions(await run_disk(store.summaries, workspace))
+                elif command == "/history":
+                    if session_id is None:
+                        raise ValueError("尚未提交任务，请先创建会话。")
+                    render_history(await run_disk(store.history, session_id))
                 elif command == "/new":
                     session_id = None
                     prompt = new_prompt()
@@ -173,7 +179,8 @@ async def chat(
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
                     parent_id = session_id
-                    session_id = await run_disk(store.fork, parent_id)
+                    turn = int(args[0]) if args else None
+                    session_id = await run_disk(store.fork, parent_id, turn=turn)
                     prompt = new_prompt()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                 elif command == "/open":

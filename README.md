@@ -68,6 +68,8 @@ uv run coding-agent sessions
 uv run coding-agent sessions --workspace .
 uv run coding-agent name SESSION_ID "修复搜索功能"
 uv run coding-agent fork SESSION_ID
+uv run coding-agent history SESSION_ID
+uv run coding-agent fork SESSION_ID --turn 1
 uv run coding-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
 uv run coding-agent show SESSION_ID
 uv run coding-agent resume SESSION_ID --max-steps 40
@@ -85,6 +87,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/open <会话 ID>` 打开已完成会话；也可启动时传 `chat --session <会话 ID>`，ID 可由 `sessions` 查到。追问沿用保存的工作区。
 - `/open last` 打开当前工作区最近修改的会话。启动时可用 `chat --continue --workspace .`；该工作区暂无会话时进入新会话。未完成的会话会提示使用 resume。
 - `/fork` 从当前已完成会话末尾创建并切换到新会话，复制完整历史、名称、累计计数及摘要。新会话沿用原工作区，后续命令操作同一份项目文件。
+- `/history` 列出已完成轮次的编号和任务摘要，`/fork 1` 从第一轮末尾创建并切换到新会话。分支使用所选轮次末尾的历史、摘要、步数和用量，继承当前显示名称。
 - `/compact [保留重点]` 主动请求模型整理历史摘要，保留初始任务和最新完整消息组，随后可继续追问。Ctrl+C 可中止摘要请求。
 - `/exit` 或 EOF 退出。等待输入时 Ctrl+C 清空编辑。运行中 Ctrl+C 停止当前任务，清理结束后返回输入。可输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。有未决工具记录时，先核对工作区。
 
@@ -93,6 +96,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 会话名称以独立记录追加到日志。未命名时，列表显示首条任务的前 80 个字符。离线 `name`、`sessions`、`show` 均可在无 API key 时使用。`sessions` 默认列出所有可读会话，`--workspace` 按绝对工作区精确筛选；未筛选时损坏会话显示为 unreadable。
 
 离线 `fork SESSION_ID` 创建独立会话并输出新 ID，随后可用 `chat --session 新ID` 继续。`show 新ID` 显示来源 ID。分叉要求源会话已完成、工作区有效且进程锁可获取；发布完整新日志需要会话存储目录支持硬链接。
+
+离线 `history SESSION_ID` 可查看轮次，再用 `fork SESSION_ID --turn 轮次` 选择历史点。`show 新ID` 显示来源会话与轮次。历史点分叉沿用当前工作区的文件内容。
 
 `compact SESSION_ID --focus "保留重点"` 使用当前模型请求摘要并保存到原会话，需要有效 API 配置。摘要和保留消息须满足输入预算，原始历史仍可读取。摘要请求已报告的用量计入累计 token，主循环步数沿用原值。失败时保留已有摘要，记录错误；未决工具、审批和无进展状态须先按恢复规则处理。
 

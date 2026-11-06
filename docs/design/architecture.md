@@ -110,6 +110,8 @@ __main__ / coding-agent
 
 `SessionStore.fork` 持有源会话锁，验证完成状态后复制有效日志前缀，重写会话 ID 并记录来源 ID。完整新文件刷盘后通过同目录硬链接发布，目标冲突时失败。分支继承工作区、全部状态快照及用量，后续追问仍由 `submit_turn` 处理。
 
+`SessionStore.history` 从完整状态快照定位已完成轮次，每轮选择最近的一份完成快照。`fork(turn=N)` 截取到该快照为止，继承该点的摘要和计数，记录来源轮次。历史中后续轮次的摘要和状态保留在源会话内。
+
 `app.compact_session` 持锁加载原工作区，用 `SummaryContext.manual` 主动摘要新增历史。已有摘要参与增量生成，候选摘要与系统提示、工具及保留消息一起校验预算。成功或模型返回失败后保存摘要元数据和已报告用量。原始消息与主循环步数沿用原值。
 
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。

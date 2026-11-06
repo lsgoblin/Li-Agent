@@ -29,3 +29,13 @@ Windows 全量离线回归 296 passed，52 deselected。随后补充 ID 冲突�
 本地检查使用故障注入验证保存与失败边界。真实模型验收使用当前 .env 中的端点、模型与密钥，返回 `summary_error:PermissionDeniedError`，未能完成摘要后的继续对话验收。
 
 Windows 离线回归 302 passed，53 deselected。首次真实模型验收 1 failed。用户确认其终端已可使用真实模型并审核通过。本轮工具环境用当前 .env 复验仍返回 PermissionDeniedError，保留该环境差异记录。
+
+手动 compact 已单独提交为 `751e72b`。
+
+## 第四小步 · 选择历史轮次分叉
+
+增加 `/history` 和离线 `history <ID>`，列出已完成轮次、累计步数与任务摘要。`/fork N` 或 `fork <ID> --turn N` 从所选轮次末尾创建新会话，保留该点之前的有效日志和摘要，继承当前名称，并记录来源会话及轮次。
+
+源会话仍须已完成且无未决工具。分支沿用同一工作区的现有文件，选择范围为已完成轮次。
+
+Windows 离线回归 308 passed，53 deselected，覆盖所选轮次的消息和计数、摘要边界、无效轮次、来源记录以及 CLI/chat 入口。本步为本地存储与选择行为验收，待审核。

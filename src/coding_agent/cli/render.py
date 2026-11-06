@@ -11,6 +11,17 @@ console = Console()
 status_console = Console(stderr=True)
 
 
+def render_history(entries: list[dict]) -> None:
+    if not entries:
+        console.print("暂无已完成的轮次。")
+    for entry in entries:
+        task = json.dumps(entry["task"], ensure_ascii=False)
+        console.print(
+            f"turn={entry['turn']} steps={entry['step']} task={task}",
+            markup=False, highlight=False, emoji=False,
+        )
+
+
 def render_sessions(entries: list[dict]) -> None:
     if not entries:
         console.print("暂无会话。")

@@ -230,8 +230,33 @@ class SessionStore:
             self._completes(old, checked, pending)
         self._append_record(session_id, valid_end, {"state": asdict(checked)})
 
-    def fork(self, session_id: str) -> str:
+    def _records(self, session_id: str, valid_end: int) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self._path(session_id).read_bytes()[:valid_end].splitlines()]
+
+    @staticmethod
+    def _completed_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        turns = {}
+        for index, record in enumerate(records[1:], start=1):
+            state = record.get("state")
+            if state is None or not state["finished"]:
+                continue
+            users = [message["content"] for message in state["messages"] if message["role"] == "user"]
+            number = len(users)
+            turns[number] = {
+                "turn": number, "step": state["step"], "record_index": index,
+                "task": " ".join(users[-1].split())[:120],
+            }
+        return list(turns.values())
+
+    def history(self, session_id: str) -> list[dict[str, Any]]:
+        with self.claim(session_id):
+            _, valid_end, _, _ = self._read(session_id)
+            return self._completed_turns(self._records(session_id, valid_end))
+
+    def fork(self, session_id: str, *, turn: int | None = None) -> str:
         """复制已完成会话的完整记录，发布为独立会话。"""
+        if turn is not None and (type(turn) is not int or turn < 1):
+            raise ValueError("turn 必须是从 1 开始的整数。")
         with self.claim(session_id):
             state, valid_end, header, pending = self._read(session_id)
             if pending is not None:
@@ -243,10 +268,16 @@ class SessionStore:
                 raise ValueError("会话缺少有效工作区绑定。")
 
             new_id = uuid4().hex
-            records = [
-                json.loads(line) for line in self._path(session_id).read_bytes()[:valid_end].splitlines()
-            ]
-            records[0].update(session_id=new_id, parent_session_id=session_id)
+            records = self._records(session_id, valid_end)
+            turns = self._completed_turns(records)
+            selected = turns[-1] if turn is None else next((item for item in turns if item["turn"] == turn), None)
+            if selected is None:
+                raise ValueError(f"找不到已完成的第 {turn} 轮，请先查看 history。")
+            if turn is not None:
+                records = records[:selected["record_index"] + 1]
+                if "name" in header:
+                    records.append({"name": header["name"]})
+            records[0].update(session_id=new_id, parent_session_id=session_id, parent_turn=selected["turn"])
             for record in records[1:]:
                 if "state" in record:
                     record["state"]["session_id"] = new_id
@@ -321,6 +352,7 @@ class SessionStore:
             "name": header.get("name") or " ".join(header["task"].split())[:80],
             "workspace": header.get("workspace"),
             "parent_session_id": header.get("parent_session_id"),
+            "parent_turn": header.get("parent_turn"),
             "step": state.step,
             "stop_reason": "interrupted_tools" if pending else state.stop_reason or "ready",
             "modified_ns": self._path(session_id).stat().st_mtime_ns,

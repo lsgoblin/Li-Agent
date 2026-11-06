@@ -16,7 +16,7 @@ from coding_agent.app import resume_task, run_task, compact_session
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
@@ -153,7 +153,8 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
         console.print(f"workspace={store.workspace(session_id) or 'unknown'}", markup=False)
         parent = store.describe(session_id)["parent_session_id"]
         if parent:
-            console.print(f"parent_session_id={parent}", markup=False)
+            turn = store.describe(session_id)["parent_turn"]
+            console.print(f"parent_session_id={parent} parent_turn={turn}", markup=False)
         render_state(state)
         pending = store.pending(session_id)
         if pending:
@@ -167,13 +168,27 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
 
 
 @app.command("fork")
-def fork_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+def fork_command(
+    session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    turn: int | None = typer.Option(None, "--turn", min=1, help="从指定已完成轮次末尾分叉"),
+) -> None:
     """从已完成会话创建独立分支，不请求模型。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        new_id = store.fork(session_id)
+        new_id = store.fork(session_id, turn=turn)
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("history")
+def history_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+    """列出可分叉的已完成轮次，不请求模型。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        render_history(store.history(session_id))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
