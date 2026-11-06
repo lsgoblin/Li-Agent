@@ -11,12 +11,14 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 
 from agent_core.state import AgentState
-from coding_agent.app import run_task, submit_turn, compact_session
+from coding_agent.app import run_task, submit_turn, compact_session, resume_task
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
+from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree
+from .run_input import RunInput
 
 
 COMMANDS = {
@@ -30,6 +32,12 @@ COMMANDS = {
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
     "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
     "/compact": "主动压缩历史：/compact [保留重点]",
+    "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",
+    "/follow": "排队后续消息：/follow <消息>",
+    "/pending": "查看尚未消费的输入",
+    "/take": "将排队消息放回输入区：/take [steer|follow]",
+    "/clear-queue": "清空尚未消费的输入",
+    "/resume": "在当前进程恢复适用的未完成轮次",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
     "/exit": "退出",
@@ -47,11 +55,20 @@ def new_prompt() -> PromptSession[str]:
     def newline(event):
         event.current_buffer.insert_text("\n")
 
-    return PromptSession(
+    @keys.add("c-c", eager=True)
+    def interrupt(event):
+        stop = getattr(prompt, "_stop_running", None)
+        if stop is not None:
+            stop()
+        else:
+            event.app.exit(exception=KeyboardInterrupt)
+
+    prompt = PromptSession(
         "你 > ", multiline=True, key_bindings=keys,
         completer=WordCompleter(list(COMMANDS), sentence=True),
         complete_while_typing=False,
     )
+    return prompt
 
 
 def check_open(store: SessionStore, session_id: str) -> None:
@@ -64,7 +81,7 @@ def check_open(store: SessionStore, session_id: str) -> None:
             raise ValueError("会话缺少有效工作区绑定。")
 
 
-async def run_interruptibly(turn: Coroutine[Any, Any, AgentState]) -> AgentState | None:
+async def run_interruptibly(turn: Coroutine[Any, Any, AgentState | None]) -> AgentState | None:
     """在终端主线程中，将 Ctrl+C 转给当前轮次并等待其清理。"""
     loop = asyncio.get_running_loop()
     parent = asyncio.current_task()
@@ -97,8 +114,13 @@ async def run_interruptibly(turn: Coroutine[Any, Any, AgentState]) -> AgentState
 async def chat(
     config: Config, *, session_id: str | None = None, verbose_tools: bool = False,
     continue_recent: bool = False,
+    temporary: bool = False,
 ) -> None:
-    store = SessionStore(config.session_dir)
+    if temporary and (session_id is not None or continue_recent):
+        raise ValueError("--temporary 需要新建临时会话。")
+    store = MemorySessionStore(config.session_dir) if temporary else SessionStore(config.session_dir)
+    if temporary:
+        console.print("临时会话模式。记录保留在当前进程，可用 /export 显式导出。")
     if continue_recent:
         if session_id is not None:
             raise ValueError("--continue 与 --session 只能选择一个。")
@@ -109,12 +131,20 @@ async def chat(
         check_open(store, session_id)
         console.print(f"已打开会话 {session_id}", markup=False)
     prompt = new_prompt()
+    inputs = RunInput()
     console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
+    console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
 
     while True:
         try:
-            message = await prompt.prompt_async()
+            if inputs.draft:
+                draft, inputs.draft = inputs.draft, ""
+                message = await prompt.prompt_async(default=draft)
+            else:
+                message = await prompt.prompt_async()
         except EOFError:
+            if inputs.steering or inputs.followups:
+                inputs.pending()
             return
         except KeyboardInterrupt:
             # 空闲时 Ctrl+C 清掉当前输入。
@@ -122,11 +152,32 @@ async def chat(
         stripped = message.strip()
         if not stripped:
             continue
+        resume_current = False
         try:
             if stripped.startswith("/") and "\n" not in stripped:
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
+                if command in ("/steer", "/follow"):
+                    inputs.accept(stripped)
+                    continue
+                if command == "/pending":
+                    inputs.pending()
+                    continue
+                if command == "/take":
+                    if len(args) > 1:
+                        raise ValueError("用法：/take [steer|follow]")
+                    inputs.take(args[0] if len(args) == 1 else None)
+                    continue
+                if command == "/clear-queue":
+                    inputs.steering.clear()
+                    inputs.followups.clear()
+                    console.print("排队输入已清空。")
+                    continue
+                if command in ("/new", "/open", "/fork", "/exit") and (inputs.steering or inputs.followups):
+                    inputs.pending()
+                    if command != "/exit":
+                        raise ValueError("请先用 /take 取回排队输入，或 /clear-queue 清空。")
                 if command == "/import":
                     source = stripped.split(maxsplit=1)[1] if args else ""
                     if not source:
@@ -202,6 +253,10 @@ async def chat(
                     session_id = None
                     prompt = new_prompt()
                     console.print("已切换到新会话。")
+                elif command == "/resume":
+                    if session_id is None:
+                        raise ValueError("尚未提交任务，请先创建会话。")
+                    resume_current = True
                 elif command == "/fork":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
@@ -222,7 +277,8 @@ async def chat(
                     session_id = selected
                     prompt = new_prompt()
                     console.print(f"已打开会话 {session_id}", markup=False)
-                continue
+                if not resume_current:
+                    continue
 
             renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
 
@@ -232,11 +288,44 @@ async def chat(
                     session_id = event.session_id
                 renderer(event)
 
-            if session_id is None:
-                turn = run_task(message, config, store=store, on_event=observe)
-            else:
-                turn = submit_turn(session_id, message, config, store=store, on_event=observe)
-            state = await run_interruptibly(turn)
+            async def execute_messages():
+                nonlocal message, session_id, renderer, resume_current
+                steering = False
+                queue = None
+                while True:
+                    if resume_current:
+                        resume_current = False
+                        turn = resume_task(session_id, config, store=store, on_event=observe,
+                                           has_steering=inputs.has_steering)
+                    elif session_id is None:
+                        turn = run_task(message, config, store=store, on_event=observe,
+                                        has_steering=inputs.has_steering)
+                    else:
+                        options = {}
+                        if queue is not None:
+                            options = {"steering": steering, "on_user_saved": queue.popleft}
+                        turn = submit_turn(session_id, message, config, store=store, on_event=observe,
+                                           has_steering=inputs.has_steering, **options)
+                    state = await inputs.run(turn, prompt)
+                    if state is None:
+                        return None
+                    session_id = state.session_id
+                    if state.stop_reason == "steered" or state.finished:
+                        if inputs.steering:
+                            queue = inputs.steering
+                            steering = state.stop_reason == "steered"
+                        elif state.finished and inputs.followups:
+                            queue = inputs.followups
+                            steering = False
+                        else:
+                            return state
+                        renderer.finish(state)
+                        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+                        message = queue[0]
+                    else:
+                        return state
+
+            state = await run_interruptibly(execute_messages())
             if state is None:
                 renderer.close()
                 console.print("已停止当前任务，返回输入。")
@@ -244,10 +333,18 @@ async def chat(
                     console.print("工具可能已执行但结果未落盘。请先核对工作区，输入 /new 开始新任务。")
                 elif session_id is not None:
                     console.print("输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。")
+                if inputs.steering or inputs.followups:
+                    inputs.pending()
+                if inputs.exit_requested:
+                    return
                 continue
             session_id = state.session_id
             renderer.finish(state)
             if not state.finished:
                 console.print("本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
+                if inputs.steering or inputs.followups:
+                    inputs.pending()
         except (RuntimeError, ValueError, OSError) as exc:
             render_error(exc)
+            if inputs.steering or inputs.followups:
+                inputs.pending()

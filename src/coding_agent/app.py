@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import partial
+from collections.abc import Callable
 from pathlib import Path
 
 from agent_ai.deepseek import stream_chat
@@ -19,7 +20,10 @@ from .core.session import SessionStore
 from .core.tools import build_default_registry
 
 
-async def _execute(task: str, config: Config, store: SessionStore, initial: AgentState, *, on_event: EventHook | None = None) -> AgentState:
+async def _execute(
+    task: str, config: Config, store: SessionStore, initial: AgentState, *,
+    on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+) -> AgentState:
     stream = partial(
         stream_chat,
         api_key=config.api_key,
@@ -63,6 +67,7 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
     async def before_tools(state: AgentState) -> None:
         await _disk(store.begin_tools, state.session_id, state)
 
+    options = {"has_steering": has_steering} if has_steering is not None else {}
     state = await run(
         task,
         stream=stream,
@@ -74,12 +79,16 @@ async def _execute(task: str, config: Config, store: SessionStore, initial: Agen
         on_checkpoint=checkpoint,
         before_tools=before_tools,
         on_event=observe if on_event is not None else None,
+        **options,
     )
     context.flush(state)
     return state
 
 
-async def run_task(task: str, config: Config, *, store: SessionStore | None = None, on_event: EventHook | None = None) -> AgentState:
+async def run_task(
+    task: str, config: Config, *, store: SessionStore | None = None,
+    on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
     if not workspace.is_dir():
@@ -88,10 +97,15 @@ async def run_task(task: str, config: Config, *, store: SessionStore | None = No
     session_id = await _disk(store.new_session, task, workspace=workspace)
     with store.claim(session_id):
         initial = await _disk(store.load, session_id)
-        return await _execute(task, replace(config, workspace=str(workspace)), store, initial, on_event=on_event)
+        options = {"has_steering": has_steering} if has_steering is not None else {}
+        return await _execute(task, replace(config, workspace=str(workspace)), store, initial,
+                              on_event=on_event, **options)
 
 
-async def resume_task(session_id: str, config: Config, *, store: SessionStore | None = None, on_event: EventHook | None = None) -> AgentState:
+async def resume_task(
+    session_id: str, config: Config, *, store: SessionStore | None = None,
+    on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+) -> AgentState:
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
@@ -100,10 +114,15 @@ async def resume_task(session_id: str, config: Config, *, store: SessionStore | 
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event)
+        options = {"has_steering": has_steering} if has_steering is not None else {}
+        return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event, **options)
 
 
-async def submit_turn(session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None, on_event: EventHook | None = None) -> AgentState:
+async def submit_turn(
+    session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None,
+    on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+    steering: bool = False, on_user_saved: Callable[[], None] | None = None,
+) -> AgentState:
     """重新打开正常完成的会话，保存新要求后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
@@ -111,10 +130,24 @@ async def submit_turn(session_id: str, prompt: str, config: Config, *, store: Se
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能追加要求。")
-        initial = initial.next_turn(prompt)
-        await _disk(store.append_step, session_id, initial)
+        initial = initial.steer(prompt) if steering else initial.next_turn(prompt)
+        try:
+            await _disk(store.append_step, session_id, initial)
+        except BaseException:
+            # 取消或刷盘错误发生时，新消息也可能已完整落盘。
+            try:
+                saved = await _disk(store.load, session_id)
+            except (OSError, ValueError, RuntimeError):
+                saved = None
+            if saved == initial and on_user_saved is not None:
+                on_user_saved()
+            raise
+        if on_user_saved is not None:
+            on_user_saved()
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event)
+        options = {"has_steering": has_steering} if has_steering is not None else {}
+        return await _execute(task, replace(config, workspace=workspace), store, initial,
+                              on_event=on_event, **options)
 
 
 async def compact_session(

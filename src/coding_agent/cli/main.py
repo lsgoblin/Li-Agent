@@ -15,6 +15,7 @@ import typer
 from coding_agent.app import resume_task, run_task, compact_session
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
+from coding_agent.core.memory_session import MemorySessionStore
 
 from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree
 from .chat import chat
@@ -35,6 +36,7 @@ def run_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
+    temporary: bool = typer.Option(False, "--temporary", help="会话记录仅保存在内存中"),
 ) -> None:
     """执行一个任务。"""
     renderer = None
@@ -47,7 +49,8 @@ def run_command(
         if sessions_dir is not None:
             config = replace(config, session_dir=sessions_dir)
         renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
-        state = asyncio.run(run_task(task, config, on_event=renderer))
+        options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
+        state = asyncio.run(run_task(task, config, on_event=renderer, **options))
     except NotImplementedError as exc:
         render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
@@ -97,6 +100,7 @@ def chat_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     continue_recent: bool = typer.Option(False, "--continue", "-c", help="打开当前工作区最近会话"),
+    temporary: bool = typer.Option(False, "--temporary", help="会话记录仅保存在内存中"),
 ) -> None:
     """启动交互式多轮会话。"""
     try:
@@ -108,7 +112,8 @@ def chat_command(
                 ("workspace", workspace), ("session_dir", sessions_dir), ("max_steps", max_steps),
             ) if value is not None
         })
-        asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools, continue_recent=continue_recent))
+        asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools,
+                         continue_recent=continue_recent, temporary=temporary))
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None
     except (RuntimeError, ValueError, OSError) as exc:

@@ -42,3 +42,15 @@ class AgentState:
         self.recent_actions.append(signature)
         window = self.recent_actions[-limit:]
         return len(window) == limit and len(set(window)) == 1
+
+    def steer(self, prompt: str) -> AgentState:
+        """从安全方向调整边界追加用户要求，沿用本轮预算。"""
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("prompt 必须是非空字符串。")
+        if self.finished or self.stop_reason != "steered":
+            raise ValueError("仅安全暂停的 steered 状态可追加方向调整。")
+        state = deepcopy(self)
+        state.messages.append({"role": "user", "content": prompt})
+        state.stop_reason = ""
+        state.recent_actions = []
+        return state

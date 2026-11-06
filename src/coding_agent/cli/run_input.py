@@ -1,0 +1,101 @@
+"""运行期间的输入监听及尚未消费的方向调整、后续消息。"""
+
+import asyncio
+from collections import deque
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.patch_stdout import patch_stdout
+
+from .render import console
+
+
+class RunInput:
+    def __init__(self):
+        self.steering = deque()
+        self.followups = deque()
+        self.draft = ""
+        self.exit_requested = False
+
+    def has_steering(self):
+        return bool(self.steering)
+
+    def pending(self):
+        for mode, queue in (("steer", self.steering), ("follow", self.followups)):
+            for index, text in enumerate(queue, start=1):
+                console.print(f"{mode}[{index}] {text}", markup=False, highlight=False, emoji=False)
+        if not self.steering and not self.followups:
+            console.print("暂无排队输入。")
+
+    def take(self, mode=None):
+        if mode is None:
+            mode = "steer" if self.steering else "follow"
+        if mode not in ("steer", "follow"):
+            raise ValueError("用法：/take [steer|follow]")
+        queue = self.steering if mode == "steer" else self.followups
+        if not queue:
+            raise ValueError("所选队列为空。")
+        self.draft = queue.popleft()
+
+    def accept(self, message):
+        text = message.strip()
+        if not text:
+            return
+        command, *parts = text.split(maxsplit=1)
+        if command == "/exit":
+            self.exit_requested = True
+        elif command == "/pending":
+            self.pending()
+        elif command in ("/steer", "/follow"):
+            if not parts:
+                console.print(f"用法：{command} <消息>", markup=False)
+                return
+            queue = self.steering if command == "/steer" else self.followups
+            queue.append(parts[0])
+            console.print("方向调整已排队，将在安全边界进入。" if command == "/steer" else "后续消息已排队。")
+        elif text.startswith("/"):
+            console.print("运行中可输入 /steer、/follow、/pending 或 /exit。")
+        else:
+            self.steering.append(message)
+            console.print("方向调整已排队，将在安全边界进入。")
+
+    async def run(self, turn, prompt):
+        # 原生 PromptSession 提供运行中编辑；其他输入适配器沿用串行读取。
+        if not isinstance(prompt, PromptSession):
+            return await turn
+        worker = asyncio.create_task(turn)
+        reading = None
+
+        def stop_worker():
+            if not worker.done() and not worker.cancelling():
+                worker.cancel()
+
+        prompt._stop_running = stop_worker
+        try:
+            with patch_stdout(raw=True):
+                while True:
+                    if reading is None:
+                        draft, self.draft = self.draft, ""
+                        reading = asyncio.create_task(prompt.prompt_async(default=draft, handle_sigint=False))
+                    done, _ = await asyncio.wait((worker, reading), return_when=asyncio.FIRST_COMPLETED)
+                    if reading in done:
+                        try:
+                            self.accept(reading.result())
+                        except EOFError:
+                            self.exit_requested = True
+                        reading = None
+                    if self.exit_requested:
+                        stop_worker()
+                        await asyncio.gather(worker, return_exceptions=True)
+                        return None
+                    if worker in done:
+                        return None if worker.cancelled() else worker.result()
+        finally:
+            if reading is not None:
+                if not reading.done():
+                    self.draft = prompt.default_buffer.text
+                reading.cancel()
+            stop_worker()
+            try:
+                await asyncio.gather(worker, *([reading] if reading is not None else []), return_exceptions=True)
+            finally:
+                prompt._stop_running = None

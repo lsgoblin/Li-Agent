@@ -42,6 +42,7 @@ async def run(
     on_checkpoint: StateHook | None = None,
     before_tools: StateHook | None = None,
     on_event: EventHook | None = None,
+    has_steering: Callable[[], bool] | None = None,
 ) -> AgentState:
     """每步调用一次模型；仅在完整响应结束后执行工具。"""
     if not isinstance(task, str) or not task.strip():
@@ -118,6 +119,9 @@ async def run(
         if state.finished:
             return state
         for step in range(state.step + 1, state.turn_start_step + max_steps + 1):
+            if has_steering is not None and has_steering():
+                state.stop_reason = "steered"
+                return state
             try:
                 model_messages = (
                     prepare_messages(state.messages, schemas)
@@ -210,6 +214,9 @@ async def run(
             state.messages.append(assistant)
 
             if finish_reason == "stop":
+                if has_steering is not None and has_steering():
+                    state.stop_reason = "steered"
+                    return state
                 state.finished = True
                 state.stop_reason = "done"
                 return state

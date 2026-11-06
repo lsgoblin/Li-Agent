@@ -108,13 +108,18 @@ class SessionStore:
         new_turn = any(m.get("role") == "user" for m in added)
         if new_turn:
             if (
-                not old.finished or old.stop_reason != "done"
-                or len(added) != 1 or added[0].get("role") != "user"
+                len(added) != 1 or added[0].get("role") != "user"
                 or not isinstance(added[0].get("content"), str)
                 or not added[0]["content"].strip()
-                or new != old.next_turn(added[0]["content"])
             ):
                 raise ValueError("新轮必须从正常完成快照追加一条用户消息。")
+            expected = (
+                old.steer(added[0]["content"])
+                if old.stop_reason == "steered"
+                else old.next_turn(added[0]["content"])
+            )
+            if new != expected:
+                raise ValueError("追加用户消息时状态转换无效。")
         elif (
             new.turn_start_step != old.turn_start_step
             or (old.finished and not new.finished)
@@ -237,15 +242,30 @@ class SessionStore:
     def _records(self, session_id: str, valid_end: int) -> list[dict[str, Any]]:
         return [json.loads(line) for line in self._path(session_id).read_bytes()[:valid_end].splitlines()]
 
+    def _publish(self, session_id: str, content: bytes) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        target = self._path(session_id)
+        with staged_write(target, content) as temporary:
+            os.link(temporary, target)
+
+    def _modified_ns(self, session_id: str) -> int:
+        return self._path(session_id).stat().st_mtime_ns
+
     @staticmethod
     def _completed_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         turns = {}
+        number = 1
+        previous_finished = False
         for index, record in enumerate(records[1:], start=1):
             state = record.get("state")
-            if state is None or not state["finished"]:
+            if state is None:
+                continue
+            if previous_finished and not state["finished"]:
+                number += 1
+            previous_finished = state["finished"]
+            if not state["finished"]:
                 continue
             users = [message["content"] for message in state["messages"] if message["role"] == "user"]
-            number = len(users)
             turns[number] = {
                 "turn": number, "step": state["step"], "record_index": index,
                 "task": " ".join(users[-1].split())[:120],
@@ -287,10 +307,7 @@ class SessionStore:
                 if "state" in record:
                     record["state"]["session_id"] = new_id
             data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
-            target = self._path(new_id)
-            with staged_write(target, data) as temporary:
-                # 发布完整文件，目标已存在时失败，保留现有会话。
-                os.link(temporary, target)
+            self._publish(new_id, data)
             return new_id
 
     def export(self, session_id: str, output: str | Path, *, secrets: tuple[str, ...] = ()) -> Path:
@@ -352,10 +369,7 @@ class SessionStore:
             self._parse(new_id, content)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
             raise ValueError("脱敏后的日志结构无效，导入已停止。") from exc
-        self.root.mkdir(parents=True, exist_ok=True)
-        target = self._path(new_id)
-        with staged_write(target, content) as temporary:
-            os.link(temporary, target)
+        self._publish(new_id, content)
         return new_id
 
     def begin_tools(self, session_id: str, state: AgentState) -> None:
@@ -426,7 +440,7 @@ class SessionStore:
             "imported_from_session_id": header.get("imported_from_session_id"),
             "step": state.step,
             "stop_reason": "interrupted_tools" if pending else state.stop_reason or "ready",
-            "modified_ns": self._path(session_id).stat().st_mtime_ns,
+            "modified_ns": self._modified_ns(session_id),
         }
 
     def summaries(self, workspace: str | Path | None = None) -> list[dict[str, Any]]:
