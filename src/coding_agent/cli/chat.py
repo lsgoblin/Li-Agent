@@ -24,6 +24,7 @@ COMMANDS = {
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
+    "/fork": "从当前已完成会话创建并切换到新分支",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
     "/exit": "退出",
@@ -154,6 +155,13 @@ async def chat(
                     session_id = None
                     prompt = new_prompt()
                     console.print("已切换到新会话。")
+                elif command == "/fork":
+                    if session_id is None:
+                        raise ValueError("尚未提交任务，请先创建会话。")
+                    parent_id = session_id
+                    session_id = await run_disk(store.fork, parent_id)
+                    prompt = new_prompt()
+                    console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                 elif command == "/open":
                     selected = args[0]
                     if selected == "last":

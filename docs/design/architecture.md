@@ -108,6 +108,8 @@ __main__ / coding-agent
 
 会话名称使用独立的 name 日志记录，修改时获取会话锁。`SessionStore.summaries` 按绝对工作区筛选，按文件修改时间排序，供离线 sessions 和 chat 的列表及最近会话选择复用。打开时仍使用已有的完整状态检查。
 
+`SessionStore.fork` 持有源会话锁，验证完成状态后复制有效日志前缀，重写会话 ID 并记录来源 ID。完整新文件刷盘后通过同目录硬链接发布，目标冲突时失败。分支继承工作区、全部状态快照及用量，后续追问仍由 `submit_turn` 处理。
+
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
 ## 当前完成范围

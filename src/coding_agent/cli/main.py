@@ -151,6 +151,9 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         state = store.load(session_id, allow_pending=True)
         console.print(f"workspace={store.workspace(session_id) or 'unknown'}", markup=False)
+        parent = store.describe(session_id)["parent_session_id"]
+        if parent:
+            console.print(f"parent_session_id={parent}", markup=False)
         render_state(state)
         pending = store.pending(session_id)
         if pending:
@@ -158,6 +161,19 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
             console.print(f"pending_step={pending['step']} tools={','.join(names)}；需人工核对，禁止自动重放。", markup=False)
         if state.summary:
             console.print("summary:", state.summary, markup=False, highlight=False, emoji=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("fork")
+def fork_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+    """从已完成会话创建独立分支，不请求模型。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        new_id = store.fork(session_id)
+        console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
+        render_sessions([store.describe(new_id)])
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

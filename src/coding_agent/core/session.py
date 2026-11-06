@@ -14,6 +14,7 @@ from uuid import uuid4
 from agent_core.state import AgentState
 
 from .context import group_messages
+from .disk import staged_write
 
 
 class UncertainSessionError(RuntimeError):
@@ -229,6 +230,33 @@ class SessionStore:
             self._completes(old, checked, pending)
         self._append_record(session_id, valid_end, {"state": asdict(checked)})
 
+    def fork(self, session_id: str) -> str:
+        """复制已完成会话的完整记录，发布为独立会话。"""
+        with self.claim(session_id):
+            state, valid_end, header, pending = self._read(session_id)
+            if pending is not None:
+                raise UncertainSessionError("工具状态未确认，禁止分叉；请先人工核对。")
+            if not state.finished:
+                raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
+            workspace = header.get("workspace")
+            if workspace is None or not Path(workspace).is_dir():
+                raise ValueError("会话缺少有效工作区绑定。")
+
+            new_id = uuid4().hex
+            records = [
+                json.loads(line) for line in self._path(session_id).read_bytes()[:valid_end].splitlines()
+            ]
+            records[0].update(session_id=new_id, parent_session_id=session_id)
+            for record in records[1:]:
+                if "state" in record:
+                    record["state"]["session_id"] = new_id
+            data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+            target = self._path(new_id)
+            with staged_write(target, data) as temporary:
+                # 发布完整文件，目标已存在时失败，保留现有会话。
+                os.link(temporary, target)
+            return new_id
+
     def begin_tools(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._read(session_id)
         if header["version"] != 2:
@@ -292,6 +320,7 @@ class SessionStore:
             "session_id": session_id,
             "name": header.get("name") or " ".join(header["task"].split())[:80],
             "workspace": header.get("workspace"),
+            "parent_session_id": header.get("parent_session_id"),
             "step": state.step,
             "stop_reason": "interrupted_tools" if pending else state.stop_reason or "ready",
             "modified_ns": self._path(session_id).stat().st_mtime_ns,
