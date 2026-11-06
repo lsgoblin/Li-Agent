@@ -1,0 +1,59 @@
+"""本地会话导出的凭据过滤和静态 HTML 渲染。"""
+
+import json
+import re
+from html import escape
+
+
+def redact(value, secrets: tuple[str, ...]):
+    if isinstance(value, str):
+        for secret in sorted(set(secrets), key=len, reverse=True):
+            if secret:
+                value = value.replace(secret, "[REDACTED]")
+        return re.sub(r"sk-[A-Za-z0-9_-]+", "[REDACTED]", value)
+    if isinstance(value, dict):
+        return {redact(key, secrets): redact(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact(item, secrets) for item in value]
+    return value
+
+
+def render_html(header: dict, state: dict, pending: dict | None) -> str:
+    title = escape(header.get("name") or header["task"].splitlines()[0][:80])
+    sections = [
+        f"<h1>{title}</h1>",
+        "<pre>" + escape(json.dumps({
+            "session_id": header["session_id"],
+            "workspace": header.get("workspace"),
+            "parent_session_id": header.get("parent_session_id"),
+            "stop_reason": "interrupted_tools" if pending else state["stop_reason"] or "ready",
+            "steps": state["step"], "tokens_in": state["tokens_in"], "tokens_out": state["tokens_out"],
+        }, ensure_ascii=False, indent=2)) + "</pre>",
+    ]
+    if state["summary"]:
+        sections.append("<h2>历史摘要</h2><pre>" + escape(state["summary"]) + "</pre>")
+    for message in state["messages"]:
+        content = message.get("content") or ""
+        if not isinstance(content, str):
+            content = json.dumps(content, ensure_ascii=False, indent=2)
+        sections.append("<section><h2>" + escape(message["role"]) + "</h2><pre>" + escape(content) + "</pre>")
+        if message.get("tool_calls"):
+            sections.append("<pre>" + escape(json.dumps(message["tool_calls"], ensure_ascii=False, indent=2)) + "</pre>")
+        if message.get("tool_call_id"):
+            sections.append("<p>tool_call_id=" + escape(message["tool_call_id"]) + "</p>")
+        sections.append("</section>")
+    if pending:
+        sections.append(
+            "<h2>未决工具 · 需人工核对</h2><p>工具可能已执行，结果尚未确认保存。</p><pre>"
+            + escape(json.dumps(pending, ensure_ascii=False, indent=2)) + "</pre>"
+        )
+    return (
+        '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta http-equiv="Content-Security-Policy" content="default-src &#39;none&#39;; style-src &#39;unsafe-inline&#39;">'
+        f"<title>{title}</title>"
+        "<style>body{max-width:960px;margin:40px auto;padding:0 24px;font:16px/1.6 system-ui,sans-serif}"
+        "pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f4f4;padding:16px}"
+        "section{border-top:1px solid #ddd;margin-top:24px}h2{font-size:18px}</style>"
+        + "".join(sections) + "</html>"
+    )

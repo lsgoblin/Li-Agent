@@ -114,6 +114,8 @@ __main__ / coding-agent
 
 `app.compact_session` 持锁加载原工作区，用 `SummaryContext.manual` 主动摘要新增历史。已有摘要参与增量生成，候选摘要与系统提示、工具及保留消息一起校验预算。成功或模型返回失败后保存摘要元数据和已报告用量。原始消息与主循环步数沿用原值。
 
+`SessionStore.export` 在源会话锁内读取有效日志，通过 `core/export.py` 过滤凭据并生成 HTML 或 JSONL。HTML 对动态文本做转义，JSONL 保留日志结构。输出用已刷盘的临时文件经硬链接发布，已有目标会使操作失败。导出允许查看未决工具记录，并在 HTML 中突出显示未确认状态。
+
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
 ## 当前完成范围

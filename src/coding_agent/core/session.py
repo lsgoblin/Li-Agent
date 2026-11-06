@@ -15,6 +15,7 @@ from agent_core.state import AgentState
 
 from .context import group_messages
 from .disk import staged_write
+from .export import redact, render_html
 
 
 class UncertainSessionError(RuntimeError):
@@ -287,6 +288,27 @@ class SessionStore:
                 # 发布完整文件，目标已存在时失败，保留现有会话。
                 os.link(temporary, target)
             return new_id
+
+    def export(self, session_id: str, output: str | Path, *, secrets: tuple[str, ...] = ()) -> Path:
+        target = Path(output).resolve()
+        suffix = target.suffix.lower()
+        if suffix not in {".html", ".jsonl"}:
+            raise ValueError("导出文件须使用 .html 或 .jsonl 扩展名。")
+        if target.is_relative_to(self.root):
+            raise ValueError("请选择会话存储目录之外的导出位置。")
+        with self.claim(session_id):
+            state, valid_end, header, pending = self._read(session_id)
+            payload = redact({
+                "records": self._records(session_id, valid_end),
+                "state": asdict(state), "header": header, "pending": pending,
+            }, secrets)
+            if suffix == ".jsonl":
+                content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in payload["records"])
+            else:
+                content = render_html(payload["header"], payload["state"], payload["pending"])
+            with staged_write(target, content.encode("utf-8")) as temporary:
+                os.link(temporary, target)
+        return target
 
     def begin_tools(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._read(session_id)

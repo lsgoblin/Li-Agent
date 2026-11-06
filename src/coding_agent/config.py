@@ -12,8 +12,7 @@ from pathlib import Path
 from agent_ai.deepseek import DEFAULT_BASE_URL, DEFAULT_MODEL
 
 
-def load_dotenv(path: str | Path = ".env") -> None:
-    """把 .env 读进环境变量，已存在的变量不覆盖。"""
+def _dotenv_entries(path: str | Path):
     p = Path(path)
     if not p.is_file():
         return
@@ -23,6 +22,12 @@ def load_dotenv(path: str | Path = ".env") -> None:
             continue
         key, _, value = line.partition("=")
         key, value = key.strip(), value.strip().strip('"').strip("'")
+        yield key, value
+
+
+def load_dotenv(path: str | Path = ".env") -> None:
+    """把 .env 读进环境变量，已存在的变量不覆盖。"""
+    for key, value in _dotenv_entries(path):
         os.environ.setdefault(key, value)
 
 
@@ -83,6 +88,12 @@ class Config:
             - self.max_output_tokens
             - self.context_safety_margin
         )
+
+    @classmethod
+    def export_secrets_from_env(cls) -> tuple[str, ...]:
+        values = [os.environ.get("DEEPSEEK_API_KEY", "")]
+        values.extend(value for key, value in _dotenv_entries(".env") if key == "DEEPSEEK_API_KEY")
+        return tuple(value for value in values if value)
 
     @classmethod
     def session_dir_from_env(cls) -> str:

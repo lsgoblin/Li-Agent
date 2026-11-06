@@ -71,6 +71,8 @@ uv run coding-agent fork SESSION_ID
 uv run coding-agent history SESSION_ID
 uv run coding-agent fork SESSION_ID --turn 1
 uv run coding-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
+uv run coding-agent export SESSION_ID conversation.html
+uv run coding-agent export SESSION_ID conversation.jsonl
 uv run coding-agent show SESSION_ID
 uv run coding-agent resume SESSION_ID --max-steps 40
 # 自定义存储目录时，各命令均可传 --sessions-dir D:\agent-sessions
@@ -88,6 +90,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/open last` 打开当前工作区最近修改的会话。启动时可用 `chat --continue --workspace .`；该工作区暂无会话时进入新会话。未完成的会话会提示使用 resume。
 - `/fork` 从当前已完成会话末尾创建并切换到新会话，复制完整历史、名称、累计计数及摘要。新会话沿用原工作区，后续命令操作同一份项目文件。
 - `/history` 列出已完成轮次的编号和任务摘要，`/fork 1` 从第一轮末尾创建并切换到新会话。分支使用所选轮次末尾的历史、摘要、步数和用量，继承当前显示名称。
+- `/export 路径.html` 导出可离线浏览的会话页面，`/export 路径.jsonl` 导出结构化日志。路径可包含空格，直接输入完整路径即可。
 - `/compact [保留重点]` 主动请求模型整理历史摘要，保留初始任务和最新完整消息组，随后可继续追问。Ctrl+C 可中止摘要请求。
 - `/exit` 或 EOF 退出。等待输入时 Ctrl+C 清空编辑。运行中 Ctrl+C 停止当前任务，清理结束后返回输入。可输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。有未决工具记录时，先核对工作区。
 
@@ -98,6 +101,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 离线 `fork SESSION_ID` 创建独立会话并输出新 ID，随后可用 `chat --session 新ID` 继续。`show 新ID` 显示来源 ID。分叉要求源会话已完成、工作区有效且进程锁可获取；发布完整新日志需要会话存储目录支持硬链接。
 
 离线 `history SESSION_ID` 可查看轮次，再用 `fork SESSION_ID --turn 轮次` 选择历史点。`show 新ID` 显示来源会话与轮次。历史点分叉沿用当前工作区的文件内容。
+
+导出命令在无 API key 时也可使用。HTML 包含正文、工具调用与结果、摘要和未决工具提示；JSONL 保留完整有效日志字段，包括 reasoning_content。输出过滤当前环境和 .env 中的 DEEPSEEK_API_KEY，以及 sk- 形式字符串。导出到已存在的目录中，文件后缀须为 .html 或 .jsonl，目标应位于会话存储目录之外。已有目标文件会保留。文件采用同目录临时文件和硬链接发布，输出目录须支持硬链接。可以先打开导出的 HTML 核对内容再分享。
 
 `compact SESSION_ID --focus "保留重点"` 使用当前模型请求摘要并保存到原会话，需要有效 API 配置。摘要和保留消息须满足输入预算，原始历史仍可读取。摘要请求已报告的用量计入累计 token，主循环步数沿用原值。失败时保留已有摘要，记录错误；未决工具、审批和无进展状态须先按恢复规则处理。
 

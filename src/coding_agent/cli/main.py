@@ -214,5 +214,20 @@ def compact_command(
         raise typer.Exit(code=2) from exc
 
 
+@app.command("export")
+def export_command(
+    session_id: str, output: str,
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """将会话导出为本地 HTML 或脱敏 JSONL 文件。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        path = store.export(session_id, output, secrets=Config.export_secrets_from_env())
+        console.print(f"已导出 {path}", markup=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
 def main() -> None:
     app()

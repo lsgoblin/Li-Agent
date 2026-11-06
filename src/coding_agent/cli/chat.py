@@ -26,6 +26,7 @@ COMMANDS = {
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建并切换到新分支：/fork [已完成轮次]",
     "/history": "列出当前会话可选择的已完成轮次",
+    "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
     "/compact": "主动压缩历史：/compact [保留重点]",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
@@ -124,6 +125,16 @@ async def chat(
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
+                if command == "/export":
+                    if session_id is None:
+                        raise ValueError("尚未提交任务，请先创建会话。")
+                    output = stripped.split(maxsplit=1)[1] if args else ""
+                    if not output:
+                        raise ValueError("用法：/export <路径.html 或 路径.jsonl>")
+                    secrets = (config.api_key, *Config.export_secrets_from_env())
+                    path = await run_disk(store.export, session_id, output, secrets=secrets)
+                    console.print(f"已导出 {path}", markup=False)
+                    continue
                 if command == "/compact":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
