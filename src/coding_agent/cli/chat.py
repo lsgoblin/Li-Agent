@@ -27,6 +27,7 @@ COMMANDS = {
     "/fork": "创建并切换到新分支：/fork [已完成轮次]",
     "/history": "列出当前会话可选择的已完成轮次",
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
+    "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
     "/compact": "主动压缩历史：/compact [保留重点]",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
@@ -125,6 +126,15 @@ async def chat(
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
+                if command == "/import":
+                    source = stripped.split(maxsplit=1)[1] if args else ""
+                    if not source:
+                        raise ValueError("用法：/import <文件路径.jsonl>")
+                    secrets = (config.api_key, *Config.export_secrets_from_env())
+                    imported = await run_disk(store.import_session, source, secrets=secrets)
+                    console.print(f"已导入会话 {imported}，使用 /open {imported} 打开已完成会话。", markup=False)
+                    render_sessions([store.describe(imported)])
+                    continue
                 if command == "/export":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")

@@ -158,9 +158,12 @@ class SessionStore:
         return data
 
     def _read(self, session_id: str) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
+        return self._parse(session_id, self._path(session_id).read_bytes())
+
+    def _parse(self, session_id: str, data: bytes) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
         records = []
         valid_end = 0
-        for line in self._path(session_id).read_bytes().splitlines(keepends=True):
+        for line in data.splitlines(keepends=True):
             if not line.endswith(b"\n"):
                 break
             records.append(json.loads(line.decode("utf-8")))
@@ -310,6 +313,50 @@ class SessionStore:
                 os.link(temporary, target)
         return target
 
+    def import_session(
+        self, source: str | Path, *, workspace: str | Path | None = None,
+        secrets: tuple[str, ...] = (),
+    ) -> str:
+        path = Path(source).resolve(strict=True)
+        if path.suffix.lower() != ".jsonl" or not path.is_file():
+            raise ValueError("请选择 JSONL 会话文件。")
+        with path.open("rb") as file:
+            data = file.read(32 * 1024 * 1024 + 1)
+        if len(data) > 32 * 1024 * 1024:
+            raise ValueError("导入文件超过 32 MiB 上限。")
+        if not data.endswith(b"\n"):
+            raise ValueError("导入日志末尾不完整，请使用完整的 JSONL 文件。")
+        try:
+            data = data.decode("utf-8-sig").encode("utf-8")
+            records = [json.loads(line) for line in data.splitlines()]
+            original_id = records[0]["session_id"]
+            self._path(original_id)
+            self._parse(original_id, data)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise ValueError(f"导入日志结构无效（{type(exc).__name__}）。") from exc
+
+        if workspace is not None:
+            directory = Path(workspace).resolve(strict=True)
+            if not directory.is_dir():
+                raise ValueError("导入工作区必须是目录。")
+            records[0]["workspace"] = str(directory)
+        new_id = uuid4().hex
+        records = redact(records, secrets)
+        records[0].update(session_id=new_id, imported_from_session_id=original_id)
+        for record in records[1:]:
+            if "state" in record:
+                record["state"]["session_id"] = new_id
+        content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        try:
+            self._parse(new_id, content)
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+            raise ValueError("脱敏后的日志结构无效，导入已停止。") from exc
+        self.root.mkdir(parents=True, exist_ok=True)
+        target = self._path(new_id)
+        with staged_write(target, content) as temporary:
+            os.link(temporary, target)
+        return new_id
+
     def begin_tools(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._read(session_id)
         if header["version"] != 2:
@@ -375,6 +422,7 @@ class SessionStore:
             "workspace": header.get("workspace"),
             "parent_session_id": header.get("parent_session_id"),
             "parent_turn": header.get("parent_turn"),
+            "imported_from_session_id": header.get("imported_from_session_id"),
             "step": state.step,
             "stop_reason": "interrupted_tools" if pending else state.stop_reason or "ready",
             "modified_ns": self._path(session_id).stat().st_mtime_ns,

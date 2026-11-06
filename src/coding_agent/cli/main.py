@@ -155,6 +155,9 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
         if parent:
             turn = store.describe(session_id)["parent_turn"]
             console.print(f"parent_session_id={parent} parent_turn={turn}", markup=False)
+        imported = store.describe(session_id)["imported_from_session_id"]
+        if imported:
+            console.print(f"imported_from_session_id={imported}", markup=False)
         render_state(state)
         pending = store.pending(session_id)
         if pending:
@@ -224,6 +227,22 @@ def export_command(
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         path = store.export(session_id, output, secrets=Config.export_secrets_from_env())
         console.print(f"已导出 {path}", markup=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("import")
+def import_command(
+    source: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="显式设置导入会话的工作区"),
+) -> None:
+    """校验并导入本项目的 JSONL 日志，生成新会话 ID。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        session_id = store.import_session(source, workspace=workspace, secrets=Config.export_secrets_from_env())
+        console.print(f"已导入会话 {session_id}", markup=False)
+        render_sessions([store.describe(session_id)])
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

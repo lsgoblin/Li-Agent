@@ -116,6 +116,8 @@ __main__ / coding-agent
 
 `SessionStore.export` 在源会话锁内读取有效日志，通过 `core/export.py` 过滤凭据并生成 HTML 或 JSONL。HTML 对动态文本做转义，JSONL 保留日志结构。输出用已刷盘的临时文件经硬链接发布，已有目标会使操作失败。导出允许查看未决工具记录，并在 HTML 中突出显示未确认状态。
 
+`SessionStore.import_session` 对有界读入的完整 JSONL 复用存储解析器，验证版本、消息配对和快照转换。分配新 ID 后过滤凭据并再次验证，随后原子发布到存储目录。来源 ID 作为元数据保存，工作区仅在用户显式指定时重绑，导入后的状态继续由已有恢复入口检查。
+
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
 ## 当前完成范围
