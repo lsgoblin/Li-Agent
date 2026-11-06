@@ -170,6 +170,7 @@ async def summarize(
     policy: CompactPolicy,
     *,
     stream: StreamFn,
+    focus: str = "",
 ) -> SummaryResult:
     """生成事实摘要，返回用量；无效摘要不返回可用正文。"""
     if not messages:
@@ -206,6 +207,8 @@ async def summarize(
             ),
         },
     ]
+    if focus:
+        request[0]["content"] += "\n用户指定的保留重点：\n" + focus
     if should_compact(request, policy):
         raise OverflowError("摘要请求超过输入预算。")
 
@@ -276,9 +279,6 @@ class SummaryContext:
     async def __call__(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        if not self.enabled:
-            return compact(self._request(messages), self.policy, tools=tools)
-
         group_messages(messages)
         first_user = next(
             (i for i, message in enumerate(messages) if message["role"] == "user"), None,
@@ -292,6 +292,8 @@ class SummaryContext:
             if i >= self.summary_until or i == first_user or message["role"] == "system"
         ])
         base = self._insert(raw, self.summary)
+        if not self.enabled:
+            return compact(base, self.policy, tools=tools)
         if not should_compact(base, self.policy, tools=tools):
             return base
 
@@ -335,6 +337,46 @@ class SummaryContext:
         self.summary_until = target
         self.error = ""
         return candidate
+
+    async def manual(
+        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, focus: str = "",
+    ) -> None:
+        groups = group_messages(messages)
+        latest = next(group for group in reversed(groups) if group[0]["role"] != "system")
+        target = len(messages) - len(latest)
+        first = next(message for message in messages if message["role"] == "user")
+        removed = [
+            message for i, message in enumerate(messages)
+            if self.summary_until <= i < target and message is not first and message["role"] != "system"
+        ]
+        if not removed:
+            raise ValueError("没有新增的可压缩历史。")
+        source = self._insert([first], self.summary) + removed
+        try:
+            result = await summarize(source, self.policy, stream=self.stream, focus=focus)
+        except OverflowError:
+            raise
+        except Exception as exc:
+            self.error = f"summary_error:{type(exc).__name__}"
+            return
+        if result.usage is not None:
+            self.usage.prompt_tokens += result.usage.prompt_tokens
+            self.usage.completion_tokens += result.usage.completion_tokens
+        if result.error:
+            self.error = result.error
+            return
+        kept = self._request([
+            message for i, message in enumerate(messages)
+            if i >= target or message is first or message["role"] == "system"
+        ])
+        candidate = self._insert(kept, result.text)
+        if should_compact(candidate, self.policy, tools=tools):
+            self.error = "summary_too_large"
+            return
+        self.summary = result.text
+        self.summary_until = target
+        self.error = ""
+        self._attempted_until = target
 
     def _request(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if self.system_prompt:

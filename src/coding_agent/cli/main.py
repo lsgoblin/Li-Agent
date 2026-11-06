@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import typer
 
-from coding_agent.app import resume_task, run_task
+from coding_agent.app import resume_task, run_task, compact_session
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
@@ -175,6 +175,26 @@ def fork_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
     except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("compact")
+def compact_command(
+    session_id: str, focus: str = typer.Option("", "--focus", help="摘要保留重点"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """主动生成历史摘要，需要模型 API。"""
+    try:
+        config = Config.from_env()
+        if sessions_dir is not None:
+            config = replace(config, session_dir=sessions_dir)
+        state = asyncio.run(compact_session(session_id, config, focus=focus))
+        if state.summary_error:
+            console.print(f"压缩未完成：{state.summary_error}", markup=False)
+            raise typer.Exit(code=1)
+        console.print(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
+    except (RuntimeError, ValueError, OSError, OverflowError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 

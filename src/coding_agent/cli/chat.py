@@ -11,7 +11,7 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 
 from agent_core.state import AgentState
-from coding_agent.app import run_task, submit_turn
+from coding_agent.app import run_task, submit_turn, compact_session
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.disk import run_disk
@@ -25,6 +25,7 @@ COMMANDS = {
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
     "/fork": "从当前已完成会话创建并切换到新分支",
+    "/compact": "主动压缩历史：/compact [保留重点]",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
     "/exit": "退出",
@@ -122,6 +123,19 @@ async def chat(
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
+                if command == "/compact":
+                    if session_id is None:
+                        raise ValueError("尚未提交任务，请先创建会话。")
+                    focus = stripped.split(maxsplit=1)[1] if args else ""
+                    console.print("正在压缩上下文，Ctrl+C 可中止。")
+                    state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store))
+                    if state is None:
+                        console.print("已中止压缩。")
+                    elif state.summary_error:
+                        console.print(f"压缩未完成：{state.summary_error}", markup=False)
+                    else:
+                        console.print(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
+                    continue
                 if command == "/name":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")

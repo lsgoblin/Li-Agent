@@ -68,6 +68,7 @@ uv run coding-agent sessions
 uv run coding-agent sessions --workspace .
 uv run coding-agent name SESSION_ID "修复搜索功能"
 uv run coding-agent fork SESSION_ID
+uv run coding-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
 uv run coding-agent show SESSION_ID
 uv run coding-agent resume SESSION_ID --max-steps 40
 # 自定义存储目录时，各命令均可传 --sessions-dir D:\agent-sessions
@@ -84,6 +85,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/open <会话 ID>` 打开已完成会话；也可启动时传 `chat --session <会话 ID>`，ID 可由 `sessions` 查到。追问沿用保存的工作区。
 - `/open last` 打开当前工作区最近修改的会话。启动时可用 `chat --continue --workspace .`；该工作区暂无会话时进入新会话。未完成的会话会提示使用 resume。
 - `/fork` 从当前已完成会话末尾创建并切换到新会话，复制完整历史、名称、累计计数及摘要。新会话沿用原工作区，后续命令操作同一份项目文件。
+- `/compact [保留重点]` 主动请求模型整理历史摘要，保留初始任务和最新完整消息组，随后可继续追问。Ctrl+C 可中止摘要请求。
 - `/exit` 或 EOF 退出。等待输入时 Ctrl+C 清空编辑。运行中 Ctrl+C 停止当前任务，清理结束后返回输入。可输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。有未决工具记录时，先核对工作区。
 
 应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
@@ -91,6 +93,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 会话名称以独立记录追加到日志。未命名时，列表显示首条任务的前 80 个字符。离线 `name`、`sessions`、`show` 均可在无 API key 时使用。`sessions` 默认列出所有可读会话，`--workspace` 按绝对工作区精确筛选；未筛选时损坏会话显示为 unreadable。
 
 离线 `fork SESSION_ID` 创建独立会话并输出新 ID，随后可用 `chat --session 新ID` 继续。`show 新ID` 显示来源 ID。分叉要求源会话已完成、工作区有效且进程锁可获取；发布完整新日志需要会话存储目录支持硬链接。
+
+`compact SESSION_ID --focus "保留重点"` 使用当前模型请求摘要并保存到原会话，需要有效 API 配置。摘要和保留消息须满足输入预算，原始历史仍可读取。摘要请求已报告的用量计入累计 token，主循环步数沿用原值。失败时保留已有摘要，记录错误；未决工具、审批和无进展状态须先按恢复规则处理。
 
 `run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 已消费事件显示实时正文与工具开始/最终结果，尚无工具 stdout 中途更新。
 
@@ -114,7 +118,7 @@ stdout 和 stderr 分别优先按 UTF-8 解码。Windows 默认使用系统 OEM 
 
 递归搜索由 ripgrep 应用忽略规则（包括 `.gitignore`），跳过 `.git` 和链接目录。结果按条数和约 12 KB 限制，达到上限时有提示。搜索无匹配时返回成功和明确提示。
 
-`AGENT_USE_SUMMARY` 默认 true，超预算时尝试生成事实摘要，后续只摘要新增的历史范围并复用已有摘要。摘要作为 user 数据消息加入发送视图，保留原始完整历史；来源超限、生成失败或摘要过大时回退到截断。同一失败范围不会反复发起摘要请求，已报告的摘要用量并入总用量；设为 false 可仅使用截断。
+`AGENT_USE_SUMMARY` 默认 true，超预算时尝试生成事实摘要，后续只摘要新增的历史范围并复用已有摘要。摘要作为 user 数据消息加入发送视图，保留原始完整历史；来源超限、生成失败或摘要过大时回退到截断。同一失败范围不会反复发起摘要请求，已报告的摘要用量并入总用量；设为 false 时保留已有摘要，超预算时只做截断。手动 compact 可显式请求生成摘要。
 
 `.env` 支持 `AGENT_CONTEXT_TOKEN_BUDGET`（默认 40000）、`AGENT_MAX_OUTPUT_TOKENS`（4000）和 `AGENT_CONTEXT_SAFETY_MARGIN`（4000）。有效输入预算为总预算减去输出上限与安全余量，默认 32000；输入计数使用 UTF-8 字节数加封装余量粗估。该值是开发预算，不是模型窗口或精确 token 数，预算校准与 tokenizer 留待后期。输出上限通过 API 的 `max_tokens` 参数执行；配置不合法时 CLI 返回 2，达到生成上限时运行以 `model_length` 停止。
 

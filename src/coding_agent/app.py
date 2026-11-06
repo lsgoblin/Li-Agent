@@ -115,3 +115,39 @@ async def submit_turn(session_id: str, prompt: str, config: Config, *, store: Se
         await _disk(store.append_step, session_id, initial)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event)
+
+
+async def compact_session(
+    session_id: str, config: Config, *, focus: str = "", store: SessionStore | None = None,
+) -> AgentState:
+    """在会话锁内生成并保存摘要，沿用原始历史和停止原因。"""
+    if not isinstance(focus, str) or len(focus) > 4000:
+        raise ValueError("保留重点须为最多 4000 个字符的文本。")
+    store = store or SessionStore(config.session_dir)
+    with store.claim(session_id):
+        state = await _disk(store.load, session_id)
+        if state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
+            raise ValueError(f"当前停止原因禁止压缩：{state.stop_reason}。")
+        workspace = await _disk(store.workspace, session_id)
+        if workspace is None or not Path(workspace).is_dir():
+            raise ValueError("会话缺少有效工作区绑定。")
+        tools = build_default_registry(
+            workspace, bash_path=config.bash_path,
+            bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
+        )
+        context = SummaryContext(
+            CompactPolicy(input_token_budget=config.input_token_budget),
+            partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
+                    model=config.model, max_tokens=config.max_output_tokens),
+        )
+        context.restore(state)
+        context.system_prompt, _ = await _disk(
+            build_system_prompt, Path(workspace), tools.names(), config.bash_path, config.input_token_budget,
+        )
+        try:
+            await context.manual(state.messages, tools.schemas(), focus=focus)
+        except OverflowError as exc:
+            raise ValueError(str(exc)) from exc
+        context.flush(state)
+        await _disk(store.append_step, session_id, state)
+        return state
