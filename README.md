@@ -101,6 +101,14 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 `compact SESSION_ID --focus "保留重点"` 使用当前模型请求摘要并保存到原会话，需要有效 API 配置。摘要和保留消息须满足输入预算，原始历史仍可读取。摘要请求已报告的用量计入累计 token，主循环步数沿用原值。失败时保留已有摘要，记录错误；未决工具、审批和无进展状态须先按恢复规则处理。
 
+环境变量优先于启动目录的 `.env`。若终端继承的旧密钥影响了中转站配置，可在 PowerShell 中清除该变量，让应用读取 `.env`。当前中转站 `agi.tongji.edu.cn` 在 Windows 系统代理下曾返回访问拒绝，以下启动方式已通过连通性检查。
+
+```powershell
+Remove-Item Env:\DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
+$env:NO_PROXY = "agi.tongji.edu.cn"
+uv run coding-agent chat
+```
+
 `run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 已消费事件显示实时正文与工具开始/最终结果，尚无工具 stdout 中途更新。
 
 工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
