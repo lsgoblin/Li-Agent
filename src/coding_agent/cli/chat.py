@@ -16,7 +16,7 @@ from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.disk import run_disk
 
-from .render import StreamRenderer, console, render_error, render_sessions, render_history
+from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree
 
 
 COMMANDS = {
@@ -26,6 +26,7 @@ COMMANDS = {
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建并切换到新分支：/fork [已完成轮次]",
     "/history": "列出当前会话可选择的已完成轮次",
+    "/tree": "查看当前工作区的会话分支与当前会话位置",
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
     "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
     "/compact": "主动压缩历史：/compact [保留重点]",
@@ -188,6 +189,11 @@ async def chat(
                 elif command == "/sessions":
                     workspace = store.workspace(session_id) if session_id is not None else config.workspace
                     render_sessions(await run_disk(store.summaries, workspace))
+                elif command == "/tree":
+                    workspace = store.workspace(session_id) if session_id is not None else config.workspace
+                    entries = await run_disk(store.summaries, workspace)
+                    render_tree(entries, current_session_id=session_id)
+                    console.print("使用 /open <ID> 切换，/history 查看轮次，/fork <轮次> 创建分支。", markup=False)
                 elif command == "/history":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")

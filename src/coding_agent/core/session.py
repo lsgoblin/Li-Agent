@@ -282,6 +282,7 @@ class SessionStore:
                 if "name" in header:
                     records.append({"name": header["name"]})
             records[0].update(session_id=new_id, parent_session_id=session_id, parent_turn=selected["turn"])
+            records[0].pop("imported_from_session_id", None)
             for record in records[1:]:
                 if "state" in record:
                     record["state"]["session_id"] = new_id

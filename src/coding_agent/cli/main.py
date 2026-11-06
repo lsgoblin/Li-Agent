@@ -16,7 +16,7 @@ from coding_agent.app import resume_task, run_task, compact_session
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
@@ -139,6 +139,20 @@ def name_command(
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         store.set_name(session_id, name)
         render_sessions([store.describe(session_id)])
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("tree")
+def tree_command(
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="只显示指定工作区的会话"),
+) -> None:
+    """离线显示会话分叉树。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        render_tree(store.summaries(workspace))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

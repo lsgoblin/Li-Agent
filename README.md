@@ -66,6 +66,7 @@ uv run --extra dev pytest -q
 uv run coding-agent run "修改并验证代码" --workspace . --max-steps 10
 uv run coding-agent sessions
 uv run coding-agent sessions --workspace .
+uv run coding-agent tree --workspace D:/test/agent-playground
 uv run coding-agent name SESSION_ID "修复搜索功能"
 uv run coding-agent fork SESSION_ID
 uv run coding-agent history SESSION_ID
@@ -87,6 +88,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 - `/session` 查看会话 ID、工作区、停止原因与累计用量。
 - `/sessions` 列出当前工作区的会话，显示名称和停止状态，最近修改的在前。
+- `/tree` 按来源关系展示当前工作区的会话分支，标出当前会话、来源轮次和停止状态。使用 `/open <ID>` 切换，`/history` 查看可分叉轮次。
 - `/name <名称>` 命名当前会话，支持中文和空格，最多 80 个字符。
 - `/new` 切换到新会话，提交第一条任务时才创建记录。
 - `/open <会话 ID>` 打开已完成会话；也可启动时传 `chat --session <会话 ID>`，ID 可由 `sessions` 查到。追问沿用保存的工作区。
@@ -101,6 +103,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
 
 会话名称以独立记录追加到日志。未命名时，列表显示首条任务的前 80 个字符。离线 `name`、`sessions`、`show` 均可在无 API key 时使用。`sessions` 默认列出所有可读会话，`--workspace` 按绝对工作区精确筛选；未筛选时损坏会话显示为 unreadable。
+
+离线 `tree` 展示存储目录中的分支关系，也可用 `--workspace` 筛选。导入会话作为独立来源展示，其后创建的分支挂在该导入会话下面。来源位于筛选范围外时标注“来源不可见”，循环来源关系会截断重复连接并标注。
 
 离线 `fork SESSION_ID` 创建独立会话并输出新 ID，随后可用 `chat --session 新ID` 继续。`show 新ID` 显示来源 ID。分叉要求源会话已完成、工作区有效且进程锁可获取；发布完整新日志需要会话存储目录支持硬链接。
 

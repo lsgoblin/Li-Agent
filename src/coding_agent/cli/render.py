@@ -1,14 +1,70 @@
 """Rich 终端展示，供 CLI 消费运行结果与后续流式事件。"""
 
 import json
+from collections import defaultdict
 
 from rich.console import Console
+from rich.text import Text
+from rich.tree import Tree
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
 
 console = Console()
 status_console = Console(stderr=True)
+
+
+def render_tree(entries: list[dict], *, current_session_id: str | None = None) -> None:
+    if not entries:
+        console.print("暂无会话。")
+        return
+    by_id = {entry["session_id"]: entry for entry in entries}
+    children = defaultdict(list)
+    for entry in entries:
+        parent = entry.get("parent_session_id")
+        parent_entry = by_id.get(parent) if isinstance(parent, str) else None
+        imported_from = entry.get("imported_from_session_id")
+        # 早期分叉日志可能继承了父会话的导入标记。
+        separate_import = imported_from and (
+            parent_entry is None or imported_from != parent_entry.get("imported_from_session_id")
+        )
+        if separate_import or parent_entry is None:
+            parent = None
+        children[parent].append(entry)
+
+    tree = Tree(Text("会话分支 · * 当前会话"))
+    seen = set()
+    root_ids = {entry["session_id"] for entry in children[None]}
+    # 先展示正常根节点，再容纳缺少正常根节点的来源循环。
+    for seed in [*children[None], *entries]:
+        if seed["session_id"] in seen:
+            continue
+        cyclic = seed["session_id"] not in root_ids
+        stack = [(seed, tree)]
+        while stack:
+            entry, parent_node = stack.pop()
+            session_id = entry["session_id"]
+            if session_id in seen:
+                continue
+            seen.add(session_id)
+            mark = "* " if session_id == current_session_id else ""
+            if entry.get("error"):
+                label = f"{mark}{session_id} unreadable"
+            else:
+                name = json.dumps(entry["name"], ensure_ascii=False)
+                status = json.dumps(entry["stop_reason"], ensure_ascii=False)
+                label = f"{mark}{session_id} {name} steps={entry['step']} status={status}"
+                if entry.get("parent_turn") is not None:
+                    label += " 来源轮次=" + json.dumps(entry["parent_turn"])
+                if entry.get("imported_from_session_id") and session_id in root_ids:
+                    label += " 已导入"
+                elif isinstance(entry.get("parent_session_id"), str) and entry["parent_session_id"] not in by_id:
+                    label += " 来源不可见"
+            if cyclic and parent_node is tree:
+                label += " 来源循环"
+            node = parent_node.add(Text(label))
+            stack.extend((child, node) for child in reversed(children[session_id]))
+    console.print(tree)
 
 
 def render_history(entries: list[dict]) -> None:
