@@ -56,6 +56,8 @@ def render_tree(entries: list[dict], *, current_session_id: str | None = None) -
                 label = f"{mark}{session_id} {name} steps={entry['step']} status={status}"
                 if entry.get("parent_turn") is not None:
                     label += " 来源轮次=" + json.dumps(entry["parent_turn"])
+                if entry.get("parent_message") is not None:
+                    label += " 来源消息=" + json.dumps(entry["parent_message"])
                 if entry.get("imported_from_session_id") and session_id in root_ids:
                     label += " 已导入"
                 elif isinstance(entry.get("parent_session_id"), str) and entry["parent_session_id"] not in by_id:
@@ -67,10 +69,14 @@ def render_tree(entries: list[dict], *, current_session_id: str | None = None) -
     console.print(tree)
 
 
-def render_history(entries: list[dict]) -> None:
+def render_history(entries: list[dict], *, messages: bool = False) -> None:
     if not entries:
-        console.print("暂无已完成的轮次。")
+        console.print("暂无用户消息。" if messages else "暂无已完成的轮次。")
     for entry in entries:
+        if messages:
+            text = json.dumps(entry["text"], ensure_ascii=False)
+            console.print(f"message={entry['message']} text={text}", markup=False, highlight=False, emoji=False)
+            continue
         task = json.dumps(entry["task"], ensure_ascii=False)
         console.print(
             f"turn={entry['turn']} steps={entry['step']} task={task}",

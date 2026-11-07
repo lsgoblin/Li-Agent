@@ -20,16 +20,20 @@ def redact(value, secrets: tuple[str, ...]):
 
 def render_html(header: dict, state: dict, pending: dict | None) -> str:
     title = escape(header.get("name") or header["task"].splitlines()[0][:80])
+    status = "fork_draft" if "draft_prompt" in header else state["stop_reason"] or "ready"
     sections = [
         f"<h1>{title}</h1>",
         "<pre>" + escape(json.dumps({
             "session_id": header["session_id"],
             "workspace": header.get("workspace"),
             "parent_session_id": header.get("parent_session_id"),
-            "stop_reason": "interrupted_tools" if pending else state["stop_reason"] or "ready",
+            "parent_message": header.get("parent_message"),
+            "stop_reason": "interrupted_tools" if pending else status,
             "steps": state["step"], "tokens_in": state["tokens_in"], "tokens_out": state["tokens_out"],
         }, ensure_ascii=False, indent=2)) + "</pre>",
     ]
+    if "draft_prompt" in header:
+        sections.append("<p>历史原文尚待编辑提交，未执行。请用 chat 打开后修改并提交。</p>")
     if state["summary"]:
         sections.append("<h2>历史摘要</h2><pre>" + escape(state["summary"]) + "</pre>")
     for message in state["messages"]:

@@ -71,6 +71,8 @@ uv run coding-agent name SESSION_ID "修复搜索功能"
 uv run coding-agent fork SESSION_ID
 uv run coding-agent history SESSION_ID
 uv run coding-agent fork SESSION_ID --turn 1
+uv run coding-agent history SESSION_ID --messages
+uv run coding-agent fork SESSION_ID --message 4
 uv run coding-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
 uv run coding-agent export SESSION_ID conversation.html
 uv run coding-agent export SESSION_ID conversation.jsonl
@@ -101,6 +103,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/open last` 打开当前工作区最近修改的会话。启动时可用 `chat --continue --workspace .`；该工作区暂无会话时进入新会话。未完成的会话会提示使用 resume。
 - `/fork` 从当前已完成会话末尾创建并切换到新会话，复制完整历史、名称、累计计数及摘要。新会话沿用原工作区，后续命令操作同一份项目文件。
 - `/history` 列出已完成轮次的编号和任务摘要，`/fork 1` 从第一轮末尾创建并切换到新会话。分支使用所选轮次末尾的历史、摘要、步数和用量，继承当前显示名称。
+- `/history --messages` 列出历史用户消息（含方向调整）的全文和消息编号。`/fork --message 4` 选择其中编号为 4 的消息，创建并切换到待编辑分支，把原文放回输入区；修改并提交后才请求模型。编号是完整历史的位置，工具请求和结果也占位置，因此不一定连续。
+- 待编辑分支可以退出后用 `/open <ID>` 或 `chat --session <ID>` 重新打开取回原文；不能用 `resume` 自动执行原文，也不能在提交前 compact。只有明确提交的修改会保存，尚在输入区的编辑仍是进程内草稿。
 - `/export 路径.html` 导出可离线浏览的会话页面，`/export 路径.jsonl` 导出结构化日志。路径可包含空格，直接输入完整路径即可。
 - `/import 路径.jsonl` 校验并保存为新会话，显示 ID 与工作区，随后可用 `/open 新ID` 打开已完成会话。
 - `/compact [保留重点]` 主动请求模型整理历史摘要，保留初始任务和最新完整消息组，随后可继续追问。Ctrl+C 可中止摘要请求。
@@ -108,7 +112,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 中止后，尚未消费的队列仍可查看和取回，正在编辑的草稿会回到输入区。新用户消息保存成功后才从队列移除。遇到审批、无进展或未决工具状态时，队列保留并等待用户处理。切换或新建会话前先取回或清空队列。队列属于当前进程，正常退出时会显示未消费内容。
 
-应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：仅在会话正常完成后追加要求，先保存新用户消息，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
+应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：正常完成后先保存新要求，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。对于显式创建的待编辑分支，此入口保存原文的修改后继续所选消息所在的轮次。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
 
 会话名称以独立记录追加到日志。未命名时，列表显示首条任务的前 80 个字符。离线 `name`、`sessions`、`show` 均可在无 API key 时使用。`sessions` 默认列出所有可读会话，`--workspace` 按绝对工作区精确筛选；未筛选时损坏会话显示为 unreadable。
 
@@ -117,6 +121,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 离线 `fork SESSION_ID` 创建独立会话并输出新 ID，随后可用 `chat --session 新ID` 继续。`show 新ID` 显示来源 ID。分叉要求源会话已完成、工作区有效且进程锁可获取；发布完整新日志需要会话存储目录支持硬链接。
 
 离线 `history SESSION_ID` 可查看轮次，再用 `fork SESSION_ID --turn 轮次` 选择历史点。`show 新ID` 显示来源会话与轮次。历史点分叉沿用当前工作区的文件内容。
+
+离线 `history SESSION_ID --messages` 可查看用户消息，再用 `fork SESSION_ID --message 消息编号` 创建待编辑分支（不能与 `--turn` 同用），随后用 `chat --session 新ID` 修改提交。分支只保留截至所选原文保存时的日志，不包含该消息之后的回复或摘要；原文标为待提交，不会自动执行。首次消息从零步开始；追问保留其新轮预算，方向调整保留原轮剩余预算。计数沿用所选历史点，不代表所有分支的合计费用。消息分叉同样要求源会话正常完成，不恢复文件系统，也不会重放历史工具。验收见 [Day 8 第一小步](docs/history/day8.md)。
 
 导出命令在无 API key 时也可使用。HTML 包含正文、工具调用与结果、摘要和未决工具提示；JSONL 保留完整有效日志字段，包括 reasoning_content。输出过滤当前环境和 .env 中的 DEEPSEEK_API_KEY，以及 sk- 形式字符串。导出到已存在的目录中，文件后缀须为 .html 或 .jsonl，目标应位于会话存储目录之外。已有目标文件会保留。文件采用同目录临时文件和硬链接发布，输出目录须支持硬链接。可以先打开导出的 HTML 核对内容再分享。
 

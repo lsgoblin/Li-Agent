@@ -174,10 +174,15 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
         if parent:
             turn = store.describe(session_id)["parent_turn"]
             console.print(f"parent_session_id={parent} parent_turn={turn}", markup=False)
+            message = store.describe(session_id)["parent_message"]
+            if message is not None:
+                console.print(f"parent_message={message}", markup=False)
         imported = store.describe(session_id)["imported_from_session_id"]
         if imported:
             console.print(f"imported_from_session_id={imported}", markup=False)
         render_state(state)
+        if store.draft_prompt(session_id) is not None:
+            console.print("fork_draft：历史原文尚待编辑提交，使用 chat 打开；不能自动 resume。")
         pending = store.pending(session_id)
         if pending:
             names = [call["function"]["name"] for call in pending["assistant"]["tool_calls"]]
@@ -193,24 +198,30 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
 def fork_command(
     session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     turn: int | None = typer.Option(None, "--turn", min=1, help="从指定已完成轮次末尾分叉"),
+    message: int | None = typer.Option(None, "--message", min=1, help="选择历史用户消息，待编辑后提交"),
 ) -> None:
     """从已完成会话创建独立分支，不请求模型。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        new_id = store.fork(session_id, turn=turn)
+        new_id = store.fork(session_id, turn=turn, message=message)
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
+        if message is not None:
+            console.print(f"使用 chat --session {new_id} 取回原文并编辑提交。", markup=False)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 
 
 @app.command("history")
-def history_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+def history_command(
+    session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    messages: bool = typer.Option(False, "--messages", help="列出历史用户消息及消息编号"),
+) -> None:
     """列出可分叉的已完成轮次，不请求模型。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        render_history(store.history(session_id))
+        render_history(store.user_history(session_id) if messages else store.history(session_id), messages=messages)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

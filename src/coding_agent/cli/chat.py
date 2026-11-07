@@ -26,8 +26,8 @@ COMMANDS = {
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
-    "/fork": "创建并切换到新分支：/fork [已完成轮次]",
-    "/history": "列出当前会话可选择的已完成轮次",
+    "/fork": "创建并切换到新分支：/fork [已完成轮次] 或 /fork --message <消息编号>",
+    "/history": "列出已完成轮次；/history --messages 列出可编辑重提的用户消息",
     "/tree": "查看当前工作区的会话分支与当前会话位置",
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
     "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
@@ -75,7 +75,7 @@ def check_open(store: SessionStore, session_id: str) -> None:
     with store.claim(session_id):
         state = store.load(session_id)
         workspace = store.workspace(session_id)
-        if not state.finished:
+        if not state.finished and store.draft_prompt(session_id) is None:
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
@@ -137,6 +137,8 @@ async def chat(
 
     while True:
         try:
+            if session_id is not None and not inputs.draft:
+                inputs.draft = await run_disk(store.draft_prompt, session_id) or ""
             if inputs.draft:
                 draft, inputs.draft = inputs.draft, ""
                 message = await prompt.prompt_async(default=draft)
@@ -218,7 +220,11 @@ async def chat(
                     console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
                     continue
                 expected = 1 if command == "/open" else 0
-                if len(args) != expected and not (command == "/fork" and len(args) == 1):
+                fork_args = command == "/fork" and (len(args) == 1 or (len(args) == 2 and args[0] == "--message"))
+                history_args = command == "/history" and args == ["--messages"]
+                if len(args) != expected and not fork_args and not history_args:
+                    if command in ("/fork", "/history"):
+                        raise ValueError("用法：" + COMMANDS[command])
                     raise ValueError(f"用法：{command}" + (" <会话 ID>" if command == "/open" else ""))
                 if command == "/exit":
                     return
@@ -231,9 +237,10 @@ async def chat(
                     else:
                         state = store.load(session_id, allow_pending=True)
                         workspace = store.workspace(session_id)
+                        info = store.describe(session_id)
                         console.print(
-                            f"session_id={session_id} name={store.describe(session_id)['name']!r} workspace={workspace} "
-                            f"stop_reason={state.stop_reason or 'ready'} steps={state.step} "
+                            f"session_id={session_id} name={info['name']!r} workspace={workspace} "
+                            f"stop_reason={info['stop_reason']} steps={state.step} "
                             f"tokens in={state.tokens_in} out={state.tokens_out}",
                             markup=False,
                         )
@@ -248,7 +255,8 @@ async def chat(
                 elif command == "/history":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
-                    render_history(await run_disk(store.history, session_id))
+                    messages = args == ["--messages"]
+                    render_history(await run_disk(store.user_history if messages else store.history, session_id), messages=messages)
                 elif command == "/new":
                     session_id = None
                     prompt = new_prompt()
@@ -261,10 +269,16 @@ async def chat(
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
                     parent_id = session_id
-                    turn = int(args[0]) if args else None
-                    session_id = await run_disk(store.fork, parent_id, turn=turn)
+                    try:
+                        selected_message = int(args[1]) if len(args) == 2 else None
+                        turn = int(args[0]) if len(args) == 1 else None
+                    except ValueError:
+                        raise ValueError("用法：/fork [已完成轮次] 或 /fork --message <消息编号>，编号须为正整数。") from None
+                    session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message)
                     prompt = new_prompt()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
+                    if selected_message is not None:
+                        console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
                 elif command == "/open":
                     selected = args[0]
                     if selected == "last":

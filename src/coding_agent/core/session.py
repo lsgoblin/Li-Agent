@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, fields
 from contextlib import contextmanager
 import json
+from copy import deepcopy
 import os
 from pathlib import Path
 import re
@@ -176,6 +177,8 @@ class SessionStore:
         if not records or not isinstance(records[0], dict):
             raise ValueError("会话缺少完整头记录。")
         header = records[0]
+        # 以下字段仅由日志回放派生，不能信任导入头记录中的同名值。
+        header.pop("draft_prompt", None)
         if (
             type(header.get("version")) is not int
             or header["version"] not in (1, 2)
@@ -200,17 +203,40 @@ class SessionStore:
             if set(record) == {"name"}:
                 header["name"] = self._validate_name(record["name"])
             elif set(record) == {"pending"}:
+                if "draft_prompt" in header:
+                    raise ValueError("分支原文尚待编辑提交，禁止执行工具。")
                 if header["version"] != 2:
                     raise ValueError("旧版会话不支持工具执行前记录。")
                 if pending is not None or state.finished:
                     raise ValueError("工具执行前记录顺序无效。")
                 pending = self._pending(record["pending"], state)
             elif set(record) == {"state"}:
+                if "draft_prompt" in header:
+                    raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
                 next_state = self._state(record["state"], task, session_id)
                 self._extends(state, next_state)
                 if pending is not None:
                     self._completes(state, next_state, pending)
                 state, pending = next_state, None
+            elif set(record) == {"fork_draft"}:
+                if (
+                    record["fork_draft"] is not True or header["version"] != 2
+                    or "draft_prompt" in header or pending is not None
+                    or state.finished or state.stop_reason
+                    or state.messages[-1].get("role") != "user"
+                ):
+                    raise ValueError("分支待编辑记录必须位于未执行的用户消息之后。")
+                header["draft_prompt"] = state.messages[-1]["content"]
+            elif set(record) == {"fork_prompt"}:
+                prompt = record["fork_prompt"]
+                if "draft_prompt" not in header or not isinstance(prompt, str) or not prompt.strip():
+                    raise ValueError("分支提交记录无效。")
+                state = deepcopy(state)
+                state.messages[-1] = {"role": "user", "content": prompt}
+                task = next(m["content"] for m in state.messages if m["role"] == "user")
+                header["task"] = task
+                header.pop("draft_prompt")
+                self._state(asdict(state), task, session_id)
             else:
                 raise ValueError("无效的会话记录。")
         return state, valid_end, header, pending
@@ -231,7 +257,9 @@ class SessionStore:
         return session_id
 
     def append_step(self, session_id: str, state: AgentState) -> None:
-        old, valid_end, _, pending = self._read(session_id)
+        old, valid_end, header, pending = self._read(session_id)
+        if "draft_prompt" in header:
+            raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
         task = old.messages[0]["content"]
         checked = self._state(asdict(state), task, session_id)
         self._extends(old, checked)
@@ -277,10 +305,47 @@ class SessionStore:
             _, valid_end, _, _ = self._read(session_id)
             return self._completed_turns(self._records(session_id, valid_end))
 
-    def fork(self, session_id: str, *, turn: int | None = None) -> str:
+    @staticmethod
+    def _user_points(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        points = [{"message": 1, "text": records[0]["task"], "record_index": 0}]
+        length = 1
+        for index, record in enumerate(records[1:], start=1):
+            if "state" in record:
+                messages = record["state"]["messages"]
+                for position in range(length, len(messages)):
+                    if messages[position]["role"] == "user":
+                        points.append({"message": position + 1, "text": messages[position]["content"],
+                                       "record_index": index})
+                length = len(messages)
+            elif "fork_prompt" in record:
+                points[-1].update(text=record["fork_prompt"], record_index=index)
+        return points
+
+    def user_history(self, session_id: str) -> list[dict[str, Any]]:
+        """消息编号是完整历史中的位置，工具结果也占位置。"""
+        with self.claim(session_id):
+            _, valid_end, _, _ = self._read(session_id)
+            return self._user_points(self._records(session_id, valid_end))
+
+    def draft_prompt(self, session_id: str) -> str | None:
+        return self._read(session_id)[2].get("draft_prompt")
+
+    def submit_draft(self, session_id: str, prompt: str) -> AgentState:
+        """调用方持有会话锁；编辑只替换尚未执行的分支原文。"""
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError("prompt 必须是非空字符串。")
+        _, valid_end, header, _ = self._read(session_id)
+        if "draft_prompt" not in header:
+            raise ValueError("当前会话没有待提交的分支原文。")
+        self._append_record(session_id, valid_end, {"fork_prompt": prompt})
+        return self.load(session_id)
+
+    def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None) -> str:
         """复制已完成会话的完整记录，发布为独立会话。"""
         if turn is not None and (type(turn) is not int or turn < 1):
             raise ValueError("turn 必须是从 1 开始的整数。")
+        if message is not None and (type(message) is not int or message < 1 or turn is not None):
+            raise ValueError("message 必须是从 1 开始的整数，且不能与 turn 同时指定。")
         with self.claim(session_id):
             state, valid_end, header, pending = self._read(session_id)
             if pending is not None:
@@ -293,20 +358,34 @@ class SessionStore:
 
             new_id = uuid4().hex
             records = self._records(session_id, valid_end)
-            turns = self._completed_turns(records)
-            selected = turns[-1] if turn is None else next((item for item in turns if item["turn"] == turn), None)
-            if selected is None:
-                raise ValueError(f"找不到已完成的第 {turn} 轮，请先查看 history。")
-            if turn is not None:
-                records = records[:selected["record_index"] + 1]
+            if message is not None:
+                point = next((p for p in self._user_points(records) if p["message"] == message), None)
+                if point is None:
+                    raise ValueError("找不到该用户消息，请先查看 history --messages。")
+                records = records[:point["record_index"] + 1]
+                records.append({"fork_draft": True})
                 if "name" in header:
                     records.append({"name": header["name"]})
-            records[0].update(session_id=new_id, parent_session_id=session_id, parent_turn=selected["turn"])
+                records[0].pop("parent_turn", None)
+                records[0].update(parent_message=message)
+            else:
+                records[0].pop("parent_message", None)
+                turns = self._completed_turns(records)
+                selected = turns[-1] if turn is None else next((item for item in turns if item["turn"] == turn), None)
+                if selected is None:
+                    raise ValueError(f"找不到已完成的第 {turn} 轮，请先查看 history。")
+                if turn is not None:
+                    records = records[:selected["record_index"] + 1]
+                    if "name" in header:
+                        records.append({"name": header["name"]})
+                records[0].update(parent_turn=selected["turn"])
+            records[0].update(session_id=new_id, parent_session_id=session_id)
             records[0].pop("imported_from_session_id", None)
             for record in records[1:]:
                 if "state" in record:
                     record["state"]["session_id"] = new_id
             data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+            self._parse(new_id, data)
             self._publish(new_id, data)
             return new_id
 
@@ -374,6 +453,8 @@ class SessionStore:
 
     def begin_tools(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._read(session_id)
+        if "draft_prompt" in header:
+            raise ValueError("分支原文尚待编辑提交，禁止执行工具。")
         if header["version"] != 2:
             raise ValueError("旧版会话仅支持快照读取，不支持自动工具恢复。")
         if old.finished:
@@ -431,15 +512,17 @@ class SessionStore:
 
     def describe(self, session_id: str) -> dict[str, Any]:
         state, _, header, pending = self._read(session_id)
+        status = "fork_draft" if "draft_prompt" in header else state.stop_reason or "ready"
         return {
             "session_id": session_id,
             "name": header.get("name") or " ".join(header["task"].split())[:80],
             "workspace": header.get("workspace"),
             "parent_session_id": header.get("parent_session_id"),
             "parent_turn": header.get("parent_turn"),
+            "parent_message": header.get("parent_message"),
             "imported_from_session_id": header.get("imported_from_session_id"),
             "step": state.step,
-            "stop_reason": "interrupted_tools" if pending else state.stop_reason or "ready",
+            "stop_reason": "interrupted_tools" if pending else status,
             "modified_ns": self._modified_ns(session_id),
         }
 
