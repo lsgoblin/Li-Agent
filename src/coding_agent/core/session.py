@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, fields
+from dataclasses import asdict, fields, replace
 from contextlib import contextmanager
 import json
 import hashlib
@@ -18,6 +18,7 @@ from agent_core.state import AgentState
 from .context import group_messages
 from .disk import staged_write
 from .export import redact, render_html
+from .approval import approval_request, approved_messages
 
 
 class UncertainSessionError(RuntimeError):
@@ -72,6 +73,9 @@ class SessionStore:
         ):
             raise ValueError("无效的消息历史。")
         groups = group_messages(state.messages)
+        if any("approval_required" in m and (m["role"] != "tool" or m["approval_required"] is not True)
+               for m in state.messages):
+            raise ValueError("审批标记只能位于工具结果中且必须为 true。")
         initial_task = next(
             (m.get("content") for m in state.messages if m.get("role") == "user"), None,
         )
@@ -130,6 +134,8 @@ class SessionStore:
 
     @staticmethod
     def _completes(old: AgentState, new: AgentState, pending: dict[str, Any]) -> None:
+        if "approval_token" in pending:
+            raise UncertainSessionError("已批准工具结果未确认，不能用普通快照清除。")
         index = len(old.messages)
         if (
             new.step < pending["step"] or len(new.messages) <= index
@@ -208,9 +214,36 @@ class SessionStore:
                 raise ValueError("无效的会话记录。")
             if set(record) == {"name"}:
                 header["name"] = self._validate_name(record["name"])
+            elif set(record) == {"approval_choice"}:
+                item = record["approval_choice"]
+                if (not isinstance(item, dict) or set(item) != {"token", "shell", "choice", "binding_session", "workspace"}
+                    or item["choice"] not in ("approve", "reject", "cancel") or pending is not None):
+                    raise ValueError("审批决定记录无效。")
+                if (not isinstance(item["binding_session"], str) or re.fullmatch(r"[0-9a-f]{32}", item["binding_session"]) is None
+                    or not isinstance(item["workspace"], str) or not Path(item["workspace"]).is_absolute()):
+                    raise ValueError("审批来源绑定无效。")
+                request = approval_request(replace(state, session_id=item["binding_session"]), item["workspace"], item["shell"], check_policy=False)
+                if request["token"] != item["token"]:
+                    raise ValueError("审批请求已变化或标识不匹配。")
+                if item["choice"] == "approve":
+                    pending = {"step": state.step, "tokens_in": state.tokens_in, "tokens_out": state.tokens_out,
+                               "assistant": {"tool_calls": [request["call"]]}, "approval_token": item["token"],
+                               "approval_request": request}
+                elif item["choice"] == "reject":
+                    state.messages.append({"role": "user", "content": f"用户拒绝执行 bash 请求 {request['call']['id']}。不要执行该命令，请采用其他方案。"})
+                    state.stop_reason = ""
+            elif set(record) == {"approval_result"}:
+                item = record["approval_result"]
+                if (not isinstance(item, dict) or set(item) != {"token", "content"}
+                    or pending is None or pending.get("approval_token") != item["token"]
+                    or not isinstance(item["content"], str)):
+                    raise ValueError("审批执行结果不匹配。")
+                state.messages.extend(approved_messages(pending["approval_request"], item["content"]))
+                state.stop_reason = ""
+                pending = None
             elif set(record) == {"request_info"}:
                 item = self._check_request_info(record["request_info"])
-                if (pending is not None or state.finished or "draft_prompt" in header
+                if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
                     or header.get("navigation_pending") or item["step"] != state.step + 1):
                     raise ValueError("请求诊断记录不在合法请求边界。")
                 header["request_info"] = item
@@ -371,6 +404,10 @@ class SessionStore:
                 length = len(messages)
             elif "fork_prompt" in record:
                 points[-1].update(text=record["fork_prompt"], record_index=index)
+            elif "approval_result" in record:
+                length += 3  # 批准所生成的审计用户消息不是可编辑的原任务。
+            elif record.get("approval_choice", {}).get("choice") == "reject":
+                length += 1
         return points
 
     def user_history(self, session_id: str) -> list[dict[str, Any]]:
@@ -394,6 +431,14 @@ class SessionStore:
                     boundaries[length] = index
             elif "pending" in record:
                 safe = False
+            elif "approval_choice" in record:
+                if record["approval_choice"]["choice"] == "reject":
+                    length += 1
+                safe = False
+            elif "approval_result" in record:
+                length += 3
+                boundaries[length] = index
+                safe = True
             elif safe and ("branch_summary" in record or "navigation" in record):
                 boundaries[length] = index
         return [{"node": i, "role": m["role"], "text": m.get("content") or json.dumps(m.get("tool_calls", []), ensure_ascii=False),
@@ -726,10 +771,34 @@ class SessionStore:
         """调用方持有会话锁；保存请求尝试信息，不保存提示或凭据。"""
         state, valid_end, header, pending = self._read(session_id)
         self._check_request_info(item)
-        if (pending is not None or state.finished or "draft_prompt" in header
+        if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
             or header.get("navigation_pending") or item["step"] != state.step + 1):
             raise ValueError("请求诊断记录不在合法请求边界。")
         self._append_record(session_id, valid_end, {"request_info": item})
+
+    def approval(self, session_id: str, shell: str) -> dict:
+        state, _, header, pending = self._read(session_id)
+        if pending is not None:
+            raise UncertainSessionError("工具状态未确认，禁止审批或重放。")
+        request = approval_request(state, header.get("workspace"), shell)
+        request["max_steps"] = header.get("request_info", {}).get("max_steps")
+        return request
+
+    def choose_approval(self, session_id: str, token: str, shell: str, choice: str) -> dict:
+        """调用方持有会话锁；批准日志刷盘完成后才允许执行。"""
+        request = self.approval(session_id, shell)
+        if token != request["token"] or choice not in ("approve", "reject", "cancel"):
+            raise ValueError("审批标识已变化或决定无效，请重新查看请求。")
+        _, end, _, _ = self._read(session_id)
+        self._append_record(session_id, end, {"approval_choice": {"token": token, "shell": shell, "choice": choice,
+                                                                 "binding_session": session_id, "workspace": request["workspace"]}})
+        return request
+
+    def finish_approval(self, session_id: str, token: str, content: str) -> None:
+        _, end, _, pending = self._read(session_id)
+        if pending is None or pending.get("approval_token") != token or not isinstance(content, str):
+            raise ValueError("审批执行结果不匹配。")
+        self._append_record(session_id, end, {"approval_result": {"token": token, "content": content}})
 
     def diagnostics(self, session_id: str) -> dict[str, Any]:
         """只读取稳定日志；不请求模型、不重新压缩或试运行工具。"""

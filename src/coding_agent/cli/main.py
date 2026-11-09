@@ -12,13 +12,13 @@ from dataclasses import replace, asdict
 
 import typer
 
-from coding_agent.app import resume_task, run_task, compact_session, summarize_branch
+from coding_agent.app import resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
@@ -210,6 +210,32 @@ def diagnose_command(session_id: str, sessions_dir: str | None = typer.Option(No
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         render_diagnostics(store.diagnostics(session_id))
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("approval")
+def approval_command(
+    session_id: str, decision: str | None = typer.Option(None, "--decision", help="approve / reject / cancel"),
+    token: str | None = typer.Option(None, "--token", help="查看请求时得到的精确审批标识"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """查看、明确批准或拒绝暂停的 Bash 请求；默认仅查看。"""
+    try:
+        if (decision is None) != (token is None) or decision not in (None, "approve", "reject", "cancel"):
+            raise ValueError("决定必须为 approve/reject/cancel，并同时提供 --token。")
+        config = Config.from_env()
+        if sessions_dir is not None:
+            config = replace(config, session_dir=sessions_dir)
+        details = asyncio.run(approval_details(session_id, config))
+        render_approval(details, config)
+        if decision:
+            renderer = StreamRenderer(config.model)
+            state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
+            renderer.finish(state)
+            if not state.finished:
+                raise typer.Exit(code=1)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

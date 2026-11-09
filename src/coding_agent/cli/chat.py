@@ -11,13 +11,13 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 
 from agent_core.state import AgentState
-from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch
+from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 
-from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics
+from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
 from .run_input import RunInput
 
 
@@ -39,6 +39,10 @@ COMMANDS = {
     "/take": "将排队消息放回输入区：/take [steer|follow]",
     "/clear-queue": "清空尚未消费的输入",
     "/resume": "在当前进程恢复适用的未完成轮次",
+    "/approval": "查看当前待审批命令和绑定标识，不执行",
+    "/approve": "批准并执行该请求后继续：/approve <审批标识>",
+    "/reject": "拒绝该请求并让模型采用其他方案：/reject <审批标识>",
+    "/cancel-approval": "取消本次决定，保留暂停：/cancel-approval <审批标识>",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
     "/exit": "退出",
@@ -76,7 +80,7 @@ def check_open(store: SessionStore, session_id: str) -> None:
     with store.claim(session_id):
         state = store.load(session_id)
         workspace = store.workspace(session_id)
-        if not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id):
+        if not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id) and state.stop_reason != "requires_approval":
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
@@ -219,6 +223,29 @@ async def chat(
                     name = stripped.split(maxsplit=1)[1] if args else ""
                     await run_disk(store.set_name, session_id, name)
                     console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
+                    continue
+                if command in ("/approval", "/approve", "/reject", "/cancel-approval"):
+                    if session_id is None:
+                        raise ValueError("尚未创建会话。")
+                    if len(args) != (0 if command == "/approval" else 1):
+                        raise ValueError("用法：" + COMMANDS[command])
+                    details = await approval_details(session_id, config, store=store)
+                    render_approval(details, config)
+                    if command != "/approval":
+                        choice = {"/approve": "approve", "/reject": "reject", "/cancel-approval": "cancel"}[command]
+                        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+                        state = await run_interruptibly(inputs.run(decide_approval(session_id, args[0], choice, config,
+                            store=store, on_event=renderer), prompt))
+                        if state is None:
+                            renderer.close()
+                            console.print("审批操作已中止；请查看 /session，未决工具禁止重放。")
+                        else:
+                            renderer.finish(state)
+                        if inputs.steering or inputs.followups:
+                            inputs.pending()
+                            console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
+                        if inputs.exit_requested:
+                            return
                     continue
                 expected = 1 if command == "/open" else 0
                 with_summary = False
@@ -371,7 +398,8 @@ async def chat(
             session_id = state.session_id
             renderer.finish(state)
             if not state.finished:
-                console.print("本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
+                console.print("本轮等待审批，输入 /approval 查看请求并明确决定。" if state.stop_reason == "requires_approval" else
+                              "本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
                 if inputs.steering or inputs.followups:
                     inputs.pending()
         except (RuntimeError, ValueError, OSError) as exc:

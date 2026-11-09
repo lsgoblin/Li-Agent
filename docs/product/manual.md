@@ -1,6 +1,6 @@
 # coding-agent 产品说明书
 
-适用版本：本地工作区，以 `b162af6` 为基线，含待审核的会话诊断更新；更新日期 2026-11-09。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+适用版本：以 `c7bc78c` 为基线并包含已验收人工审批的本地版本；更新日期 2026-11-09。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
 
 ## 1. 产品用途
 
@@ -160,6 +160,38 @@ uv run coding-agent chat --temporary --workspace D:/test/agent-playground
 
 临时会话中的文件工具仍真实操作工作区。退出前可以显式 `/export` 保存记录；退出后不能通过原内存会话 ID 找回它。
 
+### 5.1 人工审批与安全继续
+
+当 Bash 命令被标记为 `requires_approval`，该条命令尚未执行。输入 `/approval` 查看精确命令、参数、工作区、当前 Bash 路径和审批标识，再明确选择：
+
+```text
+/approval
+/approve TOKEN
+/reject TOKEN
+/cancel-approval TOKEN
+```
+
+`TOKEN` 用实际显示的完整标识替换。批准只适用于这一条请求，不授权同批其他工具或后续命令；批准后执行该命令，保存结果，再由模型继续原任务。拒绝不执行它，并让模型采用其他方案。取消本次决定保留暂停，不执行命令、不请求模型，之后仍可重新查看并决定。
+
+独立终端入口如下，默认仅查看：
+
+```powershell
+uv run coding-agent approval SESSION_ID
+uv run coding-agent approval SESSION_ID --decision approve --token TOKEN
+uv run coding-agent approval SESSION_ID --decision reject --token TOKEN
+uv run coding-agent approval SESSION_ID --decision cancel --token TOKEN
+```
+
+这些入口需要应用配置；查看和取消不调用模型，批准或拒绝后的任务继续会调用模型。取消后任务仍暂停，CLI 可返回未完成退出码 1。chat 可重新打开等待审批的会话后操作；有未决工具时仍拒绝打开执行。运行中的普通输入或模型回复不构成人工批准。
+
+标识绑定会话状态、命令参数、工作区和 Bash 路径。请求或绑定变化、标识错误时操作会失败，应重新查看，不要复用其他会话的标识。DENY 命令不能批准；目前仅支持 Bash ASK 请求，缺少结构化审批标记的旧日志不能自动审批。
+
+批准先保存执行前日志，再运行工具。执行中 Ctrl+C 会清理进程；中止、崩溃或保存失败后，如果结果尚未确认，按未决工具处理，不允许再次批准或用 resume 重放。若结果已完整落盘，后续只继续模型，不重新执行已完成命令。审批工具动作不增加模型请求步数，继续时保留原轮起点及记录的步数上限。
+
+审批期间的排队输入仍保留，可用 `/pending` 和 `/take` 取回再提交。本版本不会在审批命令返回后自动消费这些队列。
+
+审批记录包含绑定校验。若 JSONL 导出脱敏改变了绑定内容，导入会拒绝不一致记录；不会静默重建批准。可以使用 HTML 查看脱敏记录。未经改变的历史审批可随已完成会话导入或分叉，但不能当作新请求的授权。
+
 ## 6. 历史导航与分支
 
 分支用于从以前的对话位置尝试另一种方案。它保留原分支，创建独立会话；**不会恢复工作区文件，也不是 Git checkpoint**。新旧分支默认操作同一份项目文件。
@@ -267,6 +299,7 @@ uv run coding-agent import D:/exports/conversation.jsonl --workspace D:/test/age
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
 | `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
+| `approval ID` | 默认查看待审批请求；显式决定后处理 | `--decision`、`--token`、`--sessions-dir` |
 | `name ID "名称"` | 命名会话 | `--sessions-dir` |
 | `history ID` | 浏览轮次或消息节点 | `--messages`、`--all`、`--sessions-dir` |
 | `tree` | 查看会话分支树 | `--workspace`、`--sessions-dir` |
@@ -295,6 +328,7 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 | `/steer 消息`、`/follow 消息` | 运行中调整方向或排队下一项任务 |
 | `/pending`、`/take [steer\|follow]`、`/clear-queue` | 查看、取回或清空队列 |
 | `/resume` | 恢复适用的未完成轮次 |
+| `/approval`、`/approve TOKEN`、`/reject TOKEN`、`/cancel-approval TOKEN` | 查看、批准、拒绝或取消一次审批决定 |
 | `/export 路径`、`/import 路径` | 导出或导入记录 |
 | `/exit` | 退出 |
 
@@ -320,7 +354,7 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 | `max_steps` | 原轮请求次数达到上限，检查进展后可提高上限恢复适用会话 |
 | `model_length` | 单次响应达到输出限制；检查输出上限及剩余输入预算，不保证原输出可续接 |
 | `context_overflow` | 固定规则、历史或摘要放不进输入预算；检查规则大小及配置，不把预算值当成真实模型窗口 |
-| `requires_approval` | 命令尚未执行；当前没有完整人工批准继续入口，不能强行 resume |
+| `requires_approval` | 命令尚未执行；用 /approval 或 approval ID 查看并明确决定，不能强行 resume |
 | `no_progress` | 检测到重复动作，停止自动继续；核对原因后另开任务并说明已有进展 |
 | `interrupted_tools` 或未决工具 | 工具可能已执行但结果未保存；先检查工作区，禁止自动重放；需要时另开会话说明实际状态 |
 | `cancelled` | 任务已中止；先查看是否有未决工具，再判断是否适合 resume |
@@ -346,7 +380,7 @@ read、edit、write 会检查解析后的路径，限制在绑定工作区内。
 
 Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂停需审批的命令；这**不构成文件系统沙箱**。命令仍可能访问工作区之外的路径。使用前应理解任务和所用项目的风险。
 
-需要审批的命令不会因模型说“同意”而执行。当前没有完整人工审批交互，也不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要让旧工具请求被重复执行。
+需要审批的命令不会因模型说“同意”而执行。批准来自明确的用户入口，审批参数不在模型工具 Schema 中。程序不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要再批准旧工具请求。
 
 目前还没有完整的多提供商逐一验收、会话内模型切换、图片输入、用户/项目设置系统、Skills 与可执行扩展加载、外部分享、JSON 事件模式和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
 

@@ -20,6 +20,7 @@ from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
 from .core.session import SessionStore
 from .core.tools import build_default_registry
+from .core.tools.bash import execute as execute_bash, resolve_bash
 
 
 async def _execute(
@@ -104,6 +105,37 @@ async def _execute(
     )
     context.flush(state)
     return state
+
+
+async def approval_details(session_id: str, config: Config, *, store: SessionStore | None = None) -> dict:
+    store = store or SessionStore(config.session_dir)
+    with store.claim(session_id):
+        shell = str(await _disk(resolve_bash, config.bash_path))
+        return await _disk(store.approval, session_id, shell)
+
+
+async def decide_approval(
+    session_id: str, token: str, choice: str, config: Config, *, store: SessionStore | None = None,
+    on_event: EventHook | None = None,
+) -> AgentState:
+    """只由显式用户入口调用；不放宽普通 resume，也不恢复未决工具。"""
+    store = store or SessionStore(config.session_dir)
+    with store.claim(session_id):
+        shell = str(await _disk(resolve_bash, config.bash_path))
+        request = await _disk(store.choose_approval, session_id, token, shell, choice)
+        if choice == "cancel":
+            return await _disk(store.load, session_id)
+        if choice == "approve":
+            args = request["arguments"]
+            # 此参数没有加入模型工具 Schema；仅来自已持久化并核对的批准。
+            result = await execute_bash(**args, workspace_root=request["workspace"], shell_path=shell,
+                fallback_encoding=config.bash_fallback_encoding,
+                approved_command=(args["command"], request["workspace"]))
+            await _disk(store.finish_approval, session_id, token, result.to_message())
+        initial = await _disk(store.load, session_id)
+        task = next(m["content"] for m in initial.messages if m["role"] == "user")
+        return await _execute(task, replace(config, workspace=request["workspace"],
+                              max_steps=request["max_steps"] or config.max_steps), store, initial, on_event=on_event)
 
 
 async def run_task(

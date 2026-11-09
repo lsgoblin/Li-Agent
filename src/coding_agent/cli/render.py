@@ -16,6 +16,14 @@ console = Console()
 status_console = Console(stderr=True)
 
 
+def render_approval(request: dict, config: Config) -> None:
+    safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
+    console.print("待审批请求（仅此命令；不授权同批其他工具或后续命令）", markup=False)
+    console.print(json.dumps({k: safe[k] for k in ("workspace", "shell", "arguments", "max_steps")}, ensure_ascii=False, indent=2),
+                  markup=False, highlight=False, emoji=False)
+    console.print(f"approval_token={safe['token']} call_id={safe['call']['id']}", markup=False)
+
+
 def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
     secrets = (*Config.export_secrets_from_env(), *((config.api_key,) if config else ()))
     info = redact(info, secrets)
@@ -24,7 +32,7 @@ def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
         "done": "本轮正常结束；可用 chat 打开后追问。模型结束不等于代码验证通过。",
         "ready": "任务已保存，尚未正常完成。",
         "cancelled": "任务已中止；先核对有无未决工具。",
-        "requires_approval": "命令需要审批，尚未执行；当前没有批准继续入口，不能用 resume 绕过。",
+        "requires_approval": "命令需要审批，尚未执行；用 /approval 或 approval ID 查看，显式决定；不能用 resume 绕过。",
         "no_progress": "重复动作导致停止；核对原因后另开任务，不自动重试。",
         "interrupted_tools": "工具可能已执行，结果未确认；先核对工作区，禁止自动重放。",
         "fork_draft": "分支等待编辑原文；用 chat 打开后显式提交，不能 resume。",

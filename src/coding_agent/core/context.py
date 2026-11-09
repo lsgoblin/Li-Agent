@@ -292,10 +292,11 @@ class SummaryContext:
             raise ValueError("上下文缺少初始 user 任务。")
         if self.summary_until > len(messages):
             raise ValueError("摘要覆盖范围超过历史长度。")
-        raw = self._request([
+        originals = [
             message for i, message in enumerate(messages)
             if i >= self.summary_until or i == first_user or message["role"] == "system"
-        ])
+        ]
+        raw = self._request(originals)
         base = self._insert(raw, self.summary)
         if not self.enabled:
             return compact(base, self.policy, tools=tools)
@@ -312,6 +313,8 @@ class SummaryContext:
             return fallback
 
         kept_ids = {id(message) for message in kept}
+        # _request 可能复制初始任务或去掉内部审批标记，按位置映射回原历史。
+        kept_ids = {id(original) for original, view in zip(originals, raw[-len(originals):]) if id(view) in kept_ids}
         removed = [
             (i, message) for i, message in enumerate(messages)
             if id(message) not in kept_ids and i != first_user and message["role"] != "system"
@@ -384,6 +387,7 @@ class SummaryContext:
         self._attempted_until = target
 
     def _request(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        messages = [{k: v for k, v in m.items() if k != "approval_required"} if "approval_required" in m else m for m in messages]
         if self.branch_summaries:
             messages = list(messages)
             index = next(i for i, m in enumerate(messages) if m["role"] == "user")

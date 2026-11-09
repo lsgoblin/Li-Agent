@@ -268,6 +268,7 @@ async def run(
                     "role": "tool",
                     "tool_call_id": call.tool_call_id,
                     "content": result.to_message(),
+                    **({"approval_required": True} if result.meta.get("requires_approval") else {}),
                 })
                 active_tool = None
                 await emit("tool_end", tool_call_id=call.tool_call_id,

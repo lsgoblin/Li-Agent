@@ -159,6 +159,7 @@ async def execute(
     workspace_root: str,
     shell_path: str | None = None,
     fallback_encoding: str | None = None,
+    approved_command: tuple[str, str] | None = None,
 ) -> ToolResult:
     if not isinstance(command, str) or not command.strip():
         return ToolResult(False, "command 必须是非空字符串。")
@@ -180,7 +181,8 @@ async def execute(
             meta={"decision": "deny"},
         )
 
-    if decision is Decision.ASK:
+    approved = approved_command is not None and approved_command == (command, str(Path(workspace_root).resolve()))
+    if decision is Decision.ASK and not approved:
         return ToolResult(
             False,
             "该命令需要人工审批，尚未执行。",
