@@ -72,6 +72,8 @@ def render_tree(entries: list[dict], *, current_session_id: str | None = None) -
                     label += " 来源轮次=" + json.dumps(entry["parent_turn"])
                 if entry.get("parent_message") is not None:
                     label += " 来源消息=" + json.dumps(entry["parent_message"])
+                if entry.get("parent_node") is not None:
+                    label += " 来源节点=" + json.dumps(entry["parent_node"])
                 if entry.get("imported_from_session_id") and session_id in root_ids:
                     label += " 已导入"
                 elif isinstance(entry.get("parent_session_id"), str) and entry["parent_session_id"] not in by_id:
@@ -83,10 +85,15 @@ def render_tree(entries: list[dict], *, current_session_id: str | None = None) -
     console.print(tree)
 
 
-def render_history(entries: list[dict], *, messages: bool = False) -> None:
+def render_history(entries: list[dict], *, messages: bool = False, nodes: bool = False) -> None:
     if not entries:
         console.print("暂无用户消息。" if messages else "暂无已完成的轮次。")
     for entry in entries:
+        if nodes:
+            label = {"edit": "可编辑原文", "continue": "可继续", "blocked": "不可选：批次中间或无安全快照"}[entry["mode"]]
+            content = json.dumps(entry["text"][:180], ensure_ascii=False)
+            console.print(f"node={entry['node']} role={entry['role']} {label} text={content}", markup=False, highlight=False, emoji=False)
+            continue
         if messages:
             text = json.dumps(entry["text"], ensure_ascii=False)
             console.print(f"message={entry['message']} text={text}", markup=False, highlight=False, emoji=False)

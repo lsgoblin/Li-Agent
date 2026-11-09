@@ -72,6 +72,8 @@ uv run coding-agent fork SESSION_ID
 uv run coding-agent history SESSION_ID
 uv run coding-agent fork SESSION_ID --turn 1
 uv run coding-agent history SESSION_ID --messages
+uv run coding-agent history SESSION_ID --all
+uv run coding-agent fork SESSION_ID --node 3
 uv run coding-agent fork SESSION_ID --message 4
 uv run coding-agent fork SESSION_ID --message 4 --summary
 uv run coding-agent fork SESSION_ID --turn 1 --summary
@@ -106,6 +108,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/fork` 从当前已完成会话末尾创建并切换到新会话，复制完整历史、名称、累计计数及摘要。新会话沿用原工作区，后续命令操作同一份项目文件。
 - `/history` 列出已完成轮次的编号和任务摘要，`/fork 1` 从第一轮末尾创建并切换到新会话。分支使用所选轮次末尾的历史、摘要、步数和用量，继承当前显示名称。
 - `/history --messages` 列出历史用户消息（含方向调整）的全文和消息编号。`/fork --message 4` 选择其中编号为 4 的消息，创建并切换到待编辑分支，把原文放回输入区；修改并提交后才请求模型。编号是完整历史的位置，工具请求和结果也占位置，因此不一定连续。
+- `/history --all` 浏览全部消息节点的角色、内容摘要及可选状态。`/fork --node N` 从安全节点创建并切换分支，可加 `--summary`；`--node`、`--message` 和轮次选择互斥。用户节点取回原文，助手回复或完整工具批次末尾接受新的继续要求；工具请求及批次中间结果不可选。
+- 中间节点的分支保存为 navigation，等待显式提交，不自动运行；可以退出后重开，也可用 `/open` 切回其他已完成分支。此时 `resume`、`compact` 和工具执行会被阻止。中间节点继续沿用原轮剩余预算，正常完成的回复后追加要求获得新轮预算。分支树与 show 展示来源节点编号。
 - 待编辑分支可以退出后用 `/open <ID>` 或 `chat --session <ID>` 重新打开取回原文；不能用 `resume` 自动执行原文，也不能在提交前 compact。只有明确提交的修改会保存，尚在输入区的编辑仍是进程内草稿。
 - `/fork --message 4 --summary` 或 `/fork 1 --summary` 在分叉后显式请求模型整理源分支后续探索。新分支先创建；摘要失败或 Ctrl+C 中止时分支和原文仍保留，可用 `/branch-summary` 重试，成功后该命令只展示已有摘要，不重复请求。普通 `/fork` 保持离线行为。
 - 跨分支摘要独立保存来源会话、消息范围、模型、结果及已报告用量；`show` 和 HTML 导出也可查看。摘要作为历史数据进入上下文，不表示文件已恢复或工具已重放；摘要和用量在重开后保留，缺失用量明确标记。它与 `/compact` 的当前分支历史摘要分别保存，两者都计入输入预算。

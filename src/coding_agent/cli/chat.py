@@ -26,9 +26,9 @@ COMMANDS = {
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
-    "/fork": "创建并切换到新分支：/fork [已完成轮次] 或 /fork --message <消息编号>，可加 --summary",
+    "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
     "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
-    "/history": "列出已完成轮次；/history --messages 列出可编辑重提的用户消息",
+    "/history": "列出完成轮次；--messages 列用户消息；--all 列全部节点及可选状态",
     "/tree": "查看当前工作区的会话分支与当前会话位置",
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
     "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
@@ -76,7 +76,7 @@ def check_open(store: SessionStore, session_id: str) -> None:
     with store.claim(session_id):
         state = store.load(session_id)
         workspace = store.workspace(session_id)
-        if not state.finished and store.draft_prompt(session_id) is None:
+        if not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id):
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
@@ -227,8 +227,8 @@ async def chat(
                         raise ValueError("--summary 只能指定一次。")
                     with_summary = True
                     args.remove("--summary")
-                fork_args = command == "/fork" and (len(args) == 1 or (len(args) == 2 and args[0] == "--message"))
-                history_args = command == "/history" and args == ["--messages"]
+                fork_args = command == "/fork" and (len(args) == 1 or (len(args) == 2 and args[0] in ("--message", "--node")))
+                history_args = command == "/history" and args in (["--messages"], ["--all"])
                 if len(args) != expected and not fork_args and not history_args:
                     if command in ("/fork", "/history"):
                         raise ValueError("用法：" + COMMANDS[command])
@@ -263,7 +263,9 @@ async def chat(
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
                     messages = args == ["--messages"]
-                    render_history(await run_disk(store.user_history if messages else store.history, session_id), messages=messages)
+                    all_nodes = args == ["--all"]
+                    read = store.message_nodes if all_nodes else store.user_history if messages else store.history
+                    render_history(await run_disk(read, session_id), messages=messages, nodes=all_nodes)
                 elif command == "/branch-summary":
                     if session_id is None:
                         raise ValueError("尚未创建会话。")
@@ -285,15 +287,18 @@ async def chat(
                         raise ValueError("尚未提交任务，请先创建会话。")
                     parent_id = session_id
                     try:
-                        selected_message = int(args[1]) if len(args) == 2 else None
+                        selected_message = int(args[1]) if len(args) == 2 and args[0] == "--message" else None
+                        selected_node = int(args[1]) if len(args) == 2 and args[0] == "--node" else None
                         turn = int(args[0]) if len(args) == 1 else None
                     except ValueError:
-                        raise ValueError("用法：/fork [已完成轮次] 或 /fork --message <消息编号>，编号须为正整数。") from None
-                    session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, summary=with_summary)
+                        raise ValueError("用法：/fork [轮次] 或 /fork --message N 或 /fork --node N，编号须为正整数。") from None
+                    session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
                     prompt = new_prompt()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
+                    if selected_node is not None:
+                        console.print("已定位历史节点；用户节点可编辑原文，其他安全节点请提交新的继续要求。不会恢复文件或重放工具。")
                     if with_summary:
                         console.print("正在生成源分支后续探索的摘要，Ctrl+C 可中止；新分支已保留。")
                         await run_interruptibly(summarize_branch(session_id, config, store=store))

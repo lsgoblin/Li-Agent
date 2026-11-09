@@ -111,6 +111,8 @@ async def resume_task(
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
+        if await _disk(store.navigation_pending, session_id):
+            raise ValueError("历史节点等待新的继续要求，请用 chat 打开，不能 resume。")
         if await _disk(store.draft_prompt, session_id) is not None:
             raise ValueError("分支原文尚待编辑提交，请用 chat 打开后提交，不能 resume。")
         initial = await _disk(store.load, session_id)
@@ -140,7 +142,8 @@ async def submit_turn(
                 raise ValueError("分支原文需要非空的普通提交。")
             initial = replace(initial, messages=[*initial.messages[:-1], {"role": "user", "content": prompt}])
         else:
-            initial = initial.steer(prompt) if steering else initial.next_turn(prompt)
+            navigation = await _disk(store.navigation_pending, session_id)
+            initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
         try:
             if draft:
                 await _disk(store.submit_draft, session_id, prompt)
@@ -171,6 +174,8 @@ async def compact_session(
         raise ValueError("保留重点须为最多 4000 个字符的文本。")
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
+        if await _disk(store.navigation_pending, session_id):
+            raise ValueError("历史节点等待新的继续要求，不能 compact。")
         if await _disk(store.draft_prompt, session_id) is not None:
             raise ValueError("分支原文尚待编辑提交，不能 compact。")
         state = await _disk(store.load, session_id)
@@ -219,7 +224,7 @@ async def summarize_branch(
 
         try:
             state = await _disk(store.load, session_id)
-            if not state.finished and await _disk(store.draft_prompt, session_id) is None:
+            if not state.finished and await _disk(store.draft_prompt, session_id) is None and not await _disk(store.navigation_pending, session_id):
                 raise ValueError("当前状态不能生成分支摘要。")
             source = await _disk(store.branch_source, session_id)
             policy = CompactPolicy(input_token_budget=config.input_token_budget)

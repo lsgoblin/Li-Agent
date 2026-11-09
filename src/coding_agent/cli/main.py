@@ -182,6 +182,10 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
             console.print(f"imported_from_session_id={imported}", markup=False)
         render_state(state)
         render_branch_info(store.branch_info(session_id))
+        if store.describe(session_id)["parent_node"] is not None:
+            console.print(f"parent_node={store.describe(session_id)['parent_node']}", markup=False)
+        if store.navigation_pending(session_id):
+            console.print("navigation：历史节点等待新的继续要求，请用 chat 打开；不能自动 resume。")
         if store.draft_prompt(session_id) is not None:
             console.print("fork_draft：历史原文尚待编辑提交，使用 chat 打开；不能自动 resume。")
         pending = store.pending(session_id)
@@ -201,12 +205,13 @@ def fork_command(
     turn: int | None = typer.Option(None, "--turn", min=1, help="从指定已完成轮次末尾分叉"),
     message: int | None = typer.Option(None, "--message", min=1, help="选择历史用户消息，待编辑后提交"),
     summary: bool = typer.Option(False, "--summary", help="显式请求模型整理源分支后续探索"),
+    node: int | None = typer.Option(None, "--node", min=1, help="选择全部历史中的安全消息节点"),
 ) -> None:
     """从已完成会话创建独立分支；--summary 显式请求模型生成摘要。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         config = Config.from_env() if summary else None
-        new_id = store.fork(session_id, turn=turn, message=message, summary=summary)
+        new_id = store.fork(session_id, turn=turn, message=message, summary=summary, node=node)
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
         if message is not None:
@@ -225,11 +230,15 @@ def fork_command(
 def history_command(
     session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     messages: bool = typer.Option(False, "--messages", help="列出历史用户消息及消息编号"),
+    all_nodes: bool = typer.Option(False, "--all", help="列出全部消息节点及是否可继续"),
 ) -> None:
     """列出可分叉的已完成轮次，不请求模型。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        render_history(store.user_history(session_id) if messages else store.history(session_id), messages=messages)
+        if messages and all_nodes:
+            raise ValueError("--messages 与 --all 只能指定一个。")
+        entries = store.message_nodes(session_id) if all_nodes else store.user_history(session_id) if messages else store.history(session_id)
+        render_history(entries, messages=messages, nodes=all_nodes)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
