@@ -1,0 +1,345 @@
+# coding-agent 产品说明书
+
+适用版本：本地代码基线 `2fc5d23`，更新日期 2026-11-09。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+
+## 1. 产品用途
+
+coding-agent 是 Python 实现的终端编程助手。你用自然语言描述任务，它通过模型决定何时读取文件、修改代码和执行命令，并把工具结果带回后续对话。可用于理解项目、修复问题、实现功能及运行测试。
+
+目前可用的操作包括持续对话、实时查看正文与工具状态、中止任务、保存和重新打开会话、分叉历史、携带分支摘要、压缩上下文，以及导入和导出记录。核心流程已通过真实模型验收；产品仍在开发，完整功能状态见 [功能清单](features.md)。
+
+工具会实际修改文件、运行程序。模型回答“完成”仅表示该轮正常结束；验收代码仍需查看差异、测试输出和实际运行结果。
+
+## 2. 安装和首次启动
+
+### 2.1 准备环境
+
+准备 Python 3.12 或更高版本、uv，以及支持工具调用的模型接口凭据。Windows 使用 Bash 执行命令，建议安装 Git for Windows 并使用其中的 Git Bash。
+
+以下命令在开发仓库目录执行：
+
+```powershell
+Set-Location D:\test\coding-agent
+uv sync
+if (-not (Test-Path -LiteralPath .env)) {
+    Copy-Item -LiteralPath .env.example -Destination .env
+}
+```
+
+用文本编辑器打开 `.env`，填写自己的 API key、服务端点和模型 ID。模型 ID 必须是所用服务实际提供的名称；示例文件中的默认值不保证适用于你的账号。不要把真实凭据复制到聊天、截图或提交记录中。
+
+建议把工具工作区与开发仓库分开。例如，在 `.env` 中设置：
+
+```dotenv
+AGENT_WORKSPACE=D:/test/agent-playground
+AGENT_SESSION_DIR=.agent-sessions
+```
+
+工作区目录必须已经存在。程序从**启动时的当前目录**读取 `.env`，因此保持在 `D:\test\coding-agent` 启动，再通过工作区设置指定要操作的项目。
+
+### 2.2 完成第一轮对话
+
+```powershell
+uv run coding-agent chat --workspace D:/test/agent-playground
+```
+
+在输入区提交：
+
+```text
+先查看当前目录，告诉我有哪些文件，暂时不要修改。
+```
+
+正常情况下，你会看到等待模型、正文以及工具开始和结束等信息。一轮结束后可继续追问：
+
+```text
+读取其中的 README，说明这个项目怎么运行。
+```
+
+首次任务创建后会得到会话 ID。输入 `/session` 查看信息，输入 `/exit` 退出。以后用实际 ID 重新打开：
+
+```powershell
+uv run coding-agent chat --session SESSION_ID
+```
+
+`SESSION_ID`、`NEW_ID` 和后文的数字编号都是占位示例，请替换为程序实际显示的值。`uv run python -m coding_agent` 与 `uv run coding-agent` 使用同一入口。
+
+## 3. 配置参考
+
+环境变量优先于启动目录的 `.env`。工作区、会话目录和步数等 CLI 参数只覆盖对应入口支持的选项。用户级及项目级设置文件的完整优先级机制尚未实现。
+
+| 配置项 | 默认值 | 用途 |
+| --- | --- | --- |
+| `DEEPSEEK_API_KEY` | 必填 | 模型服务凭据 |
+| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 接口地址，按服务实际要求填写 |
+| `DEEPSEEK_MODEL` | `deepseek-flash` | 模型 ID，需核对账号可用名称 |
+| `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
+| `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
+| `AGENT_CONTEXT_TOKEN_BUDGET` | `40000` | 应用上下文总预算 |
+| `AGENT_MAX_OUTPUT_TOKENS` | `4000` | 每次模型请求的输出上限 |
+| `AGENT_CONTEXT_SAFETY_MARGIN` | `4000` | 输入预算中预留的安全余量 |
+| `AGENT_USE_SUMMARY` | `true` | 超预算时尝试自动生成历史摘要 |
+| `AGENT_BASH_PATH` | 自动查找 | Bash 可执行文件路径 |
+| `AGENT_BASH_FALLBACK_ENCODING` | Windows 系统 OEM 代码页 | 输出不能按 UTF-8 解码时的回退编码 |
+| `AGENT_DISCOVERY_TOOLS` | `false` | 是否启用 grep、find、ls |
+
+布尔配置仅接受 `true` 或 `false`。有效输入预算为总预算减去输出上限和安全余量，默认得到 32000；目前输入大小是粗估值，不等于模型实际窗口或精确 token 数。
+
+默认每轮最多 40 次主循环模型请求，可通过 `--max-steps` 调整。该参数限制请求步数，不等于工具调用次数，也不限制费用金额。
+
+Windows 找不到 Bash 时，可在 `.env` 中指定实际路径：
+
+```dotenv
+AGENT_BASH_PATH=D:/Git/bin/bash.exe
+```
+
+默认输出优先按 UTF-8 解码。确有中文乱码时，再按命令实际输出编码设置回退值，例如 `gbk`。启用 grep、find 时，还需要 PATH 中能找到 ripgrep 的 `rg`。
+
+已有会话始终使用其保存的工作区；修改默认工作区不会迁移旧会话。命令行中需要明确选择项目时，建议填写绝对工作区路径。
+
+## 4. 日常对话与运行控制
+
+### 4.1 输入和停止
+
+| 操作 | 行为 |
+| --- | --- |
+| Enter | 提交当前输入 |
+| Ctrl+J | 在输入区换行 |
+| 上键 | 调取输入历史；多行编辑时也用于移动光标 |
+| Tab | 使用已接入的内置命令补全 |
+| 空闲时 Ctrl+C | 清除当前输入 |
+| 运行时 Ctrl+C | 停止当前任务，等待模型流、子进程和写入清理后返回输入 |
+| `/exit` | 退出；运行中输入时会停止当前任务后退出 |
+
+连续 Ctrl+C 不会跳过清理过程。一次中止后是否可继续原会话，取决于保存状态；参见 [停止状态与排障](#10-停止状态与排障)。
+
+### 4.2 调整方向和排队任务
+
+运行中输入普通文字，或输入 `/steer 消息`，会把要求加入方向调整队列。它在安全边界进入当前轮次，不打断已请求的工具批次，也不重置该轮步数预算。
+
+`/follow 消息` 把要求排到当前工作正常结束之后，作为新一轮任务处理。例如：
+
+```text
+/steer 暂时只修改解析函数，不要更改公开接口。
+/follow 完成后补充空输入与中文输入的测试。
+```
+
+用 `/pending` 查看队列，`/take steer` 或 `/take follow` 将一条消息取回输入区，`/clear-queue` 清空尚未消费的消息。切换或新建会话前，需要先取回或清空队列。中止不会静默丢掉未消费输入。
+
+队列和尚未提交的输入区修改属于当前进程；退出前请自行保存需要保留的内容，不应把它们当作跨进程持久化的会话消息。
+
+## 5. 会话保存、打开与恢复
+
+普通 run 和 chat 自动保存会话。可用名称标记用途，并按项目查找：
+
+```powershell
+uv run coding-agent sessions --workspace D:/test/agent-playground
+uv run coding-agent show SESSION_ID
+uv run coding-agent name SESSION_ID "修复配置解析"
+uv run coding-agent chat --session SESSION_ID
+uv run coding-agent chat --continue --workspace D:/test/agent-playground
+```
+
+`--continue` 打开指定工作区最近修改的会话；没有记录时进入新会话。如果最近会话未完成且不适合直接打开，会显示恢复提示，不会自动执行不确定的工具。
+
+在 chat 中，`/new` 切到新会话，提交首条任务时才创建记录；`/open ID` 切换会话，`/open last` 打开当前工作区最近会话。`/name 名称` 修改当前会话名称。
+
+**打开后追问**用于正常完成的会话，以及显式等待编辑或导航输入的分支。**resume** 用于适用的未完成任务，继续原轮次和已有预算：
+
+```powershell
+uv run coding-agent resume SESSION_ID --max-steps 60
+```
+
+增加 max-steps 是提高原轮总步数上限，不是重新获得 60 步。审批暂停、无进展和工具结果未确认等状态仍会拒绝恢复。chat 中的 `/resume` 使用同一套保护。
+
+临时会话只保存在当前进程内：
+
+```powershell
+uv run coding-agent chat --temporary --workspace D:/test/agent-playground
+```
+
+临时会话中的文件工具仍真实操作工作区。退出前可以显式 `/export` 保存记录；退出后不能通过原内存会话 ID 找回它。
+
+## 6. 历史导航与分支
+
+分支用于从以前的对话位置尝试另一种方案。它保留原分支，创建独立会话；**不会恢复工作区文件，也不是 Git checkpoint**。新旧分支默认操作同一份项目文件。
+
+先查看历史，再选择程序列出的编号：
+
+```text
+/history
+/history --messages
+/history --all
+```
+
+| 选择方式 | 示例 | 结果 |
+| --- | --- | --- |
+| 当前末尾 | `/fork` | 复制已完成会话，切到新分支 |
+| 完成轮次末尾 | `/fork 1` | 保留该轮末尾的历史、摘要和计数 |
+| 用户消息 | `/fork --message 4` | 取回该条原文，修改提交后才运行 |
+| 安全消息节点 | `/fork --node 3` | 用户节点编辑原文；其他安全节点接收新的继续要求 |
+
+消息及节点编号按完整历史位置计算，工具消息也占位置，不等于轮次编号。`--node`、`--message` 和轮次选择互斥。分叉要求源会话正常完成、工作区有效且锁可获取。
+
+`/history --all` 标明节点是否可编辑、可继续或不可选。助手回复和完整工具批次结束点可继续；工具请求或批次中间结果不可单独选择，以免丢失结果配对。
+
+中间节点分支显示为 `navigation`，等待你显式输入要求；不能通过 resume 自动启动。它沿用原轮剩余预算。正常完成的回复之后追加要求，则开启新轮预算。用户原文等待编辑的分支显示为 `fork_draft`；退出重开后取回保存的原文，尚未提交的编辑不会自动保存。
+
+用 `/tree` 看分支关系和当前位置，再用 `/open NEW_ID` 切换。离线等价命令为：
+
+```powershell
+uv run coding-agent history SESSION_ID --all
+uv run coding-agent fork SESSION_ID --node 3
+uv run coding-agent fork SESSION_ID --message 4
+uv run coding-agent fork SESSION_ID --turn 1
+uv run coding-agent tree --workspace D:/test/agent-playground
+uv run coding-agent chat --session NEW_ID
+```
+
+### 6.1 携带源分支摘要
+
+如果希望带走原方案中的探索结论，显式添加 `--summary`：
+
+```text
+/fork --message 4 --summary
+/fork --node 3 --summary
+/fork 1 --summary
+```
+
+新分支先保留，再请求模型生成摘要。选择用户消息时，摘要从该原文开始；选择轮次末尾或非用户节点时，摘要从选定位置之后开始，直到分叉时的源历史末尾。它不重新复制共同历史。摘要作为带来源的历史数据进入上下文，不代表那些工具在当前分支重新执行过。
+
+`/branch-summary` 查看成功摘要，或重试该分支尚未成功的摘要请求。成功后不会重复生成。失败或中止时，新分支及原文仍可打开；没有使用 `--summary` 创建的普通分支，不会因为查看此命令自动拥有新的摘要来源。
+
+来源缺失或改变、请求或候选摘要超预算时会失败。已有成功摘要可独立重开和导入；失败后重试仍需要原来源可访问。默认从源会话末尾分叉通常没有新增历史可摘要。
+
+摘要请求的已报告用量计入目标分支，不增加主循环步数；源会话记录不变。不同分支包含继承计数，不能直接相加当作项目总费用。任意已有分支之间切换时携带离开分支的摘要尚未接入。
+
+## 7. 上下文、项目规则和压缩
+
+每次运行会加载适用的文本规则：用户目录 `~/.coding-agent/`，以及从最近 Git 根目录到工作区的目录链。没有 Git 根目录时只检查工作区；规则不是递归扫描所有子目录。
+
+每个目录依次匹配 `AGENTS.md`、`AGENTS.MD`、`.AGENTS.md`、`CLAUDE.md`、`CLAUDE.MD`，采用找到的首个文件。文本须为 UTF-8，可带 BOM。更接近工作区的规则优先；流式入口会显示加载路径。修改规则后，下一次运行或继续对话会重新读取。
+
+长会话超出输入预算时，会尝试生成自动摘要；失败时按完整消息组截断发送视图。原始历史保留。也可主动压缩并指定重点：
+
+```text
+/compact 保留公开接口、已验证结果和未完成事项
+```
+
+```powershell
+uv run coding-agent compact SESSION_ID --focus "保留公开接口和未完成事项"
+```
+
+compact 需要模型接口。分支摘要与 compact 摘要分别保存，共同占用输入预算。固定内容仍放不下时会停止并提示超预算，不会假装支持更大的模型窗口。等待原文编辑、等待节点继续或未决工具等状态不能直接 compact。
+
+## 8. 导入、导出与记录管理
+
+```text
+/export D:/exports/conversation.html
+/export D:/exports/conversation.jsonl
+/import D:/exports/conversation.jsonl
+```
+
+输出目录需要事先存在，且应在会话存储目录之外。已有目标文件不会被覆盖。chat 的导入导出路径可包含空格，直接输入完整路径即可；在 PowerShell 中传递路径时按通常规则加引号。
+
+HTML 用于离线阅读，JSONL 用于结构化存档和重新导入。导出会过滤当前配置中已知的 API key 和 `sk-` 形式字符串，但不保证覆盖所有敏感业务内容；分享前仍需自己预览。记录可能包含正文、工具输出、代码路径，JSONL 也可能包含 reasoning 内容。
+
+导入仅接受本项目支持的完整 JSONL，最大 32 MiB，会校验结构并分配新 ID。默认保留原工作区；必要时显式重绑：
+
+```powershell
+uv run coding-agent export SESSION_ID D:/exports/conversation.jsonl
+uv run coding-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-playground
+```
+
+重绑只修改工作区绑定，不迁移文件。导入后是否可打开或恢复仍由原状态决定。新摘要和导航记录需要支持它们的版本读取，旧版读取器会拒绝含这些记录的日志。
+
+## 9. 命令速查
+
+### 9.1 终端命令
+
+下表的命令均以 `uv run coding-agent` 为前缀。参数详情可离线查看 `--help`，如 `uv run coding-agent fork --help`。
+
+| 命令 | 用途 | 常用参数 |
+| --- | --- | --- |
+| `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
+| `run "任务"` | 单次任务，适合脚本调用 | `--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools`、`--temporary` |
+| `resume ID` | 受保护地恢复未完成任务 | `--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools` |
+| `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
+| `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
+| `name ID "名称"` | 命名会话 | `--sessions-dir` |
+| `history ID` | 浏览轮次或消息节点 | `--messages`、`--all`、`--sessions-dir` |
+| `tree` | 查看会话分支树 | `--workspace`、`--sessions-dir` |
+| `fork ID` | 创建历史分支 | `--turn`、`--message`、`--node`、`--summary`、`--sessions-dir` |
+| `compact ID` | 手动压缩 | `--focus`、`--sessions-dir` |
+| `export ID 路径` | 导出 HTML 或 JSONL | `--sessions-dir` |
+| `import 路径` | 校验导入 JSONL | `--workspace`、`--sessions-dir` |
+
+普通列表、查看、命名、历史、树、分叉、导入和导出可离线使用；`fork --summary`、compact 和任务运行需要有效模型配置。chat 本身要求交互式终端及 API 配置，脚本使用 run 或 resume。
+
+run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存储或恢复错误返回 2。fork 摘要失败可返回 1，新分支 ID 已先输出。不要只凭退出 0 判断代码测试通过。
+
+### 9.2 chat 命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `/help` | 查看命令说明 |
+| `/session`、`/sessions` | 当前状态及当前工作区会话 |
+| `/name 名称`、`/new` | 命名当前会话或切到新会话 |
+| `/open ID`、`/open last` | 打开适用的会话 |
+| `/history`、`/history --messages`、`/history --all` | 浏览轮次、用户消息或全部节点 |
+| `/tree` | 查看分支关系 |
+| `/fork`、`/fork 轮次`、`/fork --message N`、`/fork --node N` | 创建并切换分支，可加 `--summary` |
+| `/branch-summary` | 展示或重试已有来源的分支摘要 |
+| `/compact [重点]` | 手动压缩历史 |
+| `/steer 消息`、`/follow 消息` | 运行中调整方向或排队下一项任务 |
+| `/pending`、`/take [steer\|follow]`、`/clear-queue` | 查看、取回或清空队列 |
+| `/resume` | 恢复适用的未完成轮次 |
+| `/export 路径`、`/import 路径` | 导出或导入记录 |
+| `/exit` | 退出 |
+
+## 10. 停止状态与排障
+
+先记下会话 ID，再用 `show ID` 查看保存状态。不要通过删除记录、修改停止原因或放开恢复保护来处理错误。
+
+| 提示或状态 | 含义及处理 |
+| --- | --- |
+| 缺少 API key | 检查启动目录的 `.env` 和继承环境变量；不要打印实际密钥 |
+| `PermissionDeniedError` | 核对服务端点、账号权限及代理设置；下面列出本项目已遇到的代理情况 |
+| Bash 不可用 | 确认已安装 Bash，或设置 `AGENT_BASH_PATH`；工具使用 Bash 语法 |
+| 找不到 `rg` | 安装 ripgrep 并加入 PATH，或暂时关闭可选搜索工具 |
+| 中文乱码 | 核对命令的输出编码，必要时配置回退编码 |
+| `max_steps` | 原轮请求次数达到上限，检查进展后可提高上限恢复适用会话 |
+| `model_length` | 单次响应达到输出限制；检查输出上限及剩余输入预算，不保证原输出可续接 |
+| `context_overflow` | 固定规则、历史或摘要放不进输入预算；检查规则大小及配置，不把预算值当成真实模型窗口 |
+| `requires_approval` | 命令尚未执行；当前没有完整人工批准继续入口，不能强行 resume |
+| `no_progress` | 检测到重复动作，停止自动继续；核对原因后另开任务并说明已有进展 |
+| `interrupted_tools` 或未决工具 | 工具可能已执行但结果未保存；先检查工作区，禁止自动重放；需要时另开会话说明实际状态 |
+| `cancelled` | 任务已中止；先查看是否有未决工具，再判断是否适合 resume |
+| `fork_draft` | 用 chat 打开，编辑原文并显式提交 |
+| `navigation` | 用 chat 打开，在选定历史点输入新的继续要求 |
+| 会话被锁定 | 检查是否有其他进程正在使用该 ID，等其退出；不要删除锁文件强行并发 |
+| 分支摘要失败 | 查看 `/branch-summary` 或 show 中的原因；核对来源、网络和预算后再决定是否重试 |
+
+本项目曾遇到旧环境密钥覆盖 `.env`，以及 Windows 系统代理使 `agi.tongji.edu.cn` 请求被拒绝。**仅当你也使用该中转站，且已核实相同问题时**，可在当前 PowerShell 进程中尝试：
+
+```powershell
+Remove-Item Env:\DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
+$env:NO_PROXY = 'agi.tongji.edu.cn'
+$env:PYTHONIOENCODING = 'utf-8'
+uv run coding-agent chat --workspace D:/test/agent-playground
+```
+
+这会让应用重新从 `.env` 读取密钥，并让该主机绕过代理；不修改全局代理设置。其他服务请按实际网络要求配置，不直接照抄中转站名称。
+
+## 11. 安全边界与当前限制
+
+read、edit、write 会检查解析后的路径，限制在绑定工作区内。write 可以创建文件和父目录，也可以替换文件内容；edit 用于精确局部修改。默认模型可调用 read、bash、edit、write，可选启用 grep、find、ls。
+
+Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂停需审批的命令；这**不构成文件系统沙箱**。命令仍可能访问工作区之外的路径。使用前应理解任务和所用项目的风险。
+
+需要审批的命令不会因模型说“同意”而执行。当前没有完整人工审批交互，也不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要让旧工具请求被重复执行。
+
+目前还没有完整的多提供商逐一验收、会话内模型切换、图片输入、用户/项目设置系统、Skills 与可执行扩展加载、外部分享、JSON 事件模式和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
+
+若要进行编程能力评测，请阅读 [评测任务说明](../../evals/tasks/README.md)。固定五题结果只代表选定子集，不是完整基准成绩，也不能替代真实项目使用验收。
+
+相关文档：[文档导航](../README.md)、[功能清单](features.md)、[产品路线](roadmap.md)、[阶段记录](../history/day8.md)。

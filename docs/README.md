@@ -6,6 +6,7 @@
 
 | 目的 | 阅读入口 | 文档职责 |
 | --- | --- | --- |
+| 安装并使用产品 | [产品说明书](product/manual.md) | 首次启动、配置、命令速查、会话与分支操作、安全边界及排障 |
 | 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) | 固定功能编号、状态、优先级、依赖与验收目标 |
 | 确定开发顺序和阶段范围 | [产品复刻路线](product/roadmap.md) | 参照版本、范围与分阶段交付 |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) | 当前模块、依赖、入口和实现边界 |
@@ -23,6 +24,7 @@ docs/
 ├── README.md
 ├── product/
 │   ├── features.md
+│   ├── manual.md
 │   └── roadmap.md
 ├── design/
 │   ├── architecture.md

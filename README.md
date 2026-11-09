@@ -48,6 +48,8 @@ coding_agent -> agent_core -> agent_ai
 
 ## 跑起来
 
+面向使用者的完整操作说明见 [产品说明书](docs/product/manual.md)，包含安装配置、日常操作、命令速查和排障。
+
 ```bash
 cp .env.example .env        # 填 DEEPSEEK_API_KEY
 uv sync --extra dev
