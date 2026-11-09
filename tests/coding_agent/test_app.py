@@ -21,6 +21,14 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
         session_dir=str(tmp_path / "sessions"),
     )
     expected = AgentState(finished=True, stop_reason="done")
+    captured = {}
+
+    async def capture_request(messages, tools, **kwargs):
+        captured.update(kwargs)
+        if False:
+            yield
+
+    monkeypatch.setattr(app, "stream_chat", capture_request)
 
     async def fake_run(task, *, stream, tools, max_steps, no_progress_limit, prepare_messages,
                        initial_state, on_checkpoint, before_tools, on_event):
@@ -29,11 +37,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
         assert callable(on_checkpoint) and callable(before_tools)
         assert on_event is None
         assert (max_steps, no_progress_limit) == (7, 2)
-        assert stream.func is app.stream_chat
-        assert stream.keywords == {
-            "api_key": config.api_key, "base_url": config.base_url,
-            "model": config.model, "max_tokens": config.max_output_tokens,
-        }
+        assert callable(stream)
         schemas = tools.schemas()
         assert {tool["function"]["name"] for tool in schemas} == {"read", "edit", "bash", "write"}
         messages = [
@@ -47,6 +51,12 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
         assert tmp_path.as_posix() in prepared[0]["content"]
         assert prepared[1:] == [messages[0], messages[-1]]
         assert messages == original
+        async for _ in stream(prepared, schemas):
+            pass
+        assert captured == {
+            "api_key": config.api_key, "base_url": config.base_url,
+            "model": config.model, "max_tokens": config.max_output_tokens,
+        }
         with pytest.raises(OverflowError):
             await prepare_messages([{"role": "user", "content": "x" * config.input_token_budget}], schemas)
         return expected

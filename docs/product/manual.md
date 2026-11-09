@@ -1,6 +1,6 @@
 # coding-agent 产品说明书
 
-适用版本：本地代码基线 `2fc5d23`，更新日期 2026-11-09。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+适用版本：本地工作区，以 `b162af6` 为基线，含待审核的会话诊断更新；更新日期 2026-11-09。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
 
 ## 1. 产品用途
 
@@ -134,6 +134,7 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 ```powershell
 uv run coding-agent sessions --workspace D:/test/agent-playground
 uv run coding-agent show SESSION_ID
+uv run coding-agent diagnose SESSION_ID
 uv run coding-agent name SESSION_ID "修复配置解析"
 uv run coding-agent chat --session SESSION_ID
 uv run coding-agent chat --continue --workspace D:/test/agent-playground
@@ -265,6 +266,7 @@ uv run coding-agent import D:/exports/conversation.jsonl --workspace D:/test/age
 | `resume ID` | 受保护地恢复未完成任务 | `--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
+| `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
 | `name ID "名称"` | 命名会话 | `--sessions-dir` |
 | `history ID` | 浏览轮次或消息节点 | `--messages`、`--all`、`--sessions-dir` |
 | `tree` | 查看会话分支树 | `--workspace`、`--sessions-dir` |
@@ -298,7 +300,15 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 
 ## 10. 停止状态与排障
 
-先记下会话 ID，再用 `show ID` 查看保存状态。不要通过删除记录、修改停止原因或放开恢复保护来处理错误。
+先记下会话 ID，用 `diagnose ID` 查看诊断，或用 `show ID` 查看诊断和保存内容。chat 中 `/session` 显示同一份诊断，并把当前进程配置与历史请求信息分开。不要通过删除记录、修改停止原因或放开恢复保护来处理错误。
+
+诊断包括工作区是否存在、本轮已用步数与累计步数、完整快照的已报告用量、未决工具批次、消息与调用统计、compact 摘要覆盖范围、分支摘要数量和错误，以及失败工具的消息节点位置。工具失败位置根据已保存结果的失败文本标记定位，不重新执行工具或展开命令参数。
+
+新版本在主模型调用前记录模型 ID、请求步数、输入粗估、输入预算、输出上限和发送消息数；只有记录，不保证服务端已经接收或响应。记录写入失败时不继续发起该次模型请求。旧记录缺少信息时显示 `unknown`，不会把当前配置冒充历史模型。分叉到更早位置时也只展示该历史前缀中已存在的请求信息。
+
+`input_estimate` 是最后一次主模型请求当时的发送视图粗估，包含工具和摘要；新消息或 compact 后可能已经变化。它不等于当前占用或实际模型窗口。累计 token 仅为已报告数量，不能直接当作完整计费量；未决批次的计数单独显示，不能重复相加。
+
+诊断不会请求 API、触发压缩或自动恢复任务。它过滤当前已知凭据和 `sk-` 形式字符串，默认不展开正文、摘要正文或工具参数；需要查看正文时用 show 或本地导出，分享前仍应人工核查业务内容。新请求诊断记录属于日志格式扩展，旧读取器可能拒绝含这些记录的会话；已有旧日志仍可读取。
 
 | 提示或状态 | 含义及处理 |
 | --- | --- |

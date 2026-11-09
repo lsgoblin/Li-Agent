@@ -14,7 +14,8 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
 from .config import Config
-from .core.context import CompactPolicy, SummaryContext, summarize
+from .core.context import CompactPolicy, SummaryContext, summarize, estimate_prompt_tokens
+from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
 from .core.session import SessionStore
@@ -69,10 +70,28 @@ async def _execute(
     async def before_tools(state: AgentState) -> None:
         await _disk(store.begin_tools, state.session_id, state)
 
+    request_step = initial.step
+
+    async def task_stream(messages, schemas):
+        nonlocal request_step
+        request_step += 1
+        await _disk(store.record_request, initial.session_id, {
+            "step": request_step, "model": redact(config.model, (config.api_key,)),
+            "input_estimate": estimate_prompt_tokens(messages, tools=schemas),
+            "input_budget": config.input_token_budget, "max_output_tokens": config.max_output_tokens,
+            "max_steps": config.max_steps, "message_count": len(messages),
+        })
+        response = stream(messages, schemas)
+        try:
+            async for event in response:
+                yield event
+        finally:
+            await response.aclose()
+
     options = {"has_steering": has_steering} if has_steering is not None else {}
     state = await run(
         task,
-        stream=stream,
+        stream=task_stream,
         tools=tools,
         max_steps=config.max_steps,
         no_progress_limit=config.no_progress_limit,

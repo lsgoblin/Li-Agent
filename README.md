@@ -86,6 +86,7 @@ uv run coding-agent import conversation.jsonl
 # 显式迁移工作区绑定
 uv run coding-agent import conversation.jsonl --workspace D:/test/agent-playground
 uv run coding-agent show SESSION_ID
+uv run coding-agent diagnose SESSION_ID
 uv run coding-agent resume SESSION_ID --max-steps 40
 # 自定义存储目录时，各命令均可传 --sessions-dir D:\agent-sessions
 ```
@@ -125,6 +126,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：正常完成后先保存新要求，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。对于显式创建的待编辑分支，此入口保存原文的修改后继续所选消息所在的轮次。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
 
 会话名称以独立记录追加到日志。未命名时，列表显示首条任务的前 80 个字符。离线 `name`、`sessions`、`show` 均可在无 API key 时使用。`sessions` 默认列出所有可读会话，`--workspace` 按绝对工作区精确筛选；未筛选时损坏会话显示为 unreadable。
+
+`diagnose SESSION_ID` 离线展示停止原因和安全建议、工作区有效性、本轮与累计步数、完整快照用量、未决批次、消息与工具统计、摘要覆盖范围及失败工具消息位置，不展开正文或工具参数。`/session` 使用同一诊断并另外显示当前进程配置，`show` 保留原有快照查看并附加诊断，显示时过滤已知凭据。新的主模型请求会保存模型 ID、步数和当时发送视图的粗估输入量、预算及输出上限；旧日志未知字段显示 unknown，最后一次请求粗估不表示模型窗口，也不表示压缩或新消息之后的当前占用。记录不包含 API key、端点、提示正文或工具参数，诊断本身不请求模型或自动恢复任务。
 
 离线 `tree` 展示存储目录中的分支关系，也可用 `--workspace` 筛选。导入会话作为独立来源展示，其后创建的分支挂在该导入会话下面。来源位于筛选范围外时标注“来源不可见”，循环来源关系会截断重复连接并标注。
 

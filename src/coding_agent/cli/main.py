@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from dataclasses import replace
+from dataclasses import replace, asdict
 
 import typer
 
@@ -16,8 +16,9 @@ from coding_agent.app import resume_task, run_task, compact_session, summarize_b
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
@@ -169,31 +170,46 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         state = store.load(session_id, allow_pending=True)
-        console.print(f"workspace={store.workspace(session_id) or 'unknown'}", markup=False)
-        parent = store.describe(session_id)["parent_session_id"]
+        render_diagnostics(store.diagnostics(session_id))
+        secrets = Config.export_secrets_from_env()
+        state = replace(state, **redact(asdict(state), secrets))
+        details = redact(store.describe(session_id), secrets)
+        console.print(f"workspace={details['workspace'] or 'unknown'}", markup=False)
+        parent = details["parent_session_id"]
         if parent:
-            turn = store.describe(session_id)["parent_turn"]
+            turn = details["parent_turn"]
             console.print(f"parent_session_id={parent} parent_turn={turn}", markup=False)
-            message = store.describe(session_id)["parent_message"]
+            message = details["parent_message"]
             if message is not None:
                 console.print(f"parent_message={message}", markup=False)
-        imported = store.describe(session_id)["imported_from_session_id"]
+        imported = details["imported_from_session_id"]
         if imported:
             console.print(f"imported_from_session_id={imported}", markup=False)
         render_state(state)
-        render_branch_info(store.branch_info(session_id))
-        if store.describe(session_id)["parent_node"] is not None:
-            console.print(f"parent_node={store.describe(session_id)['parent_node']}", markup=False)
+        render_branch_info(redact(store.branch_info(session_id), secrets))
+        if details["parent_node"] is not None:
+            console.print(f"parent_node={details['parent_node']}", markup=False)
         if store.navigation_pending(session_id):
             console.print("navigation：历史节点等待新的继续要求，请用 chat 打开；不能自动 resume。")
         if store.draft_prompt(session_id) is not None:
             console.print("fork_draft：历史原文尚待编辑提交，使用 chat 打开；不能自动 resume。")
-        pending = store.pending(session_id)
+        pending = redact(store.pending(session_id), secrets)
         if pending:
             names = [call["function"]["name"] for call in pending["assistant"]["tool_calls"]]
             console.print(f"pending_step={pending['step']} tools={','.join(names)}；需人工核对，禁止自动重放。", markup=False)
         if state.summary:
             console.print("summary:", state.summary, markup=False, highlight=False, emoji=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("diagnose")
+def diagnose_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+    """离线显示模型、上下文预算、停止原因及安全建议，不展开正文。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        render_diagnostics(store.diagnostics(session_id))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

@@ -183,6 +183,7 @@ class SessionStore:
         header.pop("navigation_pending", None)
         header.pop("branch_summary_source", None)
         header.pop("branch_summary_result", None)
+        header.pop("request_info", None)
         header["branch_summaries"] = []
         if (
             type(header.get("version")) is not int
@@ -207,6 +208,12 @@ class SessionStore:
                 raise ValueError("无效的会话记录。")
             if set(record) == {"name"}:
                 header["name"] = self._validate_name(record["name"])
+            elif set(record) == {"request_info"}:
+                item = self._check_request_info(record["request_info"])
+                if (pending is not None or state.finished or "draft_prompt" in header
+                    or header.get("navigation_pending") or item["step"] != state.step + 1):
+                    raise ValueError("请求诊断记录不在合法请求边界。")
+                header["request_info"] = item
             elif set(record) == {"pending"}:
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止执行工具。")
@@ -704,6 +711,59 @@ class SessionStore:
             "stop_reason": "interrupted_tools" if pending else status,
             "modified_ns": self._modified_ns(session_id),
         }
+
+    @staticmethod
+    def _check_request_info(item: Any) -> dict[str, Any]:
+        numbers = {"step", "input_estimate", "input_budget", "max_output_tokens", "max_steps", "message_count"}
+        if (not isinstance(item, dict) or set(item) != numbers | {"model"}
+            or not isinstance(item["model"], str) or not item["model"].strip()
+            or len(item["model"]) > 256
+            or any(type(item[k]) is not int or item[k] < 1 for k in numbers)):
+            raise ValueError("请求诊断字段无效。")
+        return item
+
+    def record_request(self, session_id: str, item: dict[str, Any]) -> None:
+        """调用方持有会话锁；保存请求尝试信息，不保存提示或凭据。"""
+        state, valid_end, header, pending = self._read(session_id)
+        self._check_request_info(item)
+        if (pending is not None or state.finished or "draft_prompt" in header
+            or header.get("navigation_pending") or item["step"] != state.step + 1):
+            raise ValueError("请求诊断记录不在合法请求边界。")
+        self._append_record(session_id, valid_end, {"request_info": item})
+
+    def diagnostics(self, session_id: str) -> dict[str, Any]:
+        """只读取稳定日志；不请求模型、不重新压缩或试运行工具。"""
+        with self.claim(session_id):
+            state, _, header, pending = self._read(session_id)
+            status = "interrupted_tools" if pending else "fork_draft" if "draft_prompt" in header else "navigation" if header.get("navigation_pending") else state.stop_reason or "ready"
+            workspace = header.get("workspace")
+            valid_workspace = workspace is not None and Path(workspace).is_dir()
+            messages = state.messages
+            counts = {role: sum(m["role"] == role for m in messages) for role in ("user", "assistant", "tool")}
+            calls = sum(len(m.get("tool_calls") or []) for m in messages if m["role"] == "assistant")
+            call_names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or [])}
+            failures = [{"node": i, "tool_call_id": m["tool_call_id"], "tool": call_names.get(m["tool_call_id"], "unknown")}
+                        for i, m in enumerate(messages, 1) if m["role"] == "tool"
+                        and isinstance(m.get("content"), str) and m["content"].startswith("工具执行失败：")]
+            known_request = header.get("request_info")
+            request = known_request if known_request and known_request["step"] <= state.step else None
+            # 执行前日志可能比最新完整快照更靠后，计数分开显示。
+            return {"session_id": session_id, "name": header.get("name") or " ".join(header["task"].split())[:80],
+                    "workspace": workspace, "workspace_exists": valid_workspace, "version": header["version"],
+                    "status": status, "step": state.step, "turn_start_step": state.turn_start_step,
+                    "turn_steps": state.step - state.turn_start_step,
+                    "tokens_in": state.tokens_in, "tokens_out": state.tokens_out,
+                    "messages": counts, "tool_calls": calls,
+                    "tool_failure_markers": failures,
+                    "request": request, "uncheckpointed_request": known_request if request is None else None,
+                    "summary_until": state.summary_until, "has_summary": bool(state.summary),
+                    "summary_error": state.summary_error,
+                    "branch_summary_count": len(header["branch_summaries"]),
+                    "branch_summary_error": header.get("branch_summary_result", {}).get("error", ""),
+                    "pending": {"step": pending["step"], "tokens_in": pending["tokens_in"], "tokens_out": pending["tokens_out"],
+                                "tools": [c["function"]["name"] for c in pending["assistant"]["tool_calls"]]} if pending else None,
+                    "can_try_resume": valid_workspace and header["version"] == 2 and status not in
+                        {"done", "requires_approval", "no_progress", "interrupted_tools", "fork_draft", "navigation"}}
 
     def summaries(self, workspace: str | Path | None = None) -> list[dict[str, Any]]:
         root = Path(workspace).resolve() if workspace is not None else None

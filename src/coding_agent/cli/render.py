@@ -9,9 +9,65 @@ from rich.tree import Tree
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
+from coding_agent.config import Config
+from coding_agent.core.export import redact
 
 console = Console()
 status_console = Console(stderr=True)
+
+
+def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
+    secrets = (*Config.export_secrets_from_env(), *((config.api_key,) if config else ()))
+    info = redact(info, secrets)
+    status = info["status"]
+    messages = {
+        "done": "本轮正常结束；可用 chat 打开后追问。模型结束不等于代码验证通过。",
+        "ready": "任务已保存，尚未正常完成。",
+        "cancelled": "任务已中止；先核对有无未决工具。",
+        "requires_approval": "命令需要审批，尚未执行；当前没有批准继续入口，不能用 resume 绕过。",
+        "no_progress": "重复动作导致停止；核对原因后另开任务，不自动重试。",
+        "interrupted_tools": "工具可能已执行，结果未确认；先核对工作区，禁止自动重放。",
+        "fork_draft": "分支等待编辑原文；用 chat 打开后显式提交，不能 resume。",
+        "navigation": "历史节点等待新的继续要求；用 chat 打开，不能 resume。",
+        "steered": "任务暂停在安全方向调整边界，尚未完成。",
+        "max_steps": "本轮达到步数上限；核对进展后可提高 --max-steps。",
+        "context_overflow": "固定内容或发送视图超出输入预算；检查规则、摘要及预算。",
+        "model_length": "单次模型响应达到输出上限；检查输出上限与剩余输入预算。",
+        "invalid_response": "模型响应格式或结束标记无效。",
+    }
+    reason = messages.get(status, "模型接口调用失败；核对凭据、模型名称、端点和网络。" if status.startswith("model_error:") else "查看保存状态后再决定后续操作。")
+    request = info["request"]
+    lines = [f"session_id={info['session_id']} name={json.dumps(info['name'], ensure_ascii=False)}",
+             f"workspace={info['workspace']} exists={info['workspace_exists']} version={info['version']}",
+             f"stop_reason={status} steps={info['step']} turn_steps={info['turn_steps']}",
+             f"原因与建议：{reason}",
+             f"tokens in={info['tokens_in']} out={info['tokens_out']}（完整快照中的已报告累计量；不保证完整计费量）",
+             f"messages={info['messages']} tool_calls={info['tool_calls']}",
+             f"工具失败文本标记={len(info['tool_failure_markers'])}，最近位置=" + json.dumps(info['tool_failure_markers'][-5:], ensure_ascii=False),
+             f"compact_summary={info['has_summary']} summary_until={info['summary_until']} "
+             f"summary_error={info['summary_error'] or 'none'} branch_summaries={info['branch_summary_count']} "
+             f"branch_summary_error={info['branch_summary_error'] or 'none'}"]
+    if request:
+        lines.append(f"最后主模型请求尝试：step={request['step']} model={request['model']} "
+                     f"input_estimate={request['input_estimate']} input_budget={request['input_budget']} "
+                     f"max_output_tokens={request['max_output_tokens']} max_steps={request['max_steps']} "
+                     f"messages_sent={request['message_count']}")
+        lines.append("input_estimate 是当时发送视图（含工具与摘要）的粗估量，不是模型窗口；新消息或压缩后可能已变化。")
+    else:
+        lines.append("最后主模型请求：unknown（旧日志未记录，或请求尚未形成完整快照）")
+    if info["uncheckpointed_request"]:
+        lines.append("尚未形成完整快照的请求尝试：" + json.dumps(info["uncheckpointed_request"], ensure_ascii=False))
+    if info["pending"]:
+        lines.append("未决批次（与完整快照分开，不重复相加）：" + json.dumps(info["pending"], ensure_ascii=False))
+    if not info["workspace_exists"]:
+        lines.append("工作区不存在或未绑定，不能自动恢复。")
+    if info["can_try_resume"]:
+        lines.append("可尝试 resume，仍需通过运行时的工作区、锁和预算校验。")
+    if config:
+        lines.append(redact(f"当前进程配置：model={config.model} input_budget={config.input_token_budget} "
+                            f"max_steps={config.max_steps}（与历史请求记录分别显示）", secrets))
+    for line in lines:
+        console.print(line, markup=False, highlight=False, emoji=False)
 
 
 def render_branch_info(info: dict) -> None:

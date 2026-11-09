@@ -17,7 +17,7 @@ from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 
-from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info
+from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics
 from .run_input import RunInput
 
 
@@ -242,15 +242,7 @@ async def chat(
                     if session_id is None:
                         console.print("尚未提交任务。")
                     else:
-                        state = store.load(session_id, allow_pending=True)
-                        workspace = store.workspace(session_id)
-                        info = store.describe(session_id)
-                        console.print(
-                            f"session_id={session_id} name={info['name']!r} workspace={workspace} "
-                            f"stop_reason={info['stop_reason']} steps={state.step} "
-                            f"tokens in={state.tokens_in} out={state.tokens_out}",
-                            markup=False,
-                        )
+                        render_diagnostics(await run_disk(store.diagnostics, session_id), config=config)
                 elif command == "/sessions":
                     workspace = store.workspace(session_id) if session_id is not None else config.workspace
                     render_sessions(await run_disk(store.summaries, workspace))
