@@ -14,6 +14,20 @@ console = Console()
 status_console = Console(stderr=True)
 
 
+def render_branch_info(info: dict) -> None:
+    for item in info["summaries"]:
+        source = item["source"]
+        console.print(f"跨分支摘要 source={source['session_id']} messages=[{source['start']},{source['end']}) "
+                      f"model={item['model']} tokens in={item['tokens_in']} out={item['tokens_out']} "
+                      f"usage_known={item['usage_known']}\n{item['text']}", markup=False, highlight=False, emoji=False)
+    result = info["result"]
+    if result and result["error"]:
+        console.print(f"分支摘要未完成：{result['error']}；已报告 tokens in={result['tokens_in']} "
+                      f"out={result['tokens_out']} usage_known={result['usage_known']}。", markup=False)
+    elif info["source"] and not result:
+        console.print("分支摘要尚未生成，可用 /branch-summary 重试。")
+
+
 def render_tree(entries: list[dict], *, current_session_id: str | None = None) -> None:
     if not entries:
         console.print("暂无会话。")

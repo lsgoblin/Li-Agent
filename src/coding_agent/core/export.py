@@ -34,6 +34,11 @@ def render_html(header: dict, state: dict, pending: dict | None) -> str:
     ]
     if "draft_prompt" in header:
         sections.append("<p>历史原文尚待编辑提交，未执行。请用 chat 打开后修改并提交。</p>")
+    for item in header.get("branch_summaries", []):
+        sections.append("<h2>跨分支摘要</h2><pre>" + escape(json.dumps(item, ensure_ascii=False, indent=2)) + "</pre>")
+    if header.get("branch_summary_result", {}).get("error"):
+        sections.append("<h2>分支摘要未完成</h2><pre>" + escape(json.dumps(
+            header["branch_summary_result"], ensure_ascii=False, indent=2)) + "</pre>")
     if state["summary"]:
         sections.append("<h2>历史摘要</h2><pre>" + escape(state["summary"]) + "</pre>")
     for message in state["messages"]:

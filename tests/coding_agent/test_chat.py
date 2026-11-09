@@ -23,13 +23,18 @@ def script_input(monkeypatch, *messages):
     monkeypatch.setattr(cli, "new_prompt", Script)
 
 
-async def test_multiline_keys_and_history():
+async def test_multiline_keys_and_history(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         prompt = cli.new_prompt()
         pipe.send_text("中文\nprint(1)\r")
         assert await asyncio.wait_for(prompt.prompt_async(), 5) == "中文\nprint(1)"
-        pipe.send_text("\x1b[A\r")
-        assert await asyncio.wait_for(prompt.prompt_async(), 5) == "中文\nprint(1)"
+        def recall_after_loading():
+            # 输入区启动后先加载历史，再派发按键，避免提前输入与后台加载竞争。
+            prompt.default_buffer.load_history_if_not_yet_loaded()
+            asyncio.get_running_loop().call_soon(pipe.send_text, "\x1b[A\r")
+
+        assert await asyncio.wait_for(prompt.prompt_async(pre_run=recall_after_loading), 5) == "中文\nprint(1)"
 
 
 def test_chat_needs_terminal():

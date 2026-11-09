@@ -73,6 +73,8 @@ uv run coding-agent history SESSION_ID
 uv run coding-agent fork SESSION_ID --turn 1
 uv run coding-agent history SESSION_ID --messages
 uv run coding-agent fork SESSION_ID --message 4
+uv run coding-agent fork SESSION_ID --message 4 --summary
+uv run coding-agent fork SESSION_ID --turn 1 --summary
 uv run coding-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
 uv run coding-agent export SESSION_ID conversation.html
 uv run coding-agent export SESSION_ID conversation.jsonl
@@ -105,6 +107,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 - `/history` 列出已完成轮次的编号和任务摘要，`/fork 1` 从第一轮末尾创建并切换到新会话。分支使用所选轮次末尾的历史、摘要、步数和用量，继承当前显示名称。
 - `/history --messages` 列出历史用户消息（含方向调整）的全文和消息编号。`/fork --message 4` 选择其中编号为 4 的消息，创建并切换到待编辑分支，把原文放回输入区；修改并提交后才请求模型。编号是完整历史的位置，工具请求和结果也占位置，因此不一定连续。
 - 待编辑分支可以退出后用 `/open <ID>` 或 `chat --session <ID>` 重新打开取回原文；不能用 `resume` 自动执行原文，也不能在提交前 compact。只有明确提交的修改会保存，尚在输入区的编辑仍是进程内草稿。
+- `/fork --message 4 --summary` 或 `/fork 1 --summary` 在分叉后显式请求模型整理源分支后续探索。新分支先创建；摘要失败或 Ctrl+C 中止时分支和原文仍保留，可用 `/branch-summary` 重试，成功后该命令只展示已有摘要，不重复请求。普通 `/fork` 保持离线行为。
+- 跨分支摘要独立保存来源会话、消息范围、模型、结果及已报告用量；`show` 和 HTML 导出也可查看。摘要作为历史数据进入上下文，不表示文件已恢复或工具已重放；摘要和用量在重开后保留，缺失用量明确标记。它与 `/compact` 的当前分支历史摘要分别保存，两者都计入输入预算。
 - `/export 路径.html` 导出可离线浏览的会话页面，`/export 路径.jsonl` 导出结构化日志。路径可包含空格，直接输入完整路径即可。
 - `/import 路径.jsonl` 校验并保存为新会话，显示 ID 与工作区，随后可用 `/open 新ID` 打开已完成会话。
 - `/compact [保留重点]` 主动请求模型整理历史摘要，保留初始任务和最新完整消息组，随后可继续追问。Ctrl+C 可中止摘要请求。
@@ -123,6 +127,8 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 离线 `history SESSION_ID` 可查看轮次，再用 `fork SESSION_ID --turn 轮次` 选择历史点。`show 新ID` 显示来源会话与轮次。历史点分叉沿用当前工作区的文件内容。
 
 离线 `history SESSION_ID --messages` 可查看用户消息，再用 `fork SESSION_ID --message 消息编号` 创建待编辑分支（不能与 `--turn` 同用），随后用 `chat --session 新ID` 修改提交。分支只保留截至所选原文保存时的日志，不包含该消息之后的回复或摘要；原文标为待提交，不会自动执行。首次消息从零步开始；追问保留其新轮预算，方向调整保留原轮剩余预算。计数沿用所选历史点，不代表所有分支的合计费用。消息分叉同样要求源会话正常完成，不恢复文件系统，也不会重放历史工具。验收见 [Day 8 第一小步](docs/history/day8.md)。
+
+加 `--summary` 会请求真实模型。消息选择的摘要从该条用户原文开始，到分叉时源分支末尾；轮次选择从该轮末尾之后开始，不重复总结共同前缀。分支来源以零起点、左闭右开的消息范围显示，并校验源历史的冻结前缀。来源丢失或改变、请求或候选摘要超预算时明确失败，不自动截断来源或扩大预算。失败不妨碍打开分支，已报告的摘要用量累计到目标分支，源会话不变；默认从末尾分叉通常没有新增历史可摘要。跨会话的任意分支切换摘要仍待消息节点导航阶段交付。
 
 导出命令在无 API key 时也可使用。HTML 包含正文、工具调用与结果、摘要和未决工具提示；JSONL 保留完整有效日志字段，包括 reasoning_content。输出过滤当前环境和 .env 中的 DEEPSEEK_API_KEY，以及 sk- 形式字符串。导出到已存在的目录中，文件后缀须为 .html 或 .jsonl，目标应位于会话存储目录之外。已有目标文件会保留。文件采用同目录临时文件和硬链接发布，输出目录须支持硬链接。可以先打开导出的 HTML 核对内容再分享。
 

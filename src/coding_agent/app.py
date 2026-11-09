@@ -6,6 +6,7 @@ from dataclasses import replace
 from functools import partial
 from collections.abc import Callable
 from pathlib import Path
+import asyncio
 
 from agent_ai.deepseek import stream_chat
 from agent_core.loop import run
@@ -13,7 +14,7 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
 from .config import Config
-from .core.context import CompactPolicy, SummaryContext
+from .core.context import CompactPolicy, SummaryContext, summarize
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
 from .core.session import SessionStore
@@ -38,6 +39,7 @@ async def _execute(
         enabled=config.use_summary,
     )
     context.restore(initial)
+    context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
     tools = build_default_registry(
         config.workspace,
         bash_path=config.bash_path,
@@ -187,6 +189,7 @@ async def compact_session(
                     model=config.model, max_tokens=config.max_output_tokens),
         )
         context.restore(state)
+        context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
         context.system_prompt, _ = await _disk(
             build_system_prompt, Path(workspace), tools.names(), config.bash_path, config.input_token_budget,
         )
@@ -197,3 +200,55 @@ async def compact_session(
         context.flush(state)
         await _disk(store.append_step, session_id, state)
         return state
+
+
+async def summarize_branch(
+    session_id: str, config: Config, *, store: SessionStore | None = None,
+) -> dict:
+    """为显式分叉的目标保存摘要尝试，不驱动主循环或消费原文。"""
+    store = store or SessionStore(config.session_dir)
+    with store.claim(session_id):
+        info = await _disk(store.branch_info, session_id)
+        if not info["source"] or (info["result"] and info["result"]["text"]):
+            raise ValueError("当前会话没有待生成的分支摘要。")
+        item = {"source": info["source"], "text": "", "error": "", "model": config.model,
+                "tokens_in": 0, "tokens_out": 0, "usage_known": False}
+
+        def usage_reported(usage):
+            item.update(tokens_in=usage.prompt_tokens, tokens_out=usage.completion_tokens, usage_known=True)
+
+        try:
+            state = await _disk(store.load, session_id)
+            if not state.finished and await _disk(store.draft_prompt, session_id) is None:
+                raise ValueError("当前状态不能生成分支摘要。")
+            source = await _disk(store.branch_source, session_id)
+            policy = CompactPolicy(input_token_budget=config.input_token_budget)
+            if not source:
+                item.update(error="no_new_history", usage_known=True)
+            else:
+                result = await summarize(source, policy, stream=partial(
+                    stream_chat, api_key=config.api_key, base_url=config.base_url, model=config.model,
+                    max_tokens=config.max_output_tokens), on_usage=usage_reported)
+                item.update(text=result.text, error=result.error)
+                if result.text:
+                    workspace = await _disk(store.workspace, session_id)
+                    tools = build_default_registry(workspace, bash_path=config.bash_path,
+                        bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools)
+                    context = SummaryContext(policy, None, enabled=False)
+                    context.restore(state)
+                    context.branch_summaries = [*info["summaries"], item]
+                    context.system_prompt, _ = await _disk(build_system_prompt, Path(workspace), tools.names(),
+                                                          config.bash_path, config.input_token_budget)
+                    # 复用实际发送视图和预算检查，不调用摘要或任务模型。
+                    await context(state.messages, tools.schemas())
+        except asyncio.CancelledError:
+            item.update(text="", error="cancelled")
+            await _disk(store.save_branch_summary, session_id, item)
+            raise
+        except OverflowError:
+            error = "summary_context_overflow" if item["text"] else "summary_request_overflow"
+            item.update(text="", error=error)
+        except Exception as exc:
+            item.update(text="", error=f"summary_error:{type(exc).__name__}")
+        await _disk(store.save_branch_summary, session_id, item)
+        return item

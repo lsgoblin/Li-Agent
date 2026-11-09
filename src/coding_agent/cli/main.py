@@ -12,12 +12,12 @@ from dataclasses import replace
 
 import typer
 
-from coding_agent.app import resume_task, run_task, compact_session
+from coding_agent.app import resume_task, run_task, compact_session, summarize_branch
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree
+from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="终端 coding agent")
@@ -181,6 +181,7 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
         if imported:
             console.print(f"imported_from_session_id={imported}", markup=False)
         render_state(state)
+        render_branch_info(store.branch_info(session_id))
         if store.draft_prompt(session_id) is not None:
             console.print("fork_draft：历史原文尚待编辑提交，使用 chat 打开；不能自动 resume。")
         pending = store.pending(session_id)
@@ -199,15 +200,22 @@ def fork_command(
     session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     turn: int | None = typer.Option(None, "--turn", min=1, help="从指定已完成轮次末尾分叉"),
     message: int | None = typer.Option(None, "--message", min=1, help="选择历史用户消息，待编辑后提交"),
+    summary: bool = typer.Option(False, "--summary", help="显式请求模型整理源分支后续探索"),
 ) -> None:
-    """从已完成会话创建独立分支，不请求模型。"""
+    """从已完成会话创建独立分支；--summary 显式请求模型生成摘要。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        new_id = store.fork(session_id, turn=turn, message=message)
+        config = Config.from_env() if summary else None
+        new_id = store.fork(session_id, turn=turn, message=message, summary=summary)
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
         if message is not None:
             console.print(f"使用 chat --session {new_id} 取回原文并编辑提交。", markup=False)
+        if summary:
+            item = asyncio.run(summarize_branch(new_id, config, store=store))
+            render_branch_info(store.branch_info(new_id))
+            if item["error"]:
+                raise typer.Exit(code=1)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

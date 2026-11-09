@@ -11,13 +11,13 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 
 from agent_core.state import AgentState
-from coding_agent.app import run_task, submit_turn, compact_session, resume_task
+from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 
-from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree
+from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info
 from .run_input import RunInput
 
 
@@ -26,7 +26,8 @@ COMMANDS = {
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
-    "/fork": "创建并切换到新分支：/fork [已完成轮次] 或 /fork --message <消息编号>",
+    "/fork": "创建并切换到新分支：/fork [已完成轮次] 或 /fork --message <消息编号>，可加 --summary",
+    "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
     "/history": "列出已完成轮次；/history --messages 列出可编辑重提的用户消息",
     "/tree": "查看当前工作区的会话分支与当前会话位置",
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
@@ -220,6 +221,12 @@ async def chat(
                     console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
                     continue
                 expected = 1 if command == "/open" else 0
+                with_summary = False
+                if command == "/fork" and "--summary" in args:
+                    if args.count("--summary") != 1:
+                        raise ValueError("--summary 只能指定一次。")
+                    with_summary = True
+                    args.remove("--summary")
                 fork_args = command == "/fork" and (len(args) == 1 or (len(args) == 2 and args[0] == "--message"))
                 history_args = command == "/history" and args == ["--messages"]
                 if len(args) != expected and not fork_args and not history_args:
@@ -257,6 +264,14 @@ async def chat(
                         raise ValueError("尚未提交任务，请先创建会话。")
                     messages = args == ["--messages"]
                     render_history(await run_disk(store.user_history if messages else store.history, session_id), messages=messages)
+                elif command == "/branch-summary":
+                    if session_id is None:
+                        raise ValueError("尚未创建会话。")
+                    info = await run_disk(store.branch_info, session_id)
+                    if info["source"] and not (info["result"] and info["result"]["text"]):
+                        console.print("正在生成分支摘要，Ctrl+C 可中止。")
+                        await run_interruptibly(summarize_branch(session_id, config, store=store))
+                    render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/new":
                     session_id = None
                     prompt = new_prompt()
@@ -274,11 +289,15 @@ async def chat(
                         turn = int(args[0]) if len(args) == 1 else None
                     except ValueError:
                         raise ValueError("用法：/fork [已完成轮次] 或 /fork --message <消息编号>，编号须为正整数。") from None
-                    session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message)
+                    session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, summary=with_summary)
                     prompt = new_prompt()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
+                    if with_summary:
+                        console.print("正在生成源分支后续探索的摘要，Ctrl+C 可中止；新分支已保留。")
+                        await run_interruptibly(summarize_branch(session_id, config, store=store))
+                        render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/open":
                     selected = args[0]
                     if selected == "last":

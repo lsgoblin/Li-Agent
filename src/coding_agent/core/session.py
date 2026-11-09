@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, fields
 from contextlib import contextmanager
 import json
+import hashlib
 from copy import deepcopy
 import os
 from pathlib import Path
@@ -179,6 +180,9 @@ class SessionStore:
         header = records[0]
         # 以下字段仅由日志回放派生，不能信任导入头记录中的同名值。
         header.pop("draft_prompt", None)
+        header.pop("branch_summary_source", None)
+        header.pop("branch_summary_result", None)
+        header["branch_summaries"] = []
         if (
             type(header.get("version")) is not int
             or header["version"] not in (1, 2)
@@ -237,6 +241,29 @@ class SessionStore:
                 header["task"] = task
                 header.pop("draft_prompt")
                 self._state(asdict(state), task, session_id)
+            elif set(record) == {"branch_summary_source"}:
+                plan = record["branch_summary_source"]
+                if pending is not None or not (state.finished or "draft_prompt" in header):
+                    raise ValueError("当前状态不能设置分支摘要来源。")
+                if plan is not None:
+                    self._check_branch_summary({"source": plan, "text": "", "error": "check", "model": "",
+                                                "tokens_in": 0, "tokens_out": 0, "usage_known": False})
+                header["branch_summary_source"] = plan
+                header.pop("branch_summary_result", None)
+            elif set(record) == {"branch_summary"}:
+                item = self._check_branch_summary(record["branch_summary"])
+                if pending is not None or not (state.finished or "draft_prompt" in header):
+                    raise ValueError("当前状态不能保存分支摘要。")
+                if header.get("branch_summary_result", {}).get("text"):
+                    raise ValueError("当前分支摘要已经成功保存。")
+                plan = header.get("branch_summary_source")
+                if plan != item["source"]:
+                    raise ValueError("摘要来源与分叉记录不一致。")
+                state.tokens_in += item["tokens_in"]
+                state.tokens_out += item["tokens_out"]
+                header["branch_summary_result"] = item
+                if item["text"]:
+                    header["branch_summaries"].append(item)
             else:
                 raise ValueError("无效的会话记录。")
         return state, valid_end, header, pending
@@ -287,6 +314,8 @@ class SessionStore:
         for index, record in enumerate(records[1:], start=1):
             state = record.get("state")
             if state is None:
+                if "branch_summary" in record and previous_finished and number in turns:
+                    turns[number]["record_index"] = index
                 continue
             if previous_finished and not state["finished"]:
                 number += 1
@@ -340,12 +369,78 @@ class SessionStore:
         self._append_record(session_id, valid_end, {"fork_prompt": prompt})
         return self.load(session_id)
 
-    def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None) -> str:
+    @staticmethod
+    def _check_branch_summary(item: Any) -> dict[str, Any]:
+        fields = {"source", "text", "error", "model", "tokens_in", "tokens_out", "usage_known"}
+        if not isinstance(item, dict) or set(item) != fields:
+            raise ValueError("分支摘要字段无效。")
+        source = item["source"]
+        if (
+            not isinstance(source, dict) or set(source) != {"session_id", "start", "end", "sha256"}
+            or not isinstance(source["session_id"], str) or re.fullmatch(r"[0-9a-f]{32}", source["session_id"]) is None
+            or not isinstance(source["sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) is None
+            or type(source["start"]) is not int or type(source["end"]) is not int
+            or not 0 <= source["start"] <= source["end"]
+            or any(not isinstance(item[k], str) for k in ("text", "error", "model"))
+            or bool(item["text"].strip()) == bool(item["error"])
+            or any(type(item[k]) is not int or item[k] < 0 for k in ("tokens_in", "tokens_out"))
+            or type(item["usage_known"]) is not bool
+        ):
+            raise ValueError("分支摘要内容无效。")
+        return item
+
+    @staticmethod
+    def _messages_hash(messages: list[dict[str, Any]]) -> str:
+        return hashlib.sha256(json.dumps(messages, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def branch_info(self, session_id: str) -> dict[str, Any]:
+        header = self._read(session_id)[2]
+        return {"source": header.get("branch_summary_source"),
+                "result": header.get("branch_summary_result"), "summaries": header["branch_summaries"]}
+
+    def branch_source(self, session_id: str) -> list[dict[str, Any]]:
+        """调用方持有目标锁；仅在源锁内读取冻结的消息前缀。"""
+        info = self.branch_info(session_id)
+        plan = info["source"]
+        if not plan or (info["result"] and info["result"]["text"]):
+            raise ValueError("当前会话没有待生成的分支摘要。")
+        # 同时校验来源字段，避免导入的元数据影响路径或范围。
+        self._check_branch_summary({"source": plan, "text": "", "error": "check", "model": "",
+                                    "tokens_in": 0, "tokens_out": 0, "usage_known": False})
+        if plan["session_id"] == session_id:
+            raise ValueError("分支摘要不能引用自身。")
+        with self.claim(plan["session_id"]):
+            state = self.load(plan["session_id"])
+            messages = state.messages[:plan["end"]]
+            if len(messages) != plan["end"] or self._messages_hash(messages) != plan["sha256"]:
+                raise ValueError("源分支历史与分叉时不一致，禁止生成摘要。")
+            suffix = messages[plan["start"]:]
+            group_messages(suffix)
+            # 更早分叉携带、但未保留在目标前缀中的摘要也属于离开分支的数据。
+            lost = [item for item in self.branch_info(plan["session_id"])["summaries"]
+                    if item not in info["summaries"]]
+            if lost:
+                suffix = [{"role": "user", "content": "源分支此前携带的历史摘要数据：\n" +
+                           json.dumps(lost, ensure_ascii=False)}, *suffix]
+            return suffix
+
+    def save_branch_summary(self, session_id: str, item: dict[str, Any]) -> None:
+        """调用方持有目标锁；先回放校验，再追加完整结果。"""
+        _, valid_end, _, _ = self._read(session_id)
+        records = self._records(session_id, valid_end) + [{"branch_summary": item}]
+        content = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8")
+        self._parse(session_id, content)
+        self._append_record(session_id, valid_end, {"branch_summary": item})
+
+    def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None,
+             summary: bool = False) -> str:
         """复制已完成会话的完整记录，发布为独立会话。"""
         if turn is not None and (type(turn) is not int or turn < 1):
             raise ValueError("turn 必须是从 1 开始的整数。")
         if message is not None and (type(message) is not int or message < 1 or turn is not None):
             raise ValueError("message 必须是从 1 开始的整数，且不能与 turn 同时指定。")
+        if type(summary) is not bool:
+            raise ValueError("summary 必须是布尔值。")
         with self.claim(session_id):
             state, valid_end, header, pending = self._read(session_id)
             if pending is not None:
@@ -379,6 +474,18 @@ class SessionStore:
                     if "name" in header:
                         records.append({"name": header["name"]})
                 records[0].update(parent_turn=selected["turn"])
+            prefix = self._parse(session_id, "".join(
+                json.dumps(r, ensure_ascii=False) + "\n" for r in records
+            ).encode("utf-8"))[0]
+            if summary:
+                end = len(state.messages)
+                start = len(prefix.messages) - (1 if message is not None else 0)
+                records.append({"branch_summary_source": {
+                    "session_id": session_id, "start": start, "end": end,
+                    "sha256": self._messages_hash(state.messages),
+                }})
+            elif header.get("branch_summary_source"):
+                records.append({"branch_summary_source": None})
             records[0].update(session_id=new_id, parent_session_id=session_id)
             records[0].pop("imported_from_session_id", None)
             for record in records[1:]:
