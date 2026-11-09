@@ -22,6 +22,8 @@ coding_agent -> agent_core -> agent_ai
 `coding_agent` 组装具体模型与工具，`agent_core` 通过注入的模型流和工具接口运行。
 文档入口见 [文档导航](docs/README.md)，完整目录和模块边界见 [架构说明](docs/design/architecture.md)，产品范围见 [功能清单](docs/product/features.md)。
 
+每天开工按 [每日任务规则](docs/tasks/README.md) 创建或续写 `docs/tasks/YYYYMMDD-tasks.md`，记录当日范围、工期、完成情况及临时新增；首份台账见 [2026-11-09](docs/tasks/20261109-tasks.md)。
+
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
 | `src/agent_ai/deepseek.py`、`types.py` | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
