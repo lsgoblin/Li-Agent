@@ -10,7 +10,7 @@ import asyncio
 from inspect import isawaitable
 from time import monotonic
 
-from agent_ai.deepseek import stream_chat
+from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState

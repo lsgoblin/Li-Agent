@@ -11,7 +11,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from agent_ai.deepseek import parse_usage
+from agent_ai.openai_compatible import parse_usage
 from coding_agent.app import run_task, resume_task, switch_model, session_config
 from coding_agent.config import Config
 from coding_agent.core.memory_session import MemorySessionStore

@@ -26,7 +26,7 @@ coding_agent -> agent_core -> agent_ai
 
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
-| `src/agent_ai/deepseek.py`、`types.py` | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
+| `src/agent_ai/openai_compatible.py`、`types.py`（`deepseek.py` 为旧入口） | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
 | `src/agent_core/loop.py`、`state.py` | 通用主循环、终止条件、无进展检测与状态 | 必须自己写 |
 | `src/agent_core/tools.py` | 通用工具类型与注册表 | 必须自己写 |
 | `src/coding_agent/app.py` | 组装模型、工具与运行时，后续接入会话等应用能力 | 必须自己写 |
@@ -182,7 +182,7 @@ stdout 和 stderr 分别优先按 UTF-8 解码。Windows 默认使用系统 OEM 
 
 `.env` 支持 `AGENT_CONTEXT_TOKEN_BUDGET`（默认 40000）、`AGENT_MAX_OUTPUT_TOKENS`（4000）和 `AGENT_CONTEXT_SAFETY_MARGIN`（4000）。有效输入预算为总预算减去输出上限与安全余量，默认 32000；输入计数使用 UTF-8 字节数加封装余量粗估。该值是开发预算，不是模型窗口或精确 token 数，预算校准与 tokenizer 留待后期。输出上限通过 API 的 `max_tokens` 参数执行；配置不合法时 CLI 返回 2，达到生成上限时运行以 `model_length` 停止。
 
-`tests/ai/test_deepseek.py` 使用真实 DeepSeek API，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `DEEPSEEK_API_KEY` 时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
+`tests/ai/test_openai_compatible.py` 使用已配置的真实兼容接口，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `AGENT_API_KEY`（兼容旧 `DEEPSEEK_API_KEY`）时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
 
 ## 评测
 
@@ -196,7 +196,7 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 ## 实现顺序
 
 1. 已完成：read、edit、write、bash 工具，以及路径和命令安全检查；Bash ASK 请求支持显式绑定审批。
-2. 已实现 `agent_ai.deepseek.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
+2. 已实现 `agent_ai.openai_compatible.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 实时正文、工具状态与最终汇总，以及 token 统计、步数限制与无进展检测。
 5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/day3.md)。
@@ -221,3 +221,5 @@ IDE 插件、多模型路由、RAG 知识库、Web UI、并行子 agent（有余
 简历与面试表述落在"我实现了什么"，不写"参考 Pi"。
 
 11-10 本地交付：已配置模型显式切换、403 边界与真实续跑、缓存/执行指标及 CLI 底栏，已验收并获审核；见 [Day 9](docs/history/day9.md)与[使用说明](docs/product/manual.md#12-403-后切换模型与运行指标11-10-本地交付)。
+
+通用接口：使用 `AGENT_API_KEY`、`AGENT_BASE_URL`、`AGENT_MODEL` 指定 Chat Completions 兼容服务；旧 `DEEPSEEK_*` 配置继续支持。通用模块显式接收端点/模型，应用保留原默认值；见[配置说明](docs/product/manual.md#3-配置参考)。

@@ -9,7 +9,9 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from agent_ai.deepseek import DEFAULT_BASE_URL, DEFAULT_MODEL
+# 保留原应用默认值；通用协议适配器不选择提供商或默认模型。
+DEFAULT_BASE_URL = "https://api.deepseek.com"
+DEFAULT_MODEL = "deepseek-flash"
 
 
 def _dotenv_entries(path: str | Path):
@@ -52,6 +54,10 @@ class Config:
     fallback_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        for name in ("base_url", "model"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{name} 必须是非空字符串。")
         if (not isinstance(self.fallback_models, tuple)
             or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
                    for m in self.fallback_models)):
@@ -96,8 +102,9 @@ class Config:
 
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
-        values = [os.environ.get("DEEPSEEK_API_KEY", "")]
-        values.extend(value for key, value in _dotenv_entries(".env") if key == "DEEPSEEK_API_KEY")
+        names = ("AGENT_API_KEY", "DEEPSEEK_API_KEY")
+        values = [os.environ.get(name, "") for name in names]
+        values.extend(value for key, value in _dotenv_entries(".env") if key in names)
         return tuple(value for value in values if value)
 
     @classmethod
@@ -111,10 +118,10 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         load_dotenv()
-        api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+        api_key = os.environ.get("AGENT_API_KEY", os.environ.get("DEEPSEEK_API_KEY", "")).strip()
         if not api_key:
             raise RuntimeError(
-                "缺少 DEEPSEEK_API_KEY。把 .env.example 复制成 .env 并填好 key。"
+                "缺少 DEEPSEEK_API_KEY 或 AGENT_API_KEY。把 .env.example 复制成 .env 并填好 key。"
             )
 
         summary_switch = os.environ.get(
@@ -128,12 +135,8 @@ class Config:
 
         return cls(
             api_key=api_key,
-            base_url=os.environ.get(
-                "DEEPSEEK_BASE_URL", DEFAULT_BASE_URL
-            ).strip(),
-            model=os.environ.get(
-                "DEEPSEEK_MODEL", DEFAULT_MODEL
-            ).strip(),
+            base_url=os.environ.get("AGENT_BASE_URL", os.environ.get("DEEPSEEK_BASE_URL", DEFAULT_BASE_URL)).strip(),
+            model=os.environ.get("AGENT_MODEL", os.environ.get("DEEPSEEK_MODEL", DEFAULT_MODEL)).strip(),
             workspace=os.environ.get("AGENT_WORKSPACE", ".").strip(),
             session_dir=cls.session_dir_from_env(),
             context_token_budget=int(

@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from agent_ai.deepseek import stream_chat
+from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 
@@ -16,7 +16,7 @@ async def test_invalid_max_tokens_is_rejected_before_request(limit):
         try:
             response = stream_chat(
                 [{"role": "user", "content": "task"}], [],
-                api_key="unused", base_url="http://127.0.0.1:1", max_tokens=limit,
+                api_key="unused", base_url="http://127.0.0.1:1", model="test-model", max_tokens=limit,
             )
             await anext(response)
         finally:

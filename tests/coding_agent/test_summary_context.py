@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from agent_ai.deepseek import stream_chat
+from agent_ai.openai_compatible import stream_chat
 from agent_ai.types import Usage
 from agent_core.state import AgentState
 from coding_agent.core import context

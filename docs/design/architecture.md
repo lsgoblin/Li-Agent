@@ -14,7 +14,8 @@ coding-agent/
 ├── src/
 │   ├── agent_ai/
 │   │   ├── __init__.py
-│   │   ├── deepseek.py
+│   │   ├── openai_compatible.py
+│   │   ├── deepseek.py  # 旧入口兼容转发
 │   │   └── types.py
 │   ├── agent_core/
 │   │   ├── __init__.py
@@ -70,8 +71,8 @@ coding_agent -> agent_core -> agent_ai
       └────────────────────> agent_ai
 ```
 
-- `agent_ai`：模型通信与事件结构。接收显式的 API key、地址和模型名，不读取 `.env`，不导入运行时或编程应用。`stream_chat(messages, tools, ...)` 的契约是返回可供 `async for` 消费的异步事件流。
-- `agent_core`：主循环、可变状态、通用工具类型与注册表。主循环接收模型流函数、工具注册表和运行限制，不导入 DeepSeek 的具体实现、编程工具或终端库。
+- `agent_ai`：模型通信与事件结构。`openai_compatible.stream_chat` 接收显式的 API key、地址和模型名，不读取 `.env`，不导入运行时或编程应用。`stream_chat(messages, tools, ...)` 的契约是返回可供 `async for` 消费的异步事件流。
+- `agent_core`：主循环、可变状态、通用工具类型与注册表。主循环接收模型流函数、工具注册表和运行限制，不导入具体协议适配器、编程工具或终端库。
 - `coding_agent`：读取环境配置并组装依赖。负责具体编程工具、工作区安全策略、上下文管理、会话存储和 CLI。
 
 `coding_agent/core` 表示编程应用的核心能力；`agent_core` 表示通用 Agent 运行时。两个目录的使用范围不同。
@@ -191,3 +192,5 @@ Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CL
 | 评测任务和独立样例仓库 | `evals/tasks/`、`evals/fixtures/` |
 
 按职责扩展现有模块，出现实际复杂度后再增加目录。终端继续使用现有库，暂不自建 TUI 框架或多包发布流程。
+
+2026-11-10 接口整理：应用通过 `agent_ai.openai_compatible` 绑定模型请求，通用模块不提供默认地址/模型，也不读取配置；旧 `agent_ai.deepseek` 只转发并保留历史默认参数。应用默认模型仍为原值，通用 AGENT_* 配置和旧 DEEPSEEK_* 别名由 Config 解析，导出时两组 key 均纳入脱敏。该整理不引入提供商注册表，不代表非兼容协议已接入。

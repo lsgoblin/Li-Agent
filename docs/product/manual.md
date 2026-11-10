@@ -65,13 +65,13 @@ uv run coding-agent chat --session SESSION_ID
 
 ## 3. 配置参考
 
-环境变量优先于启动目录的 `.env`。工作区、会话目录和步数等 CLI 参数只覆盖对应入口支持的选项。用户级及项目级设置文件的完整优先级机制尚未实现。
+同名环境变量优先于启动目录的 `.env`。模型连接优先读取通用 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，未设置时才读取对应 `DEEPSEEK_*` 旧名；跨别名时通用名优先（包括 `.env` 的通用名与进程的旧名同时存在），请避免两组混填。通用 key 显式为空会报错，不回退到旧 key。工作区、会话目录和步数等 CLI 参数只覆盖对应入口支持的选项。用户级及项目级设置文件的完整优先级机制尚未实现。
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
-| `DEEPSEEK_API_KEY` | 必填 | 模型服务凭据 |
-| `DEEPSEEK_BASE_URL` | `https://api.deepseek.com` | 接口地址，按服务实际要求填写 |
-| `DEEPSEEK_MODEL` | `deepseek-flash` | 模型 ID，需核对账号可用名称 |
+| `AGENT_API_KEY`（旧名 `DEEPSEEK_API_KEY`） | 必填 | 模型服务凭据，导出同时过滤新旧来源 |
+| `AGENT_BASE_URL`（旧名 `DEEPSEEK_BASE_URL`） | `https://api.deepseek.com` | OpenAI Chat Completions 兼容接口地址，按服务实际要求填写 |
+| `AGENT_MODEL`（旧名 `DEEPSEEK_MODEL`） | `deepseek-flash` | 模型 ID，需核对账号可用名称 |
 | `AGENT_FALLBACK_MODELS` | 空 | 同一端点/凭据下允许切换的模型，逗号分隔；不会自动回退 |
 | `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
 | `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
@@ -402,3 +402,6 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 旧日志没有新指标，因此底栏显示未知；导入/分叉保留所选日志前缀中的指标，表示继承的历史，不代表又花费一次。新日志记录每次实际请求的模型、结果分类、用量及请求耗时，不保存接口异常正文。进程突然退出、断流或取消时尚未收到的 usage 无法还原，金额和模型窗口不估算，底栏输入预算仅为应用配置。
 
 11-10 当前端点实际返回了 `cached_tokens=0`；`cache_write_tokens` 未报告，`created_cache_tokens` 扩展字段语义未核实，写入仍显示未知。尚未验证真实正缓存命中或真实中转站 403。详见 [本次阶段记录](../history/day9.md)。
+
+
+通用接口迁移保留当前 `.env` 与启动命令，无需修改旧配置。新配置建议使用上述 AGENT_* 三项；应用默认端点/模型保持兼容原值。`deepseek.py` 只是旧导入入口，实际请求均由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。其他非兼容协议、提供商特殊参数仍需单独适配和验收。

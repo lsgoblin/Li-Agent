@@ -30,3 +30,17 @@
 最终自审补充：运行事件携带实际所选模型，run/resume 诊断显示不再沿用启动模型名称；相关专项 38 passed, 1 deselected。9 份相关文档 157 个本地文件链接、UTF-8 与代码围栏检查通过，暂存区仍为空。
 
 2026-11-10 15:01 用户审核通过并明确要求提交本次修改：01～05 更新为已完成，按本轮代码、测试及配套文档范围提交；Notes、旧交接及 README/docs 导航的独立 hunk 继续保留，不 push。原“待审核/未提交”描述保留为当时状态。
+
+## 4. 20261110-07 通用协议接口（15:01 后追加）
+
+前项 01～05 已按用户授权提交为 `03d81ed`（22 个范围内文件，未 push）；旧交接、Notes 及独立文档 hunk 留在工作区。提交前复跑完整离线 410 passed, 60 deselected，暂存内容检查未夹带凭据、运行产物或独立旧交接。任务文件只提交本轮交付表；完整开工前计划和 06 交接段落保留在工作区，未覆盖它们。
+
+07 按用户随后要求实现：生产流和 usage 转换迁移到 `agent_ai/openai_compatible.py`，key/端点/模型均显式提供，应用和测试改用该协议入口。`deepseek.py` 为薄转发，保留旧默认参数和导入；应用继续保留原默认值。新增 AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL，并兼容旧 DEEPSEEK_*；新旧密钥从环境和 .env 两个来源均收集脱敏。`tests/ai/test_deepseek.py` 迁为 `test_openai_compatible.py`。
+
+专项首次 44 passed / 1 failed：新增配置测试调用 load_dotenv 后遗留了进程变量，使随后“缺少 key”测试未报错。已给新增测试的六个配置名登记完整清理，专项复验 45 passed。最终完整离线 `uv run --extra dev pytest -q -k 'not live and not executes_real_task'`：423 passed, 60 deselected。
+
+真实 API：通过子进程使用通用 AGENT_* 三项配置，当前端点正文与 usage、两个真实工具调用及结果回传、提前关闭流释放 SDK/HTTP、主动断流不伪造 done、取消传播并关闭资源，共 5 passed（37.62s）。日志经新旧密钥脱敏，位于本地忽略的 `evals/results/20261110/compatible-live.txt`。没有修改 .env、参考仓库或全局代理。此项证明当前兼容服务的实际回归，不把其他提供商或非兼容协议标为已支持。
+
+07 已实现并验证、待审核，未提交；仅前项有提交授权。配置、架构、路线图及 README 已同步；有效工时未独立记录。
+
+15:31 用户审核通过并授权先提交 07 通用接口改造；按当前实现及验证提交，随后删除旧入口与配置另记任务，不沿用提交授权。

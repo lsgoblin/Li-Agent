@@ -1,4 +1,4 @@
-"""DeepSeek 真实 API 集成测试：使用环境配置，不替换客户端或响应流。"""
+"""Chat Completions 兼容接口真实 API 集成测试：使用环境配置，不替换客户端或响应流。"""
 
 import asyncio
 import json
@@ -6,7 +6,7 @@ import json
 import pytest
 from openai import AuthenticationError
 
-from agent_ai.deepseek import stream_chat
+from agent_ai.openai_compatible import stream_chat
 from coding_agent.core.tools import build_default_registry
 
 

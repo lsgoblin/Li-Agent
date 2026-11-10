@@ -5,7 +5,7 @@ from functools import partial
 
 import pytest
 
-from agent_ai.deepseek import stream_chat
+from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry

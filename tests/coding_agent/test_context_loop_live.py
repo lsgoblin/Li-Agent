@@ -5,7 +5,7 @@ from copy import deepcopy
 
 import pytest
 
-from agent_ai.deepseek import stream_chat
+from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent.core.context import CompactPolicy, compact, estimate_prompt_tokens, group_messages
