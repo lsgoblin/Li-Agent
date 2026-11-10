@@ -31,7 +31,7 @@ def test_public_selection_is_fixed_complete_and_contains_no_example_solutions():
 
 
 async def test_original_public_stubs_fail_all_five_independent_checks(tmp_path):
-    config = Config(api_key="unused", base_url="http://127.0.0.1:1", context_token_budget=8001)
+    config = Config(model="test-model", api_key="unused", base_url="http://127.0.0.1:1", context_token_budget=8001)
     for task in runner.load_tasks(TASKS):
         result = await runner.run_task(task, config, output_dir=tmp_path)
         assert result.failure_kind == "context_overflow"

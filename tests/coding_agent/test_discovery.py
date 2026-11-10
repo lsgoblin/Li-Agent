@@ -31,7 +31,9 @@ def workspace(tmp_path):
 
 def test_discovery_tools_are_opt_in(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     monkeypatch.setenv("AGENT_DISCOVERY_TOOLS", "true")
     assert Config.from_env().discovery_tools
     assert not {"grep", "find", "ls"}.intersection(build_default_registry().names())

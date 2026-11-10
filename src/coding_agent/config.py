@@ -9,10 +9,6 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# 保留原应用默认值；通用协议适配器不选择提供商或默认模型。
-DEFAULT_BASE_URL = "https://api.deepseek.com"
-DEFAULT_MODEL = "deepseek-flash"
-
 
 def _dotenv_entries(path: str | Path):
     p = Path(path)
@@ -36,8 +32,8 @@ def load_dotenv(path: str | Path = ".env") -> None:
 @dataclass(frozen=True)
 class Config:
     api_key: str = field(repr=False)
-    base_url: str = DEFAULT_BASE_URL
-    model: str = DEFAULT_MODEL
+    base_url: str
+    model: str
     max_steps: int = 40
     no_progress_limit: int = 3
     # 文件工具的工作区根目录，也是 Bash 的初始目录。
@@ -102,9 +98,8 @@ class Config:
 
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
-        names = ("AGENT_API_KEY", "DEEPSEEK_API_KEY")
-        values = [os.environ.get(name, "") for name in names]
-        values.extend(value for key, value in _dotenv_entries(".env") if key in names)
+        values = [os.environ.get("AGENT_API_KEY", "")]
+        values.extend(value for key, value in _dotenv_entries(".env") if key == "AGENT_API_KEY")
         return tuple(value for value in values if value)
 
     @classmethod
@@ -118,11 +113,11 @@ class Config:
     @classmethod
     def from_env(cls) -> "Config":
         load_dotenv()
-        api_key = os.environ.get("AGENT_API_KEY", os.environ.get("DEEPSEEK_API_KEY", "")).strip()
-        if not api_key:
-            raise RuntimeError(
-                "缺少 DEEPSEEK_API_KEY 或 AGENT_API_KEY。把 .env.example 复制成 .env 并填好 key。"
-            )
+        connection = {name: os.environ.get(name, "").strip()
+                      for name in ("AGENT_API_KEY", "AGENT_BASE_URL", "AGENT_MODEL")}
+        missing = [name for name, value in connection.items() if not value]
+        if missing:
+            raise RuntimeError("缺少 " + ", ".join(missing) + "。请在 .env 或环境变量中填写。")
 
         summary_switch = os.environ.get(
             "AGENT_USE_SUMMARY", "true"
@@ -134,9 +129,9 @@ class Config:
             raise ValueError("AGENT_DISCOVERY_TOOLS 必须是 true 或 false。")
 
         return cls(
-            api_key=api_key,
-            base_url=os.environ.get("AGENT_BASE_URL", os.environ.get("DEEPSEEK_BASE_URL", DEFAULT_BASE_URL)).strip(),
-            model=os.environ.get("AGENT_MODEL", os.environ.get("DEEPSEEK_MODEL", DEFAULT_MODEL)).strip(),
+            api_key=connection["AGENT_API_KEY"],
+            base_url=connection["AGENT_BASE_URL"],
+            model=connection["AGENT_MODEL"],
             workspace=os.environ.get("AGENT_WORKSPACE", ".").strip(),
             session_dir=cls.session_dir_from_env(),
             context_token_budget=int(

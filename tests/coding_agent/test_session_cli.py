@@ -16,8 +16,10 @@ runner = CliRunner()
 def environment(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AGENT_SESSION_DIR", str(tmp_path / "sessions"))
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "unused")
-    monkeypatch.setenv("DEEPSEEK_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_API_KEY", "unused")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
 
 
 def test_run_creates_session_and_local_commands_need_no_key(monkeypatch, tmp_path):
@@ -31,7 +33,7 @@ def test_run_creates_session_and_local_commands_need_no_key(monkeypatch, tmp_pat
     sid = store.list_sessions()[0]
     assert f"session_id={sid}" in result.output
     assert store.load(sid).stop_reason == "context_overflow"
-    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    monkeypatch.delenv("AGENT_API_KEY")
     listing = runner.invoke(app, ["sessions"])
     assert listing.exit_code == 0 and sid in listing.output
     shown = runner.invoke(app, ["show", sid])

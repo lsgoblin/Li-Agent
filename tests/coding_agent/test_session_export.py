@@ -24,8 +24,10 @@ def session(store, workspace):
 
 def test_export_escapes_html_and_redacts_both_credential_sources(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "inherited-secret")
-    (tmp_path / ".env").write_text("DEEPSEEK_API_KEY=file-secret\n", encoding="utf-8")
+    monkeypatch.setenv("AGENT_API_KEY", "inherited-secret")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
+    (tmp_path / ".env").write_text("AGENT_API_KEY=file-secret\n", encoding="utf-8")
     store = SessionStore(tmp_path / "sessions")
     sid = session(store, tmp_path)
     before = (store.root / f"{sid}.jsonl").read_bytes()
@@ -73,7 +75,7 @@ def test_export_keeps_pending_status_and_rejects_existing_output(tmp_path):
 
 async def test_chat_export_supports_spaces_and_needs_no_model(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_API_KEY", raising=False)
     store = SessionStore(tmp_path / "sessions")
     sid = session(store, tmp_path)
     messages = iter(["/export 中文 会话.html", "/exit"])
@@ -83,7 +85,7 @@ async def test_chat_export_supports_spaces_and_needs_no_model(tmp_path, monkeypa
             return next(messages)
 
     monkeypatch.setattr(chat_cli, "new_prompt", Input)
-    config = Config(api_key="file-secret", session_dir=str(store.root), workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="file-secret", session_dir=str(store.root), workspace=str(tmp_path))
     await chat_cli.chat(config, session_id=sid)
     output = tmp_path / "中文 会话.html"
     assert output.is_file()

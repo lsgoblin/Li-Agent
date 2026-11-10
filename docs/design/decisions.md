@@ -106,3 +106,9 @@ agent loop 自己写，`openai` SDK 裸调。两层原因：
 - **决定**：实际实现移入 `agent_ai.openai_compatible`，要求调用者显式传 key、base_url、model。应用默认值和配置来源归 Config；`deepseek.py` 仅保留旧默认参数及转发，直接返回同一个异步生成器，使 aclose/取消继续关闭实际 SDK 资源。
 - **配置**：新增 AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL；通用名优先于对应旧名。相同变量的环境/.env 优先级保持现状；不在此次整理中引入配置文件或来源追踪体系。新旧 key 均加入导出脱敏。
 - **依据与边界**：本地 Pi 以 openai-completions 表示协议，现有 Python 实现已用显式模型/端点请求同一兼容服务。直接迁移可去除应用对具体模型模块的依赖；不引入单实现工厂，不声称支持非兼容协议及所有提供商特性。离线和真实验证见 [Day 9](../history/day9.md)。
+
+## D13 删除旧模型入口及连接别名，要求显式配置
+
+- **决定**：按用户在 15:31 的明确要求，先提交 D12 实现（dc67532），再删除 deepseek.py、DEEPSEEK_* 连接别名和硬编码 DeepSeek 默认端点/模型。D12 的兼容策略被本决定取代，历史记录保留。
+- **接口**：Config 构造及 from_env 均明确提供 api_key、base_url、model；from_env 仅接受 AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL，缺少项启动时报错。通用流和工具循环不改。
+- **迁移**：测试显式传测试端点/模型；示例配置三项留空。用户本地 .env 已有完整通用配置，值保持不变，只移除重复旧项。新改动另交审核，不自动提交或 push。真实及离线验证见 Day 9。

@@ -84,7 +84,7 @@ async def test_switch_does_not_bypass_protected_state(tmp_path, reason):
     state = store.load(sid)
     state.stop_reason = reason
     store.append_step(sid, state)
-    config = Config(api_key='unused', model='a', fallback_models=('b',))
+    config = Config(base_url="http://127.0.0.1:1", api_key='unused', model='a', fallback_models=('b',))
     with pytest.raises(ValueError, match='禁止切换'):
         await switch_model(sid, 'b', config, store=store)
     assert store.selected_model(sid) is None and store.load(sid) == state
@@ -139,7 +139,7 @@ def test_metrics_roundtrip_and_fork(tmp_path, store_type):
 async def test_toolbar_chinese_multiline_narrow_input():
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         prompt = new_prompt()
-        status = ChatStatus(Config(api_key='unused', model='测试模型', workspace='D:/中文目录'))
+        status = ChatStatus(Config(base_url="http://127.0.0.1:1", api_key='unused', model='测试模型', workspace='D:/中文目录'))
         prompt.bottom_toolbar = lambda: status.text(30)
         assert all(get_cwidth(line) <= 30 for line in status.text(30).splitlines())
         pipe.send_text('中文\n第二行\r')

@@ -66,7 +66,7 @@ def test_invalid_name_does_not_write(tmp_path, name):
 
 def test_name_and_filtered_listing_are_offline(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_API_KEY", raising=False)
     store = SessionStore(tmp_path / "sessions")
     sid = completed(store, tmp_path)
     other = completed(store, tmp_path / "other")
@@ -80,7 +80,7 @@ def test_name_and_filtered_listing_are_offline(tmp_path, monkeypatch):
 
 
 async def test_chat_selects_recent_and_can_name_and_switch(tmp_path, monkeypatch, capsys):
-    config = Config(api_key="unused", session_dir=str(tmp_path / "sessions"), workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", session_dir=str(tmp_path / "sessions"), workspace=str(tmp_path))
     store = SessionStore(config.session_dir)
     sid = completed(store, tmp_path)
     other = completed(store, tmp_path / "other")
@@ -103,7 +103,7 @@ async def test_chat_selects_recent_and_can_name_and_switch(tmp_path, monkeypatch
 
 
 async def test_recent_incomplete_session_requires_resume(tmp_path):
-    config = Config(api_key="unused", session_dir=str(tmp_path / "sessions"), workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", session_dir=str(tmp_path / "sessions"), workspace=str(tmp_path))
     store = SessionStore(config.session_dir)
     store.new_session("未完成", workspace=tmp_path)
     with pytest.raises(ValueError, match="resume"):

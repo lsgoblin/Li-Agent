@@ -47,7 +47,9 @@ def test_memory_store_reuses_session_operations_without_creating_logs(tmp_path):
 
 def test_temporary_run_uses_normal_cli_without_persistent_session(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "unused")
+    monkeypatch.setenv("AGENT_API_KEY", "unused")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "8001")
     result = CliRunner().invoke(cli_app, ["run", "任务", "--temporary"])
@@ -58,7 +60,7 @@ def test_temporary_run_uses_normal_cli_without_persistent_session(tmp_path, monk
 
 async def test_steering_pauses_before_request_and_keeps_budget_on_append(tmp_path, monkeypatch):
     store = SessionStore(tmp_path / "sessions")
-    config = Config(api_key="unused", workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path))
     state = await app.run_task("原任务", config, store=store, has_steering=lambda: True)
     assert state.stop_reason == "steered" and state.step == 0 and not state.finished
     saved = []
@@ -85,7 +87,7 @@ async def test_steering_does_not_bypass_protected_states(tmp_path, reason):
     store.append_step(sid, state)
     before = store.load(sid)
     with pytest.raises(ValueError):
-        await app.submit_turn(sid, "新方向", Config(api_key="unused"), store=store, steering=True)
+        await app.submit_turn(sid, "新方向", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store, steering=True)
     assert store.load(sid) == before
 
 
@@ -105,7 +107,7 @@ async def test_cancel_after_user_save_acknowledges_exactly_once(tmp_path, monkey
 
     monkeypatch.setattr(app, "_disk", delayed)
     task = asyncio.create_task(app.submit_turn(
-        sid, "排队要求", Config(api_key="unused"), store=store,
+        sid, "排队要求", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store,
         on_user_saved=lambda: acknowledged.append(True),
     ))
     await asyncio.wait_for(written.wait(), 5)
@@ -129,7 +131,7 @@ async def test_failed_user_save_keeps_queued_input(tmp_path, monkeypatch):
 
     monkeypatch.setattr(store, "append_step", fail)
     with pytest.raises(OSError):
-        await app.submit_turn(sid, inputs.followups[0], Config(api_key="unused"),
+        await app.submit_turn(sid, inputs.followups[0], Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"),
                               store=store, on_user_saved=inputs.followups.popleft)
     assert list(inputs.followups) == ["保留这项工作"]
     assert store.load(sid) == original
@@ -150,7 +152,7 @@ async def test_write_error_after_complete_record_does_not_duplicate_queue(tmp_pa
 
     monkeypatch.setattr(store, "append_step", fail_after_save)
     with pytest.raises(OSError):
-        await app.submit_turn(sid, inputs.followups[0], Config(api_key="unused"),
+        await app.submit_turn(sid, inputs.followups[0], Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"),
                               store=store, on_user_saved=inputs.followups.popleft)
     assert not inputs.followups
     assert store.load(sid).messages[-1]["content"] == "已完整保存的要求"

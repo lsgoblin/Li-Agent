@@ -85,7 +85,9 @@ def test_invalid_import_publishes_nothing(tmp_path, damage):
 
 async def test_import_cli_and_chat_are_offline_and_redact_credentials(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "inherited-secret")
+    monkeypatch.setenv("AGENT_API_KEY", "inherited-secret")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     _, _, path = archive(tmp_path)
     content = path.read_text(encoding="utf-8").replace("已完成", "已完成 inherited-secret sk-example123")
     path.write_text(content, encoding="utf-8")
@@ -101,7 +103,7 @@ async def test_import_cli_and_chat_are_offline_and_redact_credentials(tmp_path, 
             return next(messages)
 
     monkeypatch.setattr(chat_cli, "new_prompt", Input)
-    config = Config(api_key="unused", session_dir=str(destination.root), workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", session_dir=str(destination.root), workspace=str(tmp_path))
     await chat_cli.chat(config)
     assert len(destination.list_sessions()) == 2
     assert "尚未提交任务" in capsys.readouterr().out

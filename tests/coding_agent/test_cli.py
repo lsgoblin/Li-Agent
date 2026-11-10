@@ -15,7 +15,9 @@ def test_run_command_passes_workspace_and_reports_result(
     monkeypatch, tmp_path, finished, exit_code, stream_option
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
 
     async def fake_run_task(task, config, *, on_event=None):
         assert task == "修复测试"
@@ -48,16 +50,18 @@ def test_run_command_executes_real_task(api_config, tmp_path) -> None:
 
 def test_run_command_reports_missing_key(monkeypatch, tmp_path) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_API_KEY", raising=False)
     result = runner.invoke(cli.app, ["run", "修复测试"])
     assert result.exit_code == 2
-    assert "缺少 DEEPSEEK_API_KEY" in result.output
+    assert "缺少 AGENT_API_KEY" in result.output
 
 
 @pytest.mark.parametrize("budget", ["not-an-integer", "8000"])
 def test_run_command_reports_invalid_context_config(monkeypatch, tmp_path, budget):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", budget)
     monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
     monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")

@@ -72,7 +72,7 @@ async def test_navigation_reopens_imports_and_blocks_automatic_execution(tmp_pat
     store = SessionStore(tmp_path / "sessions")
     sid, _, _ = history(store, tmp_path)
     child = store.fork(sid, node=3)
-    config = Config(api_key="unused", workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path))
     cli.check_open(store, child)
     with pytest.raises(ValueError, match="不能 resume"):
         await app.resume_task(child, config, store=store)
@@ -115,7 +115,7 @@ async def test_offline_node_cli_and_chat(tmp_path, monkeypatch, capsys):
             return next(commands)
 
     monkeypatch.setattr(cli, "new_prompt", Input)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     await cli.chat(config, session_id=sid)
     children = [s for s in store.list_sessions() if s != sid]
     assert len(children) == 2 and all(store.navigation_pending(s) for s in children)

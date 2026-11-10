@@ -14,7 +14,7 @@ from coding_agent.core.session import SessionStore
 
 async def test_initial_overflow_is_persisted_with_workspace(tmp_path):
     store = SessionStore(tmp_path / "sessions")
-    config = Config(api_key="unused", workspace=str(tmp_path), context_token_budget=8001)
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), context_token_budget=8001)
     state = await run_task("task", config, store=store)
     assert state.step == 0 and state.stop_reason == "context_overflow"
     assert asdict(store.load(state.session_id)) == asdict(state)
@@ -32,7 +32,7 @@ async def test_completed_resume_preserves_summary_cost_and_jsonl(tmp_path):
     store.append_step(sid, saved)
     path = store.root / f"{sid}.jsonl"
     original = path.read_bytes()
-    state = await resume_task(sid, Config(api_key="unused", base_url="http://127.0.0.1:1"), store=store)
+    state = await resume_task(sid, Config(model="test-model", api_key="unused", base_url="http://127.0.0.1:1"), store=store)
     assert state == saved
     assert path.read_bytes() == original
 
@@ -41,7 +41,7 @@ async def test_legacy_unbound_session_cannot_resume_implicitly(tmp_path):
     store = SessionStore(tmp_path)
     sid = store.new_session("task")
     with pytest.raises(ValueError, match="工作区绑定"):
-        await resume_task(sid, Config(api_key="unused"), store=store)
+        await resume_task(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
 
 
 async def test_cancel_waits_for_an_inflight_disk_write_before_releasing_lock(tmp_path):
@@ -57,7 +57,7 @@ async def test_cancel_waits_for_an_inflight_disk_write_before_releasing_lock(tmp
 
     store = SlowStore(tmp_path / "sessions")
     running = asyncio.create_task(run_task(
-        "task", Config(api_key="unused", workspace=str(tmp_path), context_token_budget=8001), store=store,
+        "task", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), context_token_budget=8001), store=store,
     ))
     try:
         assert await asyncio.to_thread(started.wait, 5)

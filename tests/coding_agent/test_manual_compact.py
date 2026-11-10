@@ -29,7 +29,7 @@ async def test_manual_compaction_saves_only_summary_and_reported_usage(tmp_path,
     store = SessionStore(tmp_path / "sessions")
     sid = session(store, tmp_path)
     before = store.load(sid)
-    config = Config(api_key="unused", session_dir=str(store.root), use_summary=False)
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", session_dir=str(store.root), use_summary=False)
 
     async def summarize(messages, policy, *, stream, focus):
         assert focus == "保留接口名称"
@@ -63,7 +63,7 @@ async def test_failed_summary_keeps_previous_history_and_usage(tmp_path, monkeyp
         return SummaryResult(error="model_length", usage=Usage(prompt_tokens=10, completion_tokens=3))
 
     monkeypatch.setattr("coding_agent.core.context.summarize", summarize)
-    result = await app.compact_session(sid, Config(api_key="unused"), store=store)
+    result = await app.compact_session(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert result.summary == before.summary
     assert result.summary_until == before.summary_until
     assert result.messages == before.messages
@@ -82,7 +82,7 @@ async def test_cancelled_compaction_keeps_saved_state_and_unlocks(tmp_path, monk
         await asyncio.Event().wait()
 
     monkeypatch.setattr("coding_agent.core.context.summarize", summarize)
-    task = asyncio.create_task(app.compact_session(sid, Config(api_key="unused"), store=store))
+    task = asyncio.create_task(app.compact_session(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store))
     await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -99,7 +99,7 @@ async def test_compaction_refuses_protected_stop_reasons(tmp_path, reason):
     state.stop_reason = reason
     store.append_step(sid, state)
     with pytest.raises(ValueError, match="禁止压缩"):
-        await app.compact_session(sid, Config(api_key="unused"), store=store)
+        await app.compact_session(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
 
 
 async def test_live_manual_summary_can_continue_with_saved_context(api_config, tmp_path):

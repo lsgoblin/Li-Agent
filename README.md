@@ -1,8 +1,8 @@
 # coding-agent
 
-自研终端 coding agent。Python 3.12+ + DeepSeek，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
+自研终端 coding agent。Python 3.12+ + OpenAI Chat Completions 兼容接口，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
-已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、write、bash 工具和路径、命令安全检查。DeepSeek 流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 支持实时正文与工具状态，chat 支持持续对话及绑定具体 Bash 请求的人工审批。
+已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、write、bash 工具和路径、命令安全检查。兼容接口的流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 支持实时正文与工具状态，chat 支持持续对话及绑定具体 Bash 请求的人工审批。
 
 read、edit、write 的目标路径受工作区检查。write 接受完整 UTF-8 文本，创建缺失的父目录或原子替换已有文件。局部替换使用 edit。bash 使用 Bash 语法，以工作区作为初始目录，执行前进行命令规则检查。当前机制不构成文件系统沙箱。需要审批的命令返回 requires_approval，尚未执行；用 /approval 或 approval ID 查看，再显式决定。DENY 规则不能被批准覆盖。
 
@@ -26,7 +26,7 @@ coding_agent -> agent_core -> agent_ai
 
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
-| `src/agent_ai/openai_compatible.py`、`types.py`（`deepseek.py` 为旧入口） | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
+| `src/agent_ai/openai_compatible.py`、`types.py` | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
 | `src/agent_core/loop.py`、`state.py` | 通用主循环、终止条件、无进展检测与状态 | 必须自己写 |
 | `src/agent_core/tools.py` | 通用工具类型与注册表 | 必须自己写 |
 | `src/coding_agent/app.py` | 组装模型、工具与运行时，后续接入会话等应用能力 | 必须自己写 |
@@ -53,7 +53,7 @@ coding_agent -> agent_core -> agent_ai
 面向使用者的完整操作说明见 [产品说明书](docs/product/manual.md)，包含安装配置、日常操作、命令速查和排障。
 
 ```bash
-cp .env.example .env        # 填 DEEPSEEK_API_KEY
+cp .env.example .env        # 填 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL
 uv sync --extra dev
 uv run python -m coding_agent run "把 tests 里失败的用例修好"
 # 也可以使用安装后的命令：
@@ -142,7 +142,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 
 加 `--summary` 会请求真实模型。消息选择的摘要从该条用户原文开始，到分叉时源分支末尾；轮次选择从该轮末尾之后开始，不重复总结共同前缀。分支来源以零起点、左闭右开的消息范围显示，并校验源历史的冻结前缀。来源丢失或改变、请求或候选摘要超预算时明确失败，不自动截断来源或扩大预算。失败不妨碍打开分支，已报告的摘要用量累计到目标分支，源会话不变；默认从末尾分叉通常没有新增历史可摘要。跨会话的任意分支切换摘要仍待消息节点导航阶段交付。
 
-导出命令在无 API key 时也可使用。HTML 包含正文、工具调用与结果、摘要和未决工具提示；JSONL 保留完整有效日志字段，包括 reasoning_content。输出过滤当前环境和 .env 中的 DEEPSEEK_API_KEY，以及 sk- 形式字符串。导出到已存在的目录中，文件后缀须为 .html 或 .jsonl，目标应位于会话存储目录之外。已有目标文件会保留。文件采用同目录临时文件和硬链接发布，输出目录须支持硬链接。可以先打开导出的 HTML 核对内容再分享。
+导出命令在无 API key 时也可使用。HTML 包含正文、工具调用与结果、摘要和未决工具提示；JSONL 保留完整有效日志字段，包括 reasoning_content。输出过滤当前环境和 .env 中的 AGENT_API_KEY，以及 sk- 形式字符串。导出到已存在的目录中，文件后缀须为 .html 或 .jsonl，目标应位于会话存储目录之外。已有目标文件会保留。文件采用同目录临时文件和硬链接发布，输出目录须支持硬链接。可以先打开导出的 HTML 核对内容再分享。
 
 导入接受本项目格式的完整 UTF-8 JSONL，兼容格式版本 1 和 2，上限为 32 MiB。导入会验证快照递增、消息与工具配对和摘要边界，过滤已知凭据，使用新 ID 保存并记录来源 ID。原有停止原因和未决状态继续受恢复规则约束。默认保留日志中的工作区；`--workspace` 可显式更新路径绑定，项目文件需已存在于目标目录。导入命令可离线使用。
 
@@ -151,7 +151,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 环境变量优先于启动目录的 `.env`。若终端继承的旧密钥影响了中转站配置，可在 PowerShell 中清除该变量，让应用读取 `.env`。当前中转站 `agi.tongji.edu.cn` 在 Windows 系统代理下曾返回访问拒绝，以下启动方式已通过连通性检查。
 
 ```powershell
-Remove-Item Env:\DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
+Remove-Item Env:\AGENT_API_KEY -ErrorAction SilentlyContinue
 $env:NO_PROXY = "agi.tongji.edu.cn"
 uv run coding-agent chat
 ```
@@ -182,7 +182,7 @@ stdout 和 stderr 分别优先按 UTF-8 解码。Windows 默认使用系统 OEM 
 
 `.env` 支持 `AGENT_CONTEXT_TOKEN_BUDGET`（默认 40000）、`AGENT_MAX_OUTPUT_TOKENS`（4000）和 `AGENT_CONTEXT_SAFETY_MARGIN`（4000）。有效输入预算为总预算减去输出上限与安全余量，默认 32000；输入计数使用 UTF-8 字节数加封装余量粗估。该值是开发预算，不是模型窗口或精确 token 数，预算校准与 tokenizer 留待后期。输出上限通过 API 的 `max_tokens` 参数执行；配置不合法时 CLI 返回 2，达到生成上限时运行以 `model_length` 停止。
 
-`tests/ai/test_openai_compatible.py` 使用已配置的真实兼容接口，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `AGENT_API_KEY`（兼容旧 `DEEPSEEK_API_KEY`）时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
+`tests/ai/test_openai_compatible.py` 使用已配置的真实兼容接口，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `AGENT_API_KEY` 时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
 
 ## 评测
 
@@ -222,4 +222,4 @@ IDE 插件、多模型路由、RAG 知识库、Web UI、并行子 agent（有余
 
 11-10 本地交付：已配置模型显式切换、403 边界与真实续跑、缓存/执行指标及 CLI 底栏，已验收并获审核；见 [Day 9](docs/history/day9.md)与[使用说明](docs/product/manual.md#12-403-后切换模型与运行指标11-10-本地交付)。
 
-通用接口：使用 `AGENT_API_KEY`、`AGENT_BASE_URL`、`AGENT_MODEL` 指定 Chat Completions 兼容服务；旧 `DEEPSEEK_*` 配置继续支持。通用模块显式接收端点/模型，应用保留原默认值；见[配置说明](docs/product/manual.md#3-配置参考)。
+通用接口：使用 `AGENT_API_KEY`、`AGENT_BASE_URL`、`AGENT_MODEL` 指定 Chat Completions 兼容服务。三项均为必填，无默认端点/模型；旧配置名和旧模块已移除；见[配置说明](docs/product/manual.md#3-配置参考)。

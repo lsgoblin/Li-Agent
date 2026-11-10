@@ -15,7 +15,7 @@ from evals import runner
 
 def offline_config():
     # 保护内容超预算，真实应用在发请求前返回 context_overflow。
-    return Config(api_key="unused", base_url="http://127.0.0.1:1", context_token_budget=8001)
+    return Config(model="test-model", api_key="unused", base_url="http://127.0.0.1:1", context_token_budget=8001)
 
 
 def test_load_tasks_and_reject_invalid_definitions(tmp_path):
@@ -80,7 +80,7 @@ async def test_verification_timeout_is_retained(tmp_path):
 
 
 async def test_unreachable_model_is_counted_without_exposing_key(tmp_path):
-    config = Config(api_key="sk-eval-secret", base_url="http://127.0.0.1:1")
+    config = Config(model="test-model", api_key="sk-eval-secret", base_url="http://127.0.0.1:1")
     result = await runner.run_task(runner.load_tasks()[0], config, output_dir=tmp_path)
     assert not result.passed and result.steps == 1
     assert result.failure_kind.startswith("model_error:")

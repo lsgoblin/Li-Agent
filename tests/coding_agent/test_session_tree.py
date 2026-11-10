@@ -61,7 +61,7 @@ def test_tree_handles_missing_sources_cycles_and_literal_labels(monkeypatch):
 
 async def test_tree_cli_and_chat_use_workspace_filter_and_preserve_logs(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_API_KEY", raising=False)
     store = SessionStore(tmp_path / "sessions")
     source = completed(store, tmp_path)
     child = store.fork(source)
@@ -77,7 +77,7 @@ async def test_tree_cli_and_chat_use_workspace_filter_and_preserve_logs(tmp_path
             return next(messages)
 
     monkeypatch.setattr(chat_cli, "new_prompt", Input)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     await chat_cli.chat(config, session_id=child)
     text = capsys.readouterr().out
     assert f"* {child}" in text and f"已打开会话 {source}" in text

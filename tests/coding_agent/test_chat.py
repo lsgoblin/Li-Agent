@@ -44,7 +44,7 @@ def test_chat_needs_terminal():
 
 
 async def test_new_session_and_refused_open_leave_history_intact(monkeypatch, tmp_path, capsys):
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(tmp_path / "sessions"),
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(tmp_path / "sessions"),
                     context_token_budget=8001)
     store = SessionStore(config.session_dir)
     pending = store.new_session("旧任务", workspace=tmp_path)

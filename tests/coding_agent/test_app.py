@@ -66,7 +66,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
 
 
 async def test_app_stops_an_oversized_initial_request_without_model_call(tmp_path):
-    config = Config(
+    config = Config(model="test-model",
         api_key="unused", base_url="http://127.0.0.1:1",
         context_token_budget=8001,
         workspace=str(tmp_path),

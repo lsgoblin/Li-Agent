@@ -33,7 +33,7 @@ async def test_overflow_events_and_async_listener_are_persisted(tmp_path):
         if event.kind == "run_end":
             saved_at_end.append(store.load(event.session_id).stop_reason)
 
-    state = await run_task("task", Config(api_key="unused", workspace=str(tmp_path),
+    state = await run_task("task", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path),
                                         context_token_budget=8001), store=store, on_event=observe)
     assert [e.kind for e in events] == ["run_start", "error", "run_end"]
     assert_envelope(events)
@@ -50,7 +50,7 @@ async def test_broken_observer_is_disabled_and_cannot_block_storage(tmp_path, ca
         raise RuntimeError("private credential-like details")
 
     store = SessionStore(tmp_path / "sessions")
-    state = await run_task("task", Config(api_key="unused", workspace=str(tmp_path),
+    state = await run_task("task", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path),
                                         context_token_budget=8001), store=store, on_event=broken)
     assert len(calls) == 1
     assert store.load(state.session_id) == state
@@ -116,7 +116,7 @@ async def test_completed_resume_and_submit_forward_events(tmp_path):
     completed.finished, completed.stop_reason = True, "done"
     store.append_step(sid, completed)
     original = (store.root / f"{sid}.jsonl").read_bytes()
-    config = Config(api_key="unused", context_token_budget=8001)
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", context_token_budget=8001)
     events = []
     assert await resume_task(sid, config, store=store, on_event=events.append) == completed
     assert [e.kind for e in events] == ["run_start", "run_end"]

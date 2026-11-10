@@ -146,4 +146,4 @@ CLI 安装、升级、版本显示和跨平台启动在产品发布时一并验�
 - `packages/coding-agent/docs/settings.md`、`security.md`、`skills.md`、`extensions.md`、`packages.md`：配置和扩展。
 - `packages/coding-agent/docs/rpc.md`、`sdk.md`、`json.md` 与 `packages/ai/`：集成接口、模型和认证。
 
-11-10 接口整理（本地验证通过、待审核）：MOD-02 当前兼容接口实现位于 `agent_ai/openai_compatible.py`，由应用显式传端点和模型；CTX-03 支持 AGENT_* 连接配置及 DEEPSEEK_* 旧名。此项不改变功能总数和父级状态，不视为 MOD-02.2 全提供商差异已经完成。
+11-10 接口整理：MOD-02 的兼容接口实现位于 `agent_ai/openai_compatible.py`，通用化已提交 dc67532；CTX-03 当前只读取必填 AGENT_* 三项连接配置，移除旧入口/别名和默认值的改动已获审核。此项不改变功能总数和父级状态，不视为 MOD-02.2 全提供商差异已经完成。

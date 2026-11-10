@@ -126,7 +126,7 @@ def test_fork_id_collision_preserves_existing_session(tmp_path, monkeypatch):
 
 async def test_fork_cli_and_chat_are_offline(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_API_KEY", raising=False)
     store = SessionStore(tmp_path / "sessions")
     source = completed(store, tmp_path)
     result = CliRunner().invoke(app, ["fork", source, "--sessions-dir", str(store.root)])
@@ -141,7 +141,7 @@ async def test_fork_cli_and_chat_are_offline(tmp_path, monkeypatch):
             return next(messages)
 
     monkeypatch.setattr(chat_cli, "new_prompt", Input)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     await chat_cli.chat(config, session_id=child)
     [grandchild] = [sid for sid in store.list_sessions() if sid not in (source, child)]
     assert store.describe(grandchild)["parent_session_id"] == child
@@ -181,7 +181,7 @@ def test_invalid_history_selection_creates_no_branch(tmp_path, turn):
 
 async def test_history_cli_and_chat_select_completed_turn(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("AGENT_API_KEY", raising=False)
     store = SessionStore(tmp_path / "sessions")
     source = completed(store, tmp_path)
     runner = CliRunner()
@@ -199,7 +199,7 @@ async def test_history_cli_and_chat_select_completed_turn(tmp_path, monkeypatch,
             return next(messages)
 
     monkeypatch.setattr(chat_cli, "new_prompt", Input)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     await chat_cli.chat(config, session_id=source)
     [other] = [sid for sid in store.list_sessions() if sid not in (source, child)]
     assert store.describe(other)["parent_turn"] == 1

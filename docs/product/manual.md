@@ -65,13 +65,13 @@ uv run coding-agent chat --session SESSION_ID
 
 ## 3. 配置参考
 
-同名环境变量优先于启动目录的 `.env`。模型连接优先读取通用 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，未设置时才读取对应 `DEEPSEEK_*` 旧名；跨别名时通用名优先（包括 `.env` 的通用名与进程的旧名同时存在），请避免两组混填。通用 key 显式为空会报错，不回退到旧 key。工作区、会话目录和步数等 CLI 参数只覆盖对应入口支持的选项。用户级及项目级设置文件的完整优先级机制尚未实现。
+同名环境变量优先于启动目录的 `.env`。模型连接只读取 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，三项均必填，缺失或空白时会列出缺少的配置项并停止启动。工作区、会话目录和步数等 CLI 参数只覆盖对应入口支持的选项。用户级及项目级设置文件的完整优先级机制尚未实现。
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
-| `AGENT_API_KEY`（旧名 `DEEPSEEK_API_KEY`） | 必填 | 模型服务凭据，导出同时过滤新旧来源 |
-| `AGENT_BASE_URL`（旧名 `DEEPSEEK_BASE_URL`） | `https://api.deepseek.com` | OpenAI Chat Completions 兼容接口地址，按服务实际要求填写 |
-| `AGENT_MODEL`（旧名 `DEEPSEEK_MODEL`） | `deepseek-flash` | 模型 ID，需核对账号可用名称 |
+| `AGENT_API_KEY` | 必填 | 模型服务凭据，导出过滤环境与 .env 两个来源 |
+| `AGENT_BASE_URL` | 必填，无默认值 | OpenAI Chat Completions 兼容接口地址，按服务实际要求填写 |
+| `AGENT_MODEL` | 必填，无默认值 | 模型 ID，需核对账号可用名称 |
 | `AGENT_FALLBACK_MODELS` | 空 | 同一端点/凭据下允许切换的模型，逗号分隔；不会自动回退 |
 | `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
 | `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
@@ -367,13 +367,23 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 本项目曾遇到旧环境密钥覆盖 `.env`，以及 Windows 系统代理使 `agi.tongji.edu.cn` 请求被拒绝。**仅当你也使用该中转站，且已核实相同问题时**，可在当前 PowerShell 进程中尝试：
 
 ```powershell
-Remove-Item Env:\DEEPSEEK_API_KEY -ErrorAction SilentlyContinue
+Remove-Item Env:\AGENT_API_KEY -ErrorAction SilentlyContinue
 $env:NO_PROXY = 'agi.tongji.edu.cn'
 $env:PYTHONIOENCODING = 'utf-8'
 uv run coding-agent chat --workspace D:/test/agent-playground
 ```
 
 这会让应用重新从 `.env` 读取密钥，并让该主机绕过代理；不修改全局代理设置。其他服务请按实际网络要求配置，不直接照抄中转站名称。
+
+2026-11-10 已再次对比核实：同一模型、密钥和请求，继承 Windows 系统代理返回 HTTP 403（“当前网络环境不支持”），直连返回 200。即使没有 HTTP_PROXY/HTTPS_PROXY 环境变量，默认客户端仍可能读取 Windows 系统代理。
+
+对已确认需要直连的目标，可把主机加入启动目录 `.env` 的标准变量（有其他主机时保留并用逗号追加）：
+
+```dotenv
+NO_PROXY=agi.tongji.edu.cn
+```
+
+只写主机，不写协议或 `/v1`；更换端点后按实际主机调整。保存后退出并重新启动 chat，启动时会加载 `.env`，让该主机绕过代理；其他目标仍按代理配置连接。同名进程环境变量优先于 `.env`，如终端已设置 NO_PROXY，也要核对其值。此次排障已修复本地 `.env`，没有关闭系统代理或更改密钥，也不在 403 后自动更换网络重复请求。其他 403 仍需按账号权限、服务策略和网络逐项判断。
 
 ## 11. 安全边界与当前限制
 
@@ -404,4 +414,4 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 11-10 当前端点实际返回了 `cached_tokens=0`；`cache_write_tokens` 未报告，`created_cache_tokens` 扩展字段语义未核实，写入仍显示未知。尚未验证真实正缓存命中或真实中转站 403。详见 [本次阶段记录](../history/day9.md)。
 
 
-通用接口迁移保留当前 `.env` 与启动命令，无需修改旧配置。新配置建议使用上述 AGENT_* 三项；应用默认端点/模型保持兼容原值。`deepseek.py` 只是旧导入入口，实际请求均由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。其他非兼容协议、提供商特殊参数仍需单独适配和验收。
+模型请求统一由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。旧模块及旧配置名已删除。请在启动目录的 `.env` 中填写 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，然后重启；若已填写这三项，无需改动它们的值。其他非兼容协议、提供商特殊参数仍需单独适配和验收。

@@ -37,7 +37,7 @@ def paused(store, workspace, command="printf approved > approved.txt # rm", *, m
 async def test_explicit_approval_executes_one_bound_command_and_keeps_budget(tmp_path, monkeypatch, store_type):
     store = store_type(tmp_path / "sessions")
     sid = paused(store, tmp_path)
-    config = Config(api_key="unused", workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path))
     details = await app.approval_details(sid, config, store=store)
     assert not (tmp_path / "approved.txt").exists()
 
@@ -73,7 +73,7 @@ async def test_reject_and_cancel_never_start_command(tmp_path, monkeypatch, choi
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
     before = store.load(sid)
-    config = Config(api_key="unused")
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused")
     details = await app.approval_details(sid, config, store=store)
 
     async def inspect(task, config, store, initial, **kwargs):
@@ -92,7 +92,7 @@ async def test_reject_and_cancel_never_start_command(tmp_path, monkeypatch, choi
 async def test_wrong_or_changed_token_preserves_pause(tmp_path):
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
-    config = Config(api_key="unused")
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused")
     details = await app.approval_details(sid, config, store=store)
     before = (store.root / f"{sid}.jsonl").read_bytes()
     with pytest.raises(ValueError):
@@ -109,7 +109,7 @@ async def test_deny_and_legacy_unmarked_requests_cannot_be_approved(tmp_path, co
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path, command, marked=marked)
     with pytest.raises(ValueError):
-        await app.approval_details(sid, Config(api_key="unused"), store=store)
+        await app.approval_details(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert "approved_command" not in BASH.parameters["properties"]
     result = await execute("echo safe # rm", workspace_root=str(tmp_path), approved_command=("different", str(tmp_path)))
     assert result.meta.get("requires_approval")
@@ -119,7 +119,7 @@ async def test_cancel_running_approved_process_remains_uncertain(tmp_path):
     (tmp_path / "job.py").write_text("from pathlib import Path\nimport time\nPath('started').touch()\ntime.sleep(10)\nPath('late').touch()\n", encoding="utf-8")
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path, "python job.py # rm")
-    config = Config(api_key="unused")
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused")
     details = await app.approval_details(sid, config, store=store)
     task = asyncio.create_task(app.decide_approval(sid, details["token"], "approve", config, store=store))
     async with asyncio.timeout(8):
@@ -137,7 +137,7 @@ async def test_cancel_running_approved_process_remains_uncertain(tmp_path):
 async def test_failed_approval_journal_prevents_execution(tmp_path, monkeypatch):
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
-    config = Config(api_key="unused")
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused")
     token = (await app.approval_details(sid, config, store=store))["token"]
 
     def fail(*args):
@@ -153,7 +153,7 @@ async def test_failed_approval_journal_prevents_execution(tmp_path, monkeypatch)
 async def test_result_save_failure_never_reexecutes_command(tmp_path, monkeypatch):
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
-    config = Config(api_key="unused")
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused")
     token = (await app.approval_details(sid, config, store=store))["token"]
 
     def fail(*args):
@@ -173,10 +173,12 @@ async def test_cli_and_chat_only_act_on_explicit_token(tmp_path, monkeypatch, ca
     from coding_agent.cli import chat as cli
     from coding_agent.cli.main import app as cli_app
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "unused")
+    monkeypatch.setenv("AGENT_API_KEY", "unused")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
-    config = Config(api_key="unused", session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", session_dir=str(store.root))
     token = (await app.approval_details(sid, config, store=store))["token"]
     shown = await asyncio.to_thread(CliRunner().invoke, cli_app, ["approval", sid, "--sessions-dir", str(store.root)])
     assert shown.exit_code == 0 and token in shown.output

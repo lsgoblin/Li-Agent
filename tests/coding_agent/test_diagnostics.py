@@ -115,16 +115,18 @@ def test_stop_recommendation_never_bypasses_state(tmp_path, reason):
 
 def test_diagnose_is_offline_redacts_secrets_and_distinguishes_configuration(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-private-token")
+    monkeypatch.setenv("AGENT_API_KEY", "local-private-token")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     store = SessionStore(tmp_path / "sessions")
     sid = store.new_session("private-task", workspace=tmp_path)
     store.set_name(sid, "name local-private-token sk-example-token")
     info = store.diagnostics(sid)
-    render_diagnostics(info, config=Config(api_key="local-private-token", model="configured-model"))
+    render_diagnostics(info, config=Config(base_url="http://127.0.0.1:1", api_key="local-private-token", model="configured-model"))
     output = capsys.readouterr().out
     assert "unknown" in output and "configured-model" in output
     assert "local-private-token" not in output and "sk-example-token" not in output
-    monkeypatch.delenv("DEEPSEEK_API_KEY")
+    monkeypatch.delenv("AGENT_API_KEY")
     result = CliRunner().invoke(cli_app, ["diagnose", sid, "--sessions-dir", str(store.root)])
     assert result.exit_code == 0 and "unknown" in result.output
     assert "private-task" not in result.output
@@ -132,7 +134,9 @@ def test_diagnose_is_offline_redacts_secrets_and_distinguishes_configuration(tmp
 
 def test_show_redacts_legacy_body_and_summary_without_changing_storage(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "local-private-token")
+    monkeypatch.setenv("AGENT_API_KEY", "local-private-token")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
     store = SessionStore(tmp_path / "sessions")
     sid = store.new_session("task", workspace=tmp_path)
     state = store.load(sid)
@@ -162,7 +166,7 @@ async def test_failed_diagnostic_write_prevents_model_request(tmp_path, monkeypa
 
     monkeypatch.setattr(store, "record_request", fail)
     monkeypatch.setattr(app, "stream_chat", forbidden_stream)
-    state = await app.run_task("task", Config(api_key="unused", workspace=str(tmp_path)), store=store)
+    state = await app.run_task("task", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path)), store=store)
     assert state.stop_reason == "model_error:OSError" and not requested
 
 

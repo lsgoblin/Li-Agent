@@ -77,7 +77,7 @@ async def test_unfinished_session_cannot_submit_turn(tmp_path, reason):
     path = store.root / f"{sid}.jsonl"
     original = path.read_bytes()
     with pytest.raises(ValueError, match="正常完成"):
-        await submit_turn(sid, "second", Config(api_key="unused"), store=store)
+        await submit_turn(sid, "second", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert path.read_bytes() == original
 
 
@@ -106,7 +106,7 @@ async def test_submit_respects_lock_and_pending_tools(tmp_path):
     sid = first.session_id
     with store.claim(sid):
         with pytest.raises(RuntimeError, match="另一个进程"):
-            await submit_turn(sid, "second", Config(api_key="unused"), store=store)
+            await submit_turn(sid, "second", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     second = first.next_turn("second")
     store.append_step(sid, second)
     second.step += 1
@@ -115,7 +115,7 @@ async def test_submit_respects_lock_and_pending_tools(tmp_path):
     ]})
     store.begin_tools(sid, second)
     with pytest.raises(UncertainSessionError):
-        await submit_turn(sid, "third", Config(api_key="unused"), store=store)
+        await submit_turn(sid, "third", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
 
 
 async def test_new_request_is_saved_before_execution(tmp_path, monkeypatch):
@@ -132,6 +132,6 @@ async def test_new_request_is_saved_before_execution(tmp_path, monkeypatch):
 
     monkeypatch.setattr(app, "_execute", failing_execute)
     with pytest.raises(OSError, match="pre-request"):
-        await submit_turn(first.session_id, "second", Config(api_key="unused", workspace="missing"), store=store)
+        await submit_turn(first.session_id, "second", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace="missing"), store=store)
     with store.claim(first.session_id):
         assert store.load(first.session_id).turn_start_step == 4

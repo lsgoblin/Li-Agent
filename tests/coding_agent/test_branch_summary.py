@@ -64,7 +64,7 @@ async def test_cancel_records_known_usage_and_keeps_draft(tmp_path, monkeypatch)
 
     monkeypatch.setattr(app, "summarize", cancelled)
     with pytest.raises(asyncio.CancelledError):
-        await app.summarize_branch(child, Config(api_key="unused"), store=store)
+        await app.summarize_branch(child, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert store.draft_prompt(child) == "方向调整\n保留中文"
     assert store.load(child).tokens_in == before.tokens_in + 8
     assert store.branch_info(child)["result"]["error"] == "cancelled"
@@ -96,13 +96,13 @@ async def test_no_suffix_and_source_changes_are_explicit_failures(tmp_path):
     store = SessionStore(tmp_path / "sessions")
     sid, _, _ = history(store, tmp_path)
     child = store.fork(sid, summary=True)
-    result = await app.summarize_branch(child, Config(api_key="unused"), store=store)
+    result = await app.summarize_branch(child, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert result["error"] == "no_new_history" and result["usage_known"]
     child = store.fork(sid, message=4, summary=True)
     path = store.root / f"{sid}.jsonl"
     # 模拟源日志被外部替换；来源 hash 不符时不能请求模型。
     path.write_bytes(path.read_bytes().replace("初始要求".encode(), "改变要求".encode()))
-    result = await app.summarize_branch(child, Config(api_key="unused"), store=store)
+    result = await app.summarize_branch(child, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert result["error"] == "summary_error:ValueError" and not result["usage_known"]
     assert store.draft_prompt(child) == "方向调整\n保留中文"
 
@@ -111,7 +111,7 @@ async def test_summary_request_budget_failure_is_saved_without_api(tmp_path):
     store = SessionStore(tmp_path / "sessions")
     sid, _, _ = history(store, tmp_path)
     child = store.fork(sid, message=4, summary=True)
-    config = Config(api_key="unused", context_token_budget=8001)
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", context_token_budget=8001)
     result = await app.summarize_branch(child, config, store=store)
     assert result["error"] == "summary_request_overflow"
     assert not result["text"] and store.draft_prompt(child) == "方向调整\n保留中文"
@@ -156,7 +156,7 @@ async def test_chat_summary_flag_and_retry_do_not_execute_draft(tmp_path, monkey
 
     monkeypatch.setattr(cli, "new_prompt", Input)
     monkeypatch.setattr(cli, "summarize_branch", local_save)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     await cli.chat(config, session_id=sid)
     [child] = requested
     assert drafts[1:] == ["方向调整\n保留中文"] * 2

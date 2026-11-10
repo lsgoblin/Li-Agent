@@ -123,7 +123,7 @@ async def test_draft_blocks_automatic_execution_and_corrupt_transitions(tmp_path
     sid, _, _ = history(store, tmp_path)
     child = store.fork(sid, message=4)
     state = store.load(child)
-    config = Config(api_key="unused", workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path))
     with pytest.raises(ValueError, match="不能 resume"):
         await app.resume_task(child, config, store=store)
     with pytest.raises(ValueError, match="不能 compact"):
@@ -184,7 +184,7 @@ async def test_offline_cli_chat_restore_draft_without_model(tmp_path, monkeypatc
             return next(commands)
 
     monkeypatch.setattr(cli, "new_prompt", Input)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     await cli.chat(config, session_id=child)
     assert seen == ["方向调整\n保留中文"] * 3
     assert store.draft_prompt(child) == "方向调整\n保留中文"
@@ -199,7 +199,7 @@ async def test_native_chat_prefills_multiline_draft_without_executing(tmp_path, 
     store = SessionStore(tmp_path / "sessions")
     sid, _, _ = history(store, tmp_path)
     child = store.fork(sid, message=4)
-    config = Config(api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(store.root))
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         prompt = cli.new_prompt()
         monkeypatch.setattr(cli, "new_prompt", lambda: prompt)
@@ -222,7 +222,7 @@ async def test_draft_submission_write_failure_and_saved_cancel(tmp_path, monkeyp
     sid, _, _ = history(store, tmp_path)
     child = store.fork(sid, message=1)
     append = store._append_record
-    config = Config(api_key="unused", workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path))
 
     def fail(*args):
         raise OSError("disk failed")
