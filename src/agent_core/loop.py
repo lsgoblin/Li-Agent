@@ -115,7 +115,7 @@ async def run(
                 raise
 
     try:
-        await emit("run_start", turn_start_step=state.turn_start_step)
+        await emit("run_start", turn_start_step=state.turn_start_step, tokens_out=state.tokens_out)
         if state.finished:
             return state
         for step in range(state.step + 1, state.turn_start_step + max_steps + 1):
@@ -170,6 +170,9 @@ async def run(
                         invalid = True
             except Exception as exc:
                 state.stop_reason = f"model_error:{type(exc).__name__}"
+                status = getattr(exc, "status_code", None)
+                if type(status) is int:
+                    await emit("error", stop_reason=state.stop_reason, http_status=status)
                 return state
             finally:
                 close = getattr(response, "aclose", None)

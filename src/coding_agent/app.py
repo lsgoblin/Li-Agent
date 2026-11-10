@@ -7,6 +7,8 @@ from functools import partial
 from collections.abc import Callable
 from pathlib import Path
 import asyncio
+from inspect import isawaitable
+from time import monotonic
 
 from agent_ai.deepseek import stream_chat
 from agent_core.loop import run
@@ -19,21 +21,42 @@ from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
 from .core.session import SessionStore
+from .core.metrics import measured_stream
 from .core.tools import build_default_registry
 from .core.tools.bash import execute as execute_bash, resolve_bash
+
+
+def session_config(config: Config, store: SessionStore, session_id: str) -> Config:
+    model = store.selected_model(session_id)
+    if model is None:
+        return config
+    if model not in (config.model, *config.fallback_models):
+        raise ValueError("会话所选模型不在当前配置中，请配置 AGENT_FALLBACK_MODELS 或用 /model 重新选择。")
+    return replace(config, model=model)
+
+
+async def switch_model(session_id: str, model: str, config: Config, *, store: SessionStore | None = None) -> None:
+    if model not in (config.model, *config.fallback_models):
+        raise ValueError("模型未配置；请先设置 AGENT_FALLBACK_MODELS（同一端点和凭据）。")
+    store = store or SessionStore(config.session_dir)
+    with store.claim(session_id):
+        await _disk(store.select_model, session_id, model)
 
 
 async def _execute(
     task: str, config: Config, store: SessionStore, initial: AgentState, *,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
 ) -> AgentState:
-    stream = partial(
+    config = await _disk(session_config, config, store, initial.session_id)
+    raw_stream = partial(
         stream_chat,
         api_key=config.api_key,
         base_url=config.base_url,
         model=config.model,
         max_tokens=config.max_output_tokens,
     )
+
+    stream = partial(measured_stream, raw_stream, store=store, session_id=initial.session_id, config=config, purpose="summary")
 
     context = SummaryContext(
         CompactPolicy(input_token_budget=config.input_token_budget),
@@ -59,10 +82,25 @@ async def _execute(
             )
         return await context(messages, schemas)
 
-    def observe(event: RunEvent):
+    started = monotonic()
+
+    async def observe(event: RunEvent):
+        if event.kind == "run_start":
+            event = replace(event, data={**event.data, "model": redact(config.model, (config.api_key,))})
         if event.kind == "turn_start" and event.step == initial.step + 1:
             event = replace(event, data={**event.data, "rule_files": rule_files})
-        return on_event(event)
+        if event.kind == "run_end" and not initial.finished:
+            await _disk(store.record_execution, initial.session_id, {
+                "elapsed": max(0.0, monotonic() - started),
+                "tokens_in": event.data["tokens_in"] - initial.tokens_in,
+                "tokens_out": event.data["tokens_out"] - initial.tokens_out,
+                "start_step": initial.step, "end_step": event.step,
+                "stop_reason": event.data["stop_reason"],
+            })
+        if on_event is not None:
+            result = on_event(event)
+            if isawaitable(result):
+                await result
 
     async def checkpoint(state: AgentState) -> None:
         context.flush(state)
@@ -82,7 +120,8 @@ async def _execute(
             "input_budget": config.input_token_budget, "max_output_tokens": config.max_output_tokens,
             "max_steps": config.max_steps, "message_count": len(messages),
         })
-        response = stream(messages, schemas)
+        response = measured_stream(raw_stream, messages, schemas, store=store,
+                                   session_id=initial.session_id, config=config, purpose="main")
         try:
             async for event in response:
                 yield event
@@ -100,7 +139,7 @@ async def _execute(
         initial_state=initial,
         on_checkpoint=checkpoint,
         before_tools=before_tools,
-        on_event=observe if on_event is not None else None,
+        on_event=observe,
         **options,
     )
     context.flush(state)
@@ -171,6 +210,10 @@ async def resume_task(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
+        if await _disk(store.selected_model, session_id) is not None:
+            request = await _disk(store.last_request, session_id)
+            if request:
+                config = replace(config, max_steps=request["max_steps"])
         options = {"has_steering": has_steering} if has_steering is not None else {}
         return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event, **options)
 
@@ -229,6 +272,7 @@ async def compact_session(
             raise ValueError("历史节点等待新的继续要求，不能 compact。")
         if await _disk(store.draft_prompt, session_id) is not None:
             raise ValueError("分支原文尚待编辑提交，不能 compact。")
+        config = await _disk(session_config, config, store, session_id)
         state = await _disk(store.load, session_id)
         if state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
             raise ValueError(f"当前停止原因禁止压缩：{state.stop_reason}。")
@@ -241,8 +285,9 @@ async def compact_session(
         )
         context = SummaryContext(
             CompactPolicy(input_token_budget=config.input_token_budget),
-            partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
-                    model=config.model, max_tokens=config.max_output_tokens),
+            partial(measured_stream, partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
+                    model=config.model, max_tokens=config.max_output_tokens), store=store, session_id=session_id,
+                    config=config, purpose="summary"),
         )
         context.restore(state)
         context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
@@ -264,6 +309,7 @@ async def summarize_branch(
     """为显式分叉的目标保存摘要尝试，不驱动主循环或消费原文。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
+        config = await _disk(session_config, config, store, session_id)
         info = await _disk(store.branch_info, session_id)
         if not info["source"] or (info["result"] and info["result"]["text"]):
             raise ValueError("当前会话没有待生成的分支摘要。")
@@ -282,9 +328,10 @@ async def summarize_branch(
             if not source:
                 item.update(error="no_new_history", usage_known=True)
             else:
-                result = await summarize(source, policy, stream=partial(
+                result = await summarize(source, policy, stream=partial(measured_stream, partial(
                     stream_chat, api_key=config.api_key, base_url=config.base_url, model=config.model,
-                    max_tokens=config.max_output_tokens), on_usage=usage_reported)
+                    max_tokens=config.max_output_tokens), store=store, session_id=session_id, config=config,
+                    purpose="branch_summary"), on_usage=usage_reported)
                 item.update(text=result.text, error=result.error)
                 if result.text:
                     workspace = await _disk(store.workspace, session_id)

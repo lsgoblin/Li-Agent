@@ -11,6 +11,7 @@ from agent_core.state import AgentState
 from agent_core.events import RunEvent
 from coding_agent.config import Config
 from coding_agent.core.export import redact
+from .status import metrics_text
 
 console = Console()
 status_console = Console(stderr=True)
@@ -76,6 +77,16 @@ def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
                             f"max_steps={config.max_steps}（与历史请求记录分别显示）", secrets))
     for line in lines:
         console.print(line, markup=False, highlight=False, emoji=False)
+    console.print(metrics_text(info.get("request_metrics", [])), markup=False)
+    if info.get("request_metrics"):
+        latest = info["request_metrics"][-1]
+        console.print(f"最近请求指标 model={latest['model']} purpose={latest['purpose']} outcome={latest['outcome']}；保存选择={info.get('selected_model') or '启动配置'}", markup=False)
+    executions = info.get("execution_metrics", [])
+    if executions:
+        item = executions[-1]
+        elapsed = item["elapsed"]
+        tps = f"{item['tokens_out'] / elapsed:.1f}" if elapsed else "?"
+        console.print(f"最近执行片段 {elapsed:.1f}s 已报告 out={item['tokens_out']} 平均TPS={tps} tok/s（含工具等待；恢复片段单列）", markup=False)
 
 
 def render_branch_info(info: dict) -> None:
@@ -206,12 +217,13 @@ def render_state(state: AgentState, *, show_content: bool = True) -> None:
 class StreamRenderer:
     """仅消费事件；不修改运行状态或执行存储操作。"""
 
-    def __init__(self, model: str, *, verbose_tools: bool = False) -> None:
+    def __init__(self, model: str, *, verbose_tools: bool = False, chat_status=None) -> None:
         self.model = model
         self.verbose_tools = verbose_tools
         self.message_index: int | None = None
         self.complete = False
         self.line_open = False
+        self.chat_status = chat_status
 
     def close(self) -> None:
         if self.line_open:
@@ -223,8 +235,11 @@ class StreamRenderer:
         status_console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
 
     def __call__(self, event: RunEvent) -> None:
+        if self.chat_status is not None:
+            self.chat_status.observe(event)
         data = event.data
         if event.kind == "run_start":
+            self.model = data.get("model", self.model)
             self.status(f"[准备上下文] model={self.model} session_id={event.session_id}")
         elif event.kind == "turn_start":
             for path in data.get("rule_files", ()):
@@ -260,6 +275,8 @@ class StreamRenderer:
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {data['elapsed']:.2f}s\n{content}")
         elif event.kind == "error":
             self.status(f"[运行错误] {data['stop_reason']}")
+            if data.get("http_status") == 403:
+                self.status("HTTP 403：接口拒绝访问。用 /model 查看已配置候选，/model 名称 切换后 /resume；同站模型也可能被拒绝。未自动重试。")
         elif event.kind == "run_end":
             if self.message_index is not None and not self.complete:
                 self.status("[未完成正文] 上方分片未保存为完整消息。")
@@ -270,6 +287,9 @@ class StreamRenderer:
         self.close()
         streamed_final = self.complete and self.message_index == len(state.messages) - 1
         render_state(state, show_content=not streamed_final)
+        if self.chat_status is not None and self.chat_status.last_run:
+            console.print(self.chat_status.last_run + "（含工具与等待；恢复后为本次片段）", markup=False)
+            console.print("本次 " + metrics_text(self.chat_status.metrics[self.chat_status.metric_offset:]), markup=False)
 
 
 def render_not_implemented(exc: NotImplementedError) -> None:

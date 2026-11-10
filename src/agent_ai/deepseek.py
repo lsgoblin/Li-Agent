@@ -13,6 +13,23 @@ DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-flash"
 
 
+def parse_usage(raw: Any) -> Usage:
+    """兼容接口的 prompt 总量包含缓存；缺失或冲突的缓存字段保持未知。"""
+    data = raw.model_dump()
+    details = data.get("prompt_tokens_details") or {}
+    def count(value):
+        return value if type(value) is int and value >= 0 else None
+    read = count(details.get("cached_tokens"))
+    if read is None:
+        read = count(data.get("prompt_cache_hit_tokens"))
+    write = count(details.get("cache_write_tokens"))
+    if read is not None and read > raw.prompt_tokens:
+        read = None
+    if write is not None and (write + (read or 0)) > raw.prompt_tokens:
+        write = None
+    return Usage(raw.prompt_tokens, raw.completion_tokens, read, write)
+
+
 async def stream_chat(
     messages: list[dict[str, Any]],
     tools: list[dict[str, Any]],
@@ -50,10 +67,7 @@ async def stream_chat(
         async with response:
             async for chunk in response:
                 if chunk.usage is not None:
-                    usage = Usage(
-                        prompt_tokens=chunk.usage.prompt_tokens,
-                        completion_tokens=chunk.usage.completion_tokens,
-                    )
+                    usage = parse_usage(chunk.usage)
 
                 if not chunk.choices:
                     continue

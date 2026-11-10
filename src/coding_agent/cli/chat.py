@@ -2,6 +2,7 @@
 
 import asyncio
 import signal
+from dataclasses import replace
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.key_binding import KeyBindings
 
 from agent_core.state import AgentState
-from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval
+from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
@@ -19,10 +20,13 @@ from coding_agent.core.disk import run_disk
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
 from .run_input import RunInput
+from .status import ChatStatus
+from prompt_toolkit.application.current import get_app
 
 
 COMMANDS = {
     "/help": "显示帮助",
+    "/model": "查看候选或切换模型：/model [已配置名称]；切换后用 /resume 继续",
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/name": "命名当前会话：/name <名称>",
@@ -80,7 +84,7 @@ def check_open(store: SessionStore, session_id: str) -> None:
     with store.claim(session_id):
         state = store.load(session_id)
         workspace = store.workspace(session_id)
-        if not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id) and state.stop_reason != "requires_approval":
+        if not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id) and state.stop_reason != "requires_approval" and not state.stop_reason.startswith("model_error:"):
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
@@ -137,11 +141,24 @@ async def chat(
         console.print(f"已打开会话 {session_id}", markup=False)
     prompt = new_prompt()
     inputs = RunInput()
+    status = ChatStatus(config)
+
+    def bind_status():
+        if isinstance(prompt, PromptSession):
+            prompt.bottom_toolbar = lambda: status.text(get_app().output.get_size().columns)
+            prompt.refresh_interval = 0.3
+
+    bind_status()
     console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
 
     while True:
         try:
+            status.config = config
+            status.model = store.selected_model(session_id) or config.model if session_id else config.model
+            status.session = session_id[:8] if session_id else "new"
+            status.workspace = store.workspace(session_id) if session_id else config.workspace
+            status.metrics = await run_disk(store.metrics, session_id) if session_id else []
             if session_id is not None and not inputs.draft:
                 inputs.draft = await run_disk(store.draft_prompt, session_id) or ""
             if inputs.draft:
@@ -165,6 +182,21 @@ async def chat(
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
+                if command == "/model":
+                    if len(args) > 1:
+                        raise ValueError("用法：/model [已配置名称]")
+                    if not args:
+                        current = store.selected_model(session_id) if session_id else None
+                        console.print(f"当前模型：{current or config.model}；候选：{', '.join(dict.fromkeys((config.model, *config.fallback_models)))}", markup=False)
+                    elif session_id:
+                        await switch_model(session_id, args[0], config, store=store)
+                        status.model = args[0]
+                        console.print(f"已选择 {args[0]}；未请求模型。用 /resume 继续未完成轮次。", markup=False)
+                    else:
+                        if args[0] not in (config.model, *config.fallback_models):
+                            raise ValueError("模型未配置，请设置 AGENT_FALLBACK_MODELS。")
+                        config = replace(config, model=args[0], fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
+                    continue
                 if command in ("/steer", "/follow"):
                     inputs.accept(stripped)
                     continue
@@ -233,13 +265,14 @@ async def chat(
                     render_approval(details, config)
                     if command != "/approval":
                         choice = {"/approve": "approve", "/reject": "reject", "/cancel-approval": "cancel"}[command]
-                        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
                         state = await run_interruptibly(inputs.run(decide_approval(session_id, args[0], choice, config,
                             store=store, on_event=renderer), prompt))
                         if state is None:
                             renderer.close()
                             console.print("审批操作已中止；请查看 /session，未决工具禁止重放。")
                         else:
+                            status.metrics = await run_disk(store.metrics, session_id)
                             renderer.finish(state)
                         if inputs.steering or inputs.followups:
                             inputs.pending()
@@ -296,6 +329,7 @@ async def chat(
                 elif command == "/new":
                     session_id = None
                     prompt = new_prompt()
+                    bind_status()
                     console.print("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
@@ -313,6 +347,7 @@ async def chat(
                         raise ValueError("用法：/fork [轮次] 或 /fork --message N 或 /fork --node N，编号须为正整数。") from None
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
                     prompt = new_prompt()
+                    bind_status()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
@@ -333,11 +368,12 @@ async def chat(
                     check_open(store, selected)
                     session_id = selected
                     prompt = new_prompt()
+                    bind_status()
                     console.print(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
 
-            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+            renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
 
             def observe(event):
                 nonlocal session_id
@@ -367,6 +403,7 @@ async def chat(
                     if state is None:
                         return None
                     session_id = state.session_id
+                    status.metrics = await run_disk(store.metrics, session_id)
                     if state.stop_reason == "steered" or state.finished:
                         if inputs.steering:
                             queue = inputs.steering
@@ -377,7 +414,7 @@ async def chat(
                         else:
                             return state
                         renderer.finish(state)
-                        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
                         message = queue[0]
                     else:
                         return state

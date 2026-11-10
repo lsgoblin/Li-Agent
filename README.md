@@ -219,3 +219,5 @@ IDE 插件、多模型路由、RAG 知识库、Web UI、并行子 agent（有余
 架构参考 `earendil-works/pi`（TypeScript）里 `packages/ai`、`packages/agent` 与 `packages/coding-agent` 的分层。代码是独立 Python 实现，不逐行翻译。终端展示继续使用 Rich 与 prompt_toolkit。
 
 简历与面试表述落在"我实现了什么"，不写"参考 Pi"。
+
+11-10 本地交付：已配置模型显式切换、403 边界与真实续跑、缓存/执行指标及 CLI 底栏，已验收并获审核；见 [Day 9](docs/history/day9.md)与[使用说明](docs/product/manual.md#12-403-后切换模型与运行指标11-10-本地交付)。

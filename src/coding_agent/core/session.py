@@ -10,6 +10,7 @@ from copy import deepcopy
 import os
 from pathlib import Path
 import re
+import math
 from typing import Any
 from uuid import uuid4
 
@@ -190,6 +191,9 @@ class SessionStore:
         header.pop("branch_summary_source", None)
         header.pop("branch_summary_result", None)
         header.pop("request_info", None)
+        header.pop("selected_model", None)
+        header["request_metrics"] = []
+        header["execution_metrics"] = []
         header["branch_summaries"] = []
         if (
             type(header.get("version")) is not int
@@ -241,6 +245,16 @@ class SessionStore:
                 state.messages.extend(approved_messages(pending["approval_request"], item["content"]))
                 state.stop_reason = ""
                 pending = None
+            elif set(record) == {"execution_metrics"}:
+                header["execution_metrics"].append(self._check_execution(record["execution_metrics"]))
+            elif set(record) == {"request_metrics"}:
+                header["request_metrics"].append(self._check_metrics(record["request_metrics"]))
+            elif set(record) == {"model_selection"}:
+                model = record["model_selection"]
+                if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
+                    or pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}):
+                    raise ValueError("当前状态不允许模型切换或模型名称无效。")
+                header["selected_model"] = model
             elif set(record) == {"request_info"}:
                 item = self._check_request_info(record["request_info"])
                 if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
@@ -776,6 +790,60 @@ class SessionStore:
             raise ValueError("请求诊断记录不在合法请求边界。")
         self._append_record(session_id, valid_end, {"request_info": item})
 
+    def selected_model(self, session_id: str) -> str | None:
+        return self._read(session_id)[2].get("selected_model")
+
+    @staticmethod
+    def _check_execution(item: Any) -> dict:
+        if (not isinstance(item, dict)
+            or set(item) != {"elapsed", "tokens_in", "tokens_out", "start_step", "end_step", "stop_reason"}
+            or type(item["elapsed"]) not in (int, float) or not math.isfinite(item["elapsed"]) or item["elapsed"] < 0
+            or any(type(item[k]) is not int or item[k] < 0 for k in ("tokens_in", "tokens_out", "start_step", "end_step"))
+            or item["end_step"] < item["start_step"] or not isinstance(item["stop_reason"], str)):
+            raise ValueError("执行片段指标无效。")
+        return item
+
+    def record_execution(self, session_id: str, item: dict) -> None:
+        self._check_execution(item)
+        _, end, _, _ = self._read(session_id)
+        self._append_record(session_id, end, {"execution_metrics": item})
+
+    @staticmethod
+    def _check_metrics(item: Any) -> dict:
+        if (not isinstance(item, dict) or set(item) != {"model", "purpose", "elapsed", "outcome", "usage"}
+            or item["purpose"] not in ("main", "summary", "branch_summary")
+            or any(not isinstance(item[k], str) or not item[k] for k in ("model", "outcome"))
+            or type(item["elapsed"]) not in (int, float) or not math.isfinite(item["elapsed"]) or item["elapsed"] < 0):
+            raise ValueError("请求指标无效。")
+        usage = item["usage"]
+        if usage is not None:
+            names = {"prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens"}
+            if (not isinstance(usage, dict) or set(usage) != names
+                or any((v is None and k in {"prompt_tokens", "completion_tokens"})
+                       or (v is not None and (type(v) is not int or v < 0)) for k, v in usage.items())
+                or sum(usage[k] or 0 for k in ("cache_read_tokens", "cache_write_tokens")) > usage["prompt_tokens"]):
+                raise ValueError("请求用量无效。")
+        return item
+
+    def record_metrics(self, session_id: str, item: dict) -> None:
+        self._check_metrics(item)
+        _, end, _, _ = self._read(session_id)
+        self._append_record(session_id, end, {"request_metrics": item})
+
+    def metrics(self, session_id: str) -> list[dict]:
+        return self._read(session_id)[2]["request_metrics"]
+
+    def last_request(self, session_id: str) -> dict | None:
+        return self._read(session_id)[2].get("request_info")
+
+    def select_model(self, session_id: str, model: str) -> None:
+        state, end, _, pending = self._read(session_id)
+        if pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
+            raise ValueError("当前状态禁止切换模型；先处理审批或未决工具。")
+        if not isinstance(model, str) or not model or any(c.isspace() for c in model):
+            raise ValueError("模型名称无效。")
+        self._append_record(session_id, end, {"model_selection": model})
+
     def approval(self, session_id: str, shell: str) -> dict:
         state, _, header, pending = self._read(session_id)
         if pending is not None:
@@ -822,6 +890,8 @@ class SessionStore:
                     "status": status, "step": state.step, "turn_start_step": state.turn_start_step,
                     "turn_steps": state.step - state.turn_start_step,
                     "tokens_in": state.tokens_in, "tokens_out": state.tokens_out,
+                    "selected_model": header.get("selected_model"), "request_metrics": header["request_metrics"],
+                    "execution_metrics": header["execution_metrics"],
                     "messages": counts, "tool_calls": calls,
                     "tool_failure_markers": failures,
                     "request": request, "uncheckpointed_request": known_request if request is None else None,

@@ -10,6 +10,15 @@ from typing import Any, Literal
 class Usage:
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    cache_read_tokens: int | None = None
+    cache_write_tokens: int | None = None
+
+    @property
+    def uncached_tokens(self) -> int | None:
+        if self.cache_read_tokens is None or self.cache_write_tokens is None:
+            return None
+        value = self.prompt_tokens - self.cache_read_tokens - self.cache_write_tokens
+        return value if value >= 0 else None
 
 
 @dataclass

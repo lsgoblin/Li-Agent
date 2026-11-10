@@ -49,8 +49,13 @@ class Config:
     bash_path: str | None = None
     bash_fallback_encoding: str | None = None
     discovery_tools: bool = False
+    fallback_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        if (not isinstance(self.fallback_models, tuple)
+            or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
+                   for m in self.fallback_models)):
+            raise ValueError("fallback_models 必须是非空模型名称的元组。")
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
             raise ValueError("session_dir 必须是非空路径。")
         if type(self.use_summary) is not bool:
@@ -144,4 +149,6 @@ class Config:
             bash_path=os.environ.get("AGENT_BASH_PATH", "").strip() or None,
             bash_fallback_encoding=os.environ.get("AGENT_BASH_FALLBACK_ENCODING", "").strip() or None,
             discovery_tools=discovery_switch == "true",
+            fallback_models=tuple(dict.fromkeys(m.strip() for m in os.environ.get(
+                "AGENT_FALLBACK_MODELS", "").split(",") if m.strip())),
         )
