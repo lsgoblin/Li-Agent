@@ -58,6 +58,9 @@ def run_command(
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
+    finally:
+        if renderer is not None:
+            renderer.close()
 
     if renderer is not None:
         renderer.finish(state)
@@ -75,6 +78,7 @@ def resume_command(
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""
+    renderer = None
     try:
         config = Config.from_env()
         if max_steps is not None:
@@ -86,6 +90,9 @@ def resume_command(
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
+    finally:
+        if renderer is not None:
+            renderer.close()
     if renderer is not None:
         renderer.finish(state)
     else:

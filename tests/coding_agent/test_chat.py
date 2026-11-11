@@ -177,3 +177,63 @@ async def test_live_chat_interrupts_model_and_bash_then_returns_to_input(api_con
     assert marker.exists()
     await asyncio.sleep(5)
     assert not late.exists()
+
+
+def test_command_completions_have_metadata_and_scope():
+    from prompt_toolkit.document import Document
+    from prompt_toolkit.completion import CompleteEvent
+    completer = cli.CommandCompleter()
+    def names(text):
+        return [c.text for c in completer.get_completions(Document(text), CompleteEvent())]
+    assert names("/") == list(cli.COMMANDS)
+    assert names("/mo") == ["/model"]
+    for text in ("中文", "/model A", "/mo\n", "/unknown", "/session"):
+        assert names(text) == []
+    assert all(c.display_meta_text for c in completer.get_completions(Document("/"), CompleteEvent()))
+    assert [c.text for c in cli.CommandCompleter(lambda: True).get_completions(Document("/"), CompleteEvent())] == ["/steer", "/follow", "/pending", "/exit"]
+
+
+async def test_menu_enter_confirms_before_submit(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        prompt = cli.new_prompt()
+        task = asyncio.create_task(prompt.prompt_async())
+        pipe.send_text("/mo")
+        for _ in range(100):
+            if prompt.default_buffer.complete_state:
+                break
+            await asyncio.sleep(0.01)
+        assert prompt.default_buffer.complete_state
+        pipe.send_text("\r")
+        await asyncio.sleep(0.05)
+        assert not task.done() and prompt.default_buffer.text == "/model"
+        pipe.send_text("\r")
+        assert await asyncio.wait_for(task, 3) == "/model"
+
+
+async def test_menu_tab_arrows_escape_and_newline(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        prompt = cli.new_prompt()
+        async def wait_menu():
+            for _ in range(100):
+                if prompt.default_buffer.complete_state:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError("menu did not open")
+        task = asyncio.create_task(prompt.prompt_async())
+        pipe.send_text("/s")
+        await wait_menu()
+        pipe.send_text("\x1b[B\t")
+        await asyncio.sleep(0.08)
+        assert not task.done() and prompt.default_buffer.text == "/session"
+        pipe.send_text(" 参数\r")
+        assert await asyncio.wait_for(task,3) == "/session 参数"
+        task = asyncio.create_task(prompt.prompt_async())
+        pipe.send_text("/mo")
+        await wait_menu()
+        pipe.send_text("\x1b")
+        await asyncio.sleep(1.2)
+        assert prompt.default_buffer.complete_state is None
+        pipe.send_text("\n中文\r")
+        assert await asyncio.wait_for(task,3) == "/mo\n中文"

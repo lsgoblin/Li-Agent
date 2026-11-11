@@ -2,14 +2,20 @@
 
 import asyncio
 import signal
+import re
 from dataclasses import replace
 from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import WordCompleter
+from prompt_toolkit.completion import Completer, Completion
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.layout import Window, ConditionalContainer
+from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.layout.dimension import Dimension
+from .transcript import Transcript
 
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
@@ -17,8 +23,9 @@ from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
+from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
+from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .run_input import RunInput
 from .status import ChatStatus
 from prompt_toolkit.application.current import get_app
@@ -44,21 +51,68 @@ COMMANDS = {
     "/clear-queue": "清空尚未消费的输入",
     "/resume": "在当前进程恢复适用的未完成轮次",
     "/approval": "查看当前待审批命令和绑定标识，不执行",
-    "/approve": "批准并执行该请求后继续：/approve <审批标识>",
-    "/reject": "拒绝该请求并让模型采用其他方案：/reject <审批标识>",
-    "/cancel-approval": "取消本次决定，保留暂停：/cancel-approval <审批标识>",
+    "/approve": "批准本次请求：/approve 同意本次执行（或审批标识）",
+    "/reject": "拒绝本次请求：/reject 拒绝本次执行（或审批标识）",
+    "/cancel-approval": "保留暂停：/cancel-approval 取消本次审批（或审批标识）",
     "/new": "切换到新会话（提交第一条消息时创建）",
     "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
     "/exit": "退出",
 }
 
 
+class CommandCompleter(Completer):
+    def __init__(self, running=lambda: False):
+        self.running = running
+
+    def get_completions(self, document, complete_event):
+        text = document.text
+        if (text in COMMANDS or not text.startswith("/") or any(c.isspace() for c in text)
+                or document.cursor_position != len(text)):
+            return
+        for name, description in COMMANDS.items():
+            if self.running() and name not in ("/steer", "/follow", "/pending", "/exit"):
+                continue
+            if name.startswith(text) and name != text:
+                yield Completion(name, start_position=-len(text), display_meta=description)
+
+
 def new_prompt() -> PromptSession[str]:
     keys = KeyBindings()
+    view = Transcript(interactive=True)
+
+    @keys.add("c-o", eager=True)
+    def toggle_tool(event):
+        view.toggle_tool()
+
+    @keys.add("pageup", eager=True)
+    def scroll_up(event):
+        view.offset += max(1, event.app.output.get_size().rows // 2)
+
+    @keys.add("pagedown", eager=True)
+    def scroll_down(event):
+        view.offset = max(0, view.offset - max(1, event.app.output.get_size().rows // 2))
 
     @keys.add("c-m", eager=True)
     def submit(event):
-        event.current_buffer.validate_and_handle()
+        buffer = event.current_buffer
+        state = buffer.complete_state
+        if state and state.completions:
+            buffer.apply_completion(state.current_completion or state.completions[0])
+        else:
+            buffer.validate_and_handle()
+
+    @keys.add("tab", eager=True)
+    def complete(event):
+        buffer = event.current_buffer
+        state = buffer.complete_state
+        if state and state.completions:
+            buffer.apply_completion(state.current_completion or state.completions[0])
+        else:
+            buffer.start_completion(select_first=False)
+
+    @keys.add("escape", eager=True, filter=Condition(lambda: prompt.default_buffer.complete_state is not None))
+    def dismiss(event):
+        event.current_buffer.cancel_completion()
 
     @keys.add("c-j", eager=True)
     def newline(event):
@@ -74,9 +128,21 @@ def new_prompt() -> PromptSession[str]:
 
     prompt = PromptSession(
         "你 > ", multiline=True, key_bindings=keys,
-        completer=WordCompleter(list(COMMANDS), sentence=True),
-        complete_while_typing=False,
+        completer=CommandCompleter(lambda: getattr(prompt, "_stop_running", None) is not None),
+        complete_while_typing=True,
     )
+    prompt._transcript = view
+    def area_height():
+        size = prompt.app.output.get_size()
+        return max(1, min(len(view.ansi_lines(size.columns)), size.rows - 8))
+    class TranscriptControl(FormattedTextControl):
+        def create_content(self, width, height):
+            self.text = view.formatted(width, height)
+            return super().create_content(width, height)
+
+    area = Window(TranscriptControl(), height=lambda: Dimension(min=1, preferred=area_height()),
+        dont_extend_height=True, wrap_lines=False)
+    prompt.layout.container.children.insert(0, ConditionalContainer(area, Condition(lambda: bool(view.blocks))))
     return prompt
 
 
@@ -141,16 +207,33 @@ async def chat(
         console.print(f"已打开会话 {session_id}", markup=False)
     prompt = new_prompt()
     inputs = RunInput()
+    shown_approval: tuple[str, str] | None = None
     status = ChatStatus(config)
 
     def bind_status():
         if isinstance(prompt, PromptSession):
+            if console.is_terminal and not console.is_dumb_terminal:
+                status.transcript = prompt._transcript
+                status.transcript.verbose = verbose_tools
             prompt.bottom_toolbar = lambda: status.text(get_app().output.get_size().columns)
             prompt.refresh_interval = 0.3
 
     bind_status()
+
+    def feedback(text: str, *, error: bool = False) -> None:
+        text = terminal_text(redact(text, (config.api_key, *Config.export_secrets_from_env())))
+        view = getattr(status, "transcript", None)
+        if view is not None:
+            view.notice(text)
+            view.offset = 0
+        elif error:
+            render_error(ValueError(text))
+        else:
+            console.print(text, markup=False, highlight=False, emoji=False)
     console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
+    if getattr(status, "transcript", None) is not None:
+        console.print("Ctrl+O 展开/收起最近工具 · PageUp/PageDown 浏览消息", markup=False)
 
     while True:
         try:
@@ -176,6 +259,9 @@ async def chat(
         stripped = message.strip()
         if not stripped:
             continue
+        if (not stripped.startswith("/") or stripped.split()[0] in
+                ("/new", "/open", "/fork", "/import")):
+            shown_approval = None
         resume_current = False
         try:
             if stripped.startswith("/") and "\n" not in stripped:
@@ -259,21 +345,40 @@ async def chat(
                 if command in ("/approval", "/approve", "/reject", "/cancel-approval"):
                     if session_id is None:
                         raise ValueError("尚未创建会话。")
-                    if len(args) != (0 if command == "/approval" else 1):
+                    if (command == "/approval" and args) or (command != "/approval" and not args):
                         raise ValueError("用法：" + COMMANDS[command])
+                    value = stripped.split(maxsplit=1)[1].strip() if args else ""
+                    phrases = {"/approve": "同意本次执行", "/reject": "拒绝本次执行",
+                               "/cancel-approval": "取消本次审批"}
+                    shorthand = command != "/approval" and value == phrases[command]
+                    if command != "/approval" and not shorthand and not re.fullmatch(r"[0-9a-f]{64}", value):
+                        raise ValueError("未识别明确的本次决定。用法：" + COMMANDS[command])
                     details = await approval_details(session_id, config, store=store)
-                    render_approval(details, config)
+                    feedback(approval_text(details, config))
+                    if command == "/approval":
+                        feedback("核对上方完整命令与工作区后，可输入 /approve 同意本次执行；也可 /reject 拒绝本次执行 或 /cancel-approval 取消本次审批。")
+                    binding = (session_id, details["token"])
+                    previously_shown = shown_approval
+                    shown_approval = binding
                     if command != "/approval":
+                        if shorthand and previously_shown != binding:
+                            raise ValueError("尚未确认当前请求或请求已变化；请核对上方命令与工作区后再次输入决定。")
+                        token = details["token"] if shorthand else value
+                        shown_approval = None
                         choice = {"/approve": "approve", "/reject": "reject", "/cancel-approval": "cancel"}[command]
+                        feedback("正在处理本次" + {"approve": "批准", "reject": "拒绝", "cancel": "取消"}[choice]
+                                 + "决定；仍须通过请求绑定与执行前校验。")
                         renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
-                        state = await run_interruptibly(inputs.run(decide_approval(session_id, args[0], choice, config,
+                        state = await run_interruptibly(inputs.run(decide_approval(session_id, token, choice, config,
                             store=store, on_event=renderer), prompt))
                         if state is None:
                             renderer.close()
-                            console.print("审批操作已中止；请查看 /session，未决工具禁止重放。")
+                            feedback("审批操作已中止；请查看 /session，未决工具禁止重放。")
                         else:
                             status.metrics = await run_disk(store.metrics, session_id)
                             renderer.finish(state)
+                            feedback("本次取消已处理：请求仍暂停，未执行命令；如需决定，请重新 /approval 查看。" if choice == "cancel" else
+                                     "本次审批决定已处理；当前状态：" + state.stop_reason + "。")
                         if inputs.steering or inputs.followups:
                             inputs.pending()
                             console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
@@ -435,11 +540,11 @@ async def chat(
             session_id = state.session_id
             renderer.finish(state)
             if not state.finished:
-                console.print("本轮等待审批，输入 /approval 查看请求并明确决定。" if state.stop_reason == "requires_approval" else
+                feedback("本轮等待审批，输入 /approval 查看请求并明确决定。" if state.stop_reason == "requires_approval" else
                               "本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
                 if inputs.steering or inputs.followups:
                     inputs.pending()
         except (RuntimeError, ValueError, OSError) as exc:
-            render_error(exc)
+            feedback(str(exc), error=True)
             if inputs.steering or inputs.followups:
                 inputs.pending()

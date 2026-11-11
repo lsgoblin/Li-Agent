@@ -64,3 +64,35 @@ def test_tool_status_timeout_skip_and_output_bounds(monkeypatch):
         assert (content in shown) == verbose
         assert "头" in shown and "尾" in shown and "1.20s" in shown
         assert out.getvalue() == ""
+
+
+def test_reasoning_separate_and_controls_visible(monkeypatch):
+    renderer, out, err = setup_renderer(monkeypatch)
+    renderer(event("reasoning_delta", text="真实推理\x1b[2J", message_index=1))
+    renderer(event("text_delta", text="正文", message_index=1))
+    renderer(event("message_end"))
+    assert out.getvalue() == "正文\n"
+    assert "thinking" in err.getvalue() and "真实推理" in err.getvalue()
+    assert "\x1b" not in err.getvalue() and "\\x1b" in err.getvalue()
+
+
+def test_preview_limits_visible_lines_and_preserves_result(monkeypatch):
+    renderer, out, err = setup_renderer(monkeypatch)
+    for width in (16, 40, 120):
+        for content in ("\n".join(str(i) for i in range(50)), "中文" * 1000):
+            shown = render.tool_preview(content, width)
+            assert len(shown.splitlines()) == 13
+            assert "省略" in shown and "--verbose-tools" in shown
+            assert shown.startswith(content[:1])
+    result = ToolResult(True, "\n".join(str(i) for i in range(50)))
+    before = result.to_message()
+    renderer(event("tool_end", tool_name="read", tool_call_id="c", skipped=False,
+                   elapsed=0.1, result=result))
+    assert result.to_message() == before
+
+
+def test_nonstream_reasoning_and_body_keep_literal_markdown(monkeypatch):
+    renderer, out, err = setup_renderer(monkeypatch)
+    render.render_state(AgentState(messages=[{"role":"assistant", "content":"```py\nx = 1\n```", "reasoning_content":"thinking\x1b[2J"}],finished=True,stop_reason="done"))
+    assert out.getvalue().count("```py\nx = 1\n```") == 1
+    assert "thinking" in err.getvalue() and "\x1b" not in err.getvalue()

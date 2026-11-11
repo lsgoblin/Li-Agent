@@ -190,7 +190,7 @@ async def test_cli_and_chat_only_act_on_explicit_token(tmp_path, monkeypatch, ca
 
     monkeypatch.setattr(cli, "new_prompt", Input)
     await cli.chat(config, session_id=sid)
-    assert "标识已变化" in capsys.readouterr().out
+    assert "未识别明确的本次决定" in capsys.readouterr().out
     assert not (tmp_path / "approved.txt").exists()
     assert store.load(sid).stop_reason == "requires_approval"
 
@@ -244,7 +244,8 @@ async def test_live_model_request_pauses_then_explicit_approval_continues(api_co
         assert state.stop_reason == "requires_approval"
         assert not (tmp_path / "approved.txt").exists()
         details = await app.approval_details(state.session_id, config, store=store)
-        commands = iter(["/approval", f"/approve {details['token']}", "/exit"])
+        commands = iter(["/approval", "/cancel-approval 取消本次审批", "/approval",
+                         "/approve 同意本次执行", "/exit"])
 
         class Input:
             async def prompt_async(self):
@@ -258,3 +259,156 @@ async def test_live_model_request_pauses_then_explicit_approval_continues(api_co
         assert not store.pending(state.session_id)
         with pytest.raises(ValueError):
             await app.decide_approval(state.session_id, details["token"], "approve", config, store=store)
+
+
+@pytest.mark.parametrize("decision,executed", [("/approve 同意本次执行", True),
+    ("/reject 拒绝本次执行", False), ("/cancel-approval 取消本次审批", False),
+    ("/approve 不同意本次执行", False), ("/approve 以后都批准", False)])
+async def test_chat_natural_decision_binds_displayed_request(tmp_path, monkeypatch, decision, executed):
+    from coding_agent.cli import chat as cli
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path)
+    config = Config(base_url="http://127.0.0.1:1", model="test", api_key="unused", session_dir=str(store.root))
+    async def local_boundary(task, config, store, initial, **kwargs):
+        return initial
+    monkeypatch.setattr(app, "_execute", local_boundary)
+    commands = iter(["/approval", decision, "/exit"])
+    class Input:
+        async def prompt_async(self):
+            return next(commands)
+    monkeypatch.setattr(cli, "new_prompt", Input)
+    await cli.chat(config, session_id=sid)
+    assert (tmp_path / "approved.txt").exists() == executed
+    assert not (tmp_path / "should-not-exist").exists()
+    assert store.load(sid).step == 1
+
+
+@pytest.mark.parametrize("change", ["unseen", "changed", "switched"])
+async def test_chat_natural_decision_requires_current_display(tmp_path, monkeypatch, capsys, change):
+    from coding_agent.cli import chat as cli
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path)
+    config = Config(base_url="http://127.0.0.1:1", model="test", api_key="unused", session_dir=str(store.root))
+    commands = iter((["/approval"] if change != "unseen" else []) +
+                    (["/new", "/open " + sid] if change == "switched" else []) +
+                    ["/approve 同意本次执行", "/exit"])
+    class Input:
+        async def prompt_async(self):
+            command = next(commands)
+            if change == "changed" and command.startswith("/approve "):
+                state = store.load(sid)
+                state.tokens_in += 1
+                store.append_step(sid, state)
+            return command
+    monkeypatch.setattr(cli, "new_prompt", Input)
+    await cli.chat(config, session_id=sid)
+    assert "请核对上方命令" in capsys.readouterr().out
+    assert not (tmp_path / "approved.txt").exists()
+    assert store.load(sid).stop_reason == "requires_approval"
+
+
+async def test_live_chat_rejects_natural_approval_without_side_effect(api_config, tmp_path, monkeypatch):
+    from coding_agent.cli import chat as cli
+    config = replace(api_config, workspace=str(tmp_path), max_steps=6, use_summary=False)
+    store = SessionStore(config.session_dir)
+    async with asyncio.timeout(90):
+        state = await app.run_task(
+            "Call bash once with exact command: printf approved > approved.txt # rm\n"
+            "Use no other tools. If the user rejects it, stop without trying an alternative.",
+            config, store=store)
+        assert state.stop_reason == "requires_approval"
+        commands = iter(["/approval", "/reject 拒绝本次执行", "/exit"])
+        class Input:
+            async def prompt_async(self):
+                return next(commands)
+        monkeypatch.setattr(cli, "new_prompt", Input)
+        await cli.chat(config, session_id=state.session_id)
+        assert not (tmp_path / "approved.txt").exists()
+        assert not store.pending(state.session_id)
+        assert any("用户拒绝" in m.get("content", "") for m in store.load(state.session_id).messages if isinstance(m.get("content"), str))
+
+
+@pytest.mark.parametrize("first", ["/approval", "/approve 同意本次执行"])
+async def test_visual_approval_feedback_survives_redraw(tmp_path, monkeypatch, first):
+    from coding_agent.cli import chat as cli
+    from coding_agent.cli.transcript import Transcript
+    from rich.text import Text
+    store = SessionStore(tmp_path / "sessions")
+    command = "printf approved > approved.txt # rm " + "x" * 300 + "VISIBLE_MIDDLE" + "y" * 300
+    sid = paused(store, tmp_path, command)
+    initial = store.load(sid)
+    config = Config(base_url="http://127.0.0.1:1", model="test", api_key="unused", session_dir=str(store.root))
+    view = Transcript(interactive=True)
+    for i in range(50):
+        view.notice(f"old message {i}")
+    status = cli.ChatStatus(config)
+    status.transcript = view
+    monkeypatch.setattr(cli, "ChatStatus", lambda c: status)
+    async def boundary(task, c, actual_store, state, **kwargs):
+        assert c.max_steps == 6
+        assert state.turn_start_step == initial.turn_start_step
+        assert state.messages[:len(initial.messages)] == initial.messages
+        return state
+    monkeypatch.setattr(app, "_execute", boundary)
+    commands = iter([first, "/approve 同意本次执行", "/exit"])
+    calls = 0
+    class Input:
+        async def prompt_async(self):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                assert not (tmp_path / "approved.txt").exists()
+                assert store.load(sid).stop_reason == "requires_approval"
+                for width in (40, 80):
+                    shown = "\n".join(Text.from_ansi(l).plain for l in view.ansi_lines(width))
+                    assert "VISIBLE_MIDDLE" in shown and "approval_token=" in shown
+                    assert "核对" in shown
+                    if first.startswith("/approve "):
+                        assert "再次输入决定" in shown
+                    # 分页读取同一消息区，审批信息不会因后续重绘而消失。
+                    pages = []
+                    for offset in range(0, len(view.ansi_lines(width)), 8):
+                        view.offset = offset
+                        pages.append(Text.from_ansi(view.formatted(width, 12).value).plain)
+                    assert "VISIBLE_MIDDLE" in "\n".join(pages)
+            return next(commands)
+    monkeypatch.setattr(cli, "new_prompt", Input)
+    await cli.chat(config, session_id=sid)
+    assert (tmp_path / "approved.txt").read_text() == "approved"
+    assert any("本次审批决定已处理" in b.get("text", "") for b in view.blocks)
+    assert not (tmp_path / "should-not-exist").exists()
+
+
+@pytest.mark.parametrize("case", ["cancel", "reject", "changed", "invalid"])
+async def test_visual_approval_decisions_errors_and_binding(tmp_path, monkeypatch, case):
+    from coding_agent.cli import chat as cli
+    from coding_agent.cli.transcript import Transcript
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path)
+    config = Config(base_url="http://127.0.0.1:1", model="test", api_key="unused", session_dir=str(store.root))
+    view = Transcript(interactive=True)
+    status = cli.ChatStatus(config)
+    status.transcript = view
+    monkeypatch.setattr(cli, "ChatStatus", lambda c: status)
+    async def boundary(task, c, actual_store, state, **kwargs):
+        return state
+    monkeypatch.setattr(app, "_execute", boundary)
+    choice = {"cancel":"/cancel-approval 取消本次审批", "reject":"/reject 拒绝本次执行",
+              "changed":"/approve 同意本次执行", "invalid":"/approve 以后都批准"}[case]
+    commands = iter(["/approval", choice, "/exit"])
+    class Input:
+        async def prompt_async(self):
+            message = next(commands)
+            if case == "changed" and message == choice:
+                state = store.load(sid)
+                state.tokens_in += 1
+                store.append_step(sid, state)
+            return message
+    monkeypatch.setattr(cli, "new_prompt", Input)
+    await cli.chat(config, session_id=sid)
+    text = "\n".join(b.get("text", "") for b in view.blocks)
+    assert not (tmp_path / "approved.txt").exists()
+    assert {"cancel":"本次取消已处理", "reject":"本次审批决定已处理",
+            "changed":"请核对上方命令", "invalid":"未识别明确的本次决定"}[case] in text
+    if case in ("cancel", "changed", "invalid"):
+        assert store.load(sid).stop_reason == "requires_approval"

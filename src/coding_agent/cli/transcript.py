@@ -1,0 +1,105 @@
+"""纯展示状态：Rich 消息块与 prompt_toolkit 共用，不参与执行或持久化。"""
+from io import StringIO
+
+from prompt_toolkit.formatted_text import ANSI
+from rich.console import Console, Group
+from rich.markdown import Markdown
+from rich.padding import Padding
+from rich.panel import Panel
+from rich.text import Text
+
+
+def safe_text(text):
+    return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160)
+                   else ascii(c)[1:-1] for c in text)
+
+
+class Transcript:
+    def __init__(self, *, verbose=False, interactive=False):
+        self.blocks = []
+        self.verbose = verbose
+        self.interactive = interactive
+        self.offset = 0
+        self.version = 0
+        self._cache = None
+
+    def notice(self, text):
+        self.blocks.append({"kind": "notice", "text": text})
+        self.version += 1
+
+    def delta(self, kind, text, message_index):
+        if not self.blocks or self.blocks[-1].get("key") != (kind, message_index):
+            self.blocks.append({"kind": kind, "key": (kind, message_index), "text": ""})
+        self.blocks[-1]["text"] += text
+        self.version += 1
+        self.offset = 0
+
+    def tool(self, data, *, ended=False):
+        key = data.get("display_id", data["tool_call_id"])
+        block = next((b for b in reversed(self.blocks) if b.get("id") == key), None)
+        if block is None:
+            block = {"kind": "tool", "id": key, "name": data["tool_name"],
+                     "arguments": data.get("arguments", ""), "expanded": self.verbose}
+            self.blocks.append(block)
+        block.update(status="跳过" if data.get("skipped") else "运行中")
+        if ended:
+            result = data.get("result")
+            block.update(status=("中止·结果未确认" if result is None else
+                "跳过" if data.get("skipped") else "待审批·未执行" if result.meta.get("requires_approval") else
+                "超时" if result.meta.get("timed_out") else
+                "完成" if result.ok else "失败"),
+                text=result.to_message() if result is not None else "请核对会话状态，禁止自动重放。",
+                elapsed=data.get("elapsed", 0))
+        self.version += 1
+        self.offset = 0
+
+    def toggle_tool(self):
+        for block in reversed(self.blocks):
+            if block["kind"] == "tool":
+                block["expanded"] = not block["expanded"]
+                self.version += 1
+                self.offset = 0
+                return
+
+    def renderable(self, width):
+        from .render import tool_preview
+        parts = []
+        for b in self.blocks:
+            kind = b["kind"]
+            if kind == "text_delta":
+                parts.append(Padding(Markdown(safe_text(b["text"]), code_theme="monokai"), (1, 0)))
+            elif kind == "reasoning_delta":
+                parts.append(Padding(Text("thinking\n" + safe_text(b["text"]), style="dim italic"), (1, 1)))
+            elif kind == "tool":
+                status = b["status"]
+                # 显式前景/背景配对，深浅终端都不依赖默认背景色。
+                bg = "#253342" if status in ("运行中", "待审批·未执行") else "#20392d" if status == "完成" else "#482c31"
+                content = safe_text(b.get("text", "等待工具返回…"))
+                if not b["expanded"]:
+                    content = tool_preview(content, max(1, width - 6))
+                    if self.interactive:
+                        content = content.replace("--verbose-tools 查看完整返回", "Ctrl+O 最近工具展开/收起")
+                args = tool_preview(b["arguments"], max(1, width - 6), lines=3)
+                footer = f"{status} · {b['elapsed']:.2f}s" if "elapsed" in b else status
+                footer += " · Ctrl+O 最近工具展开/收起" if self.interactive else " · --verbose-tools 完整返回"
+                parts.append(Padding(Panel(Group(Text(f"{b['name']}  {args}", style="bold"),
+                    Text(content), Text(footer, style="italic")),
+                    style=f"white on {bg}", border_style=f"white on {bg}", padding=(1, 1)), (0, 0, 1, 0)))
+            else:
+                parts.append(Text(safe_text(b["text"]), style="dim"))
+        return Group(*parts)
+
+    def ansi_lines(self, width):
+        key = (self.version, width)
+        if self._cache is None or self._cache[0] != key:
+            stream = StringIO()
+            c = Console(file=stream, width=max(1, width), height=1000, force_terminal=True, color_system="truecolor", legacy_windows=False)
+            c.print(self.renderable(width))
+            self._cache = (key, stream.getvalue().splitlines())
+        return self._cache[1]
+
+    def formatted(self, width, height):
+        lines = self.ansi_lines(width)
+        self.offset = min(self.offset, max(0, len(lines) - height))
+        end = max(0, len(lines) - self.offset)
+        return ANSI("\n".join(lines[max(0, end - height):end]))

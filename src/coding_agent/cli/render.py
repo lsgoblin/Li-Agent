@@ -6,6 +6,9 @@ from collections import defaultdict
 from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
+from rich.markdown import Markdown
+from rich.live import Live
+from .transcript import Transcript
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
@@ -17,12 +20,32 @@ console = Console()
 status_console = Console(stderr=True)
 
 
-def render_approval(request: dict, config: Config) -> None:
+def terminal_text(text: str) -> str:
+    """将终端控制码变为可见文本，保留换行和制表符。"""
+    return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160)
+                   else ascii(c)[1:-1] for c in text)
+
+
+def tool_preview(text: str, width: int, *, lines: int = 12) -> str:
+    wrapped = Text(terminal_text(text)).wrap(status_console, max(1, width), overflow="fold")
+    if len(wrapped) <= lines:
+        return "\n".join(line.plain for line in wrapped)
+    head = lines * 2 // 3
+    return ("\n".join(line.plain for line in wrapped[:head])
+            + f"\n…（省略 {len(wrapped) - lines} 个显示行；--verbose-tools 查看完整返回）\n"
+            + "\n".join(line.plain for line in wrapped[-(lines - head):]))
+
+
+def approval_text(request: dict, config: Config) -> str:
     safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
-    console.print("待审批请求（仅此命令；不授权同批其他工具或后续命令）", markup=False)
-    console.print(json.dumps({k: safe[k] for k in ("workspace", "shell", "arguments", "max_steps")}, ensure_ascii=False, indent=2),
-                  markup=False, highlight=False, emoji=False)
-    console.print(f"approval_token={safe['token']} call_id={safe['call']['id']}", markup=False)
+    return ("待审批请求（仅此命令；不授权同批其他工具或后续命令）\n"
+            + json.dumps({k: safe[k] for k in ("workspace", "shell", "arguments", "max_steps")},
+                         ensure_ascii=False, indent=2)
+            + f"\napproval_token={safe['token']} call_id={safe['call']['id']}")
+
+
+def render_approval(request: dict, config: Config) -> None:
+    console.print(terminal_text(approval_text(request, config)), markup=False, highlight=False, emoji=False)
 
 
 def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
@@ -209,9 +232,16 @@ def render_state(state: AgentState, *, show_content: bool = True) -> None:
         return
 
     content = last.get("content")
+    reasoning = last.get("reasoning_content")
+    if isinstance(reasoning, str) and reasoning.strip():
+        thinking = "[thinking · 接口返回]\n" + terminal_text(reasoning)
+        status_console.print(Text(thinking, style="dim italic") if console.is_terminal else thinking,
+                             markup=False, highlight=False, emoji=False)
     if isinstance(content, str) and content.strip():
+        status_console.print("[正文]", markup=False)
         console.print()
-        console.print(content, markup=False, highlight=False, emoji=False)
+        console.print(Markdown(terminal_text(content)) if console.is_terminal else terminal_text(content),
+                      markup=False, highlight=False, emoji=False)
 
 
 class StreamRenderer:
@@ -224,10 +254,49 @@ class StreamRenderer:
         self.complete = False
         self.line_open = False
         self.chat_status = chat_status
+        self.section: str | None = None
+        self.transcript = getattr(chat_status, "transcript", None)
+        self.live = None
+        if self.transcript is None and console.is_terminal and not console.is_dumb_terminal:
+            self.transcript = Transcript(verbose=verbose_tools)
+            self.live = Live(console=console, auto_refresh=False, vertical_overflow="crop")
+        self.visual_message = False
+
+    def visual_event(self, event):
+        data = event.data
+        view = self.transcript
+        if event.kind in ("text_delta", "reasoning_delta"):
+            view.delta(event.kind, data["text"], data["message_index"])
+            self.message_index = data["message_index"]
+            self.complete = False
+            self.visual_message = True
+        elif event.kind == "message_end":
+            self.complete = True
+        elif event.kind in ("tool_start", "tool_end"):
+            view.tool({**data, "display_id": f"{event.run_id}:{event.step}:{data['tool_call_id']}"},
+                      ended=event.kind == "tool_end")
+        elif event.kind == "run_start":
+            view.notice(f"准备上下文 · model={data.get('model', self.model)}")
+        elif event.kind == "turn_start":
+            view.notice(f"等待模型 · step={event.step}")
+        elif event.kind == "error":
+            view.notice(f"运行错误 · {data['stop_reason']}")
+        elif event.kind == "run_end":
+            if self.message_index is not None and not self.complete:
+                view.notice("未完成输出：上方分片未保存为完整消息。")
+            view.notice(f"运行结束 · {data['stop_reason']} · " + ("已保存" if data['persisted'] else "未确认写入"))
+        if self.live is not None:
+            self.live.start()
+            # 展示最近屏幕；完整块仍由 view 保存，chat 支持翻页。
+            lines = view.ansi_lines(console.width)
+            self.live.update(Text.from_ansi("\n".join(lines[-max(1, console.height - 3):])), refresh=True)
 
     def close(self) -> None:
+        if self.live is not None:
+            self.live.update(self.transcript.renderable(console.width), refresh=False)
+            self.live.stop()
         if self.line_open:
-            console.print()
+            (status_console if self.section == "reasoning_delta" else console).print()
             self.line_open = False
 
     def status(self, text: str) -> None:
@@ -237,6 +306,9 @@ class StreamRenderer:
     def __call__(self, event: RunEvent) -> None:
         if self.chat_status is not None:
             self.chat_status.observe(event)
+        if self.transcript is not None:
+            self.visual_event(event)
+            return
         data = event.data
         if event.kind == "run_start":
             self.model = data.get("model", self.model)
@@ -245,21 +317,27 @@ class StreamRenderer:
             for path in data.get("rule_files", ()):
                 self.status(f"[项目规则] {path}")
             self.status(f"[等待模型] step={event.step}")
-        elif event.kind == "text_delta":
+        elif event.kind in ("text_delta", "reasoning_delta"):
             self.message_index = data["message_index"]
             self.complete = False
-            text = data["text"]
-            console.print(text, end="", markup=False, highlight=False, emoji=False, soft_wrap=True)
+            if self.section != event.kind:
+                self.status("[正文]" if event.kind == "text_delta" else "[thinking · 接口返回]")
+                self.section = event.kind
+            text = terminal_text(data["text"])
+            target = console if event.kind == "text_delta" else status_console
+            target.print(text, end="", markup=False, highlight=False, emoji=False, soft_wrap=True)
             if text:
                 self.line_open = not text.endswith("\n")
         elif event.kind == "message_end":
             self.complete = True
             self.close()
+            self.section = None
         elif event.kind == "tool_start":
             label = "工具跳过" if data["skipped"] else "执行工具"
             args = data["arguments"]
-            if not self.verbose_tools and len(args) > 160:
-                args = args[:160] + "…"
+            args = terminal_text(args)
+            if not self.verbose_tools:
+                args = tool_preview(args, status_console.width, lines=3)
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {args}")
         elif event.kind == "tool_end":
             result = data["result"]
@@ -270,8 +348,7 @@ class StreamRenderer:
                      "工具超时" if result.meta.get("timed_out") else
                      "工具完成" if result.ok else "工具失败")
             content = result.to_message()
-            if not self.verbose_tools and len(content) > 600:
-                content = content[:400] + "\n…\n" + content[-200:] + "\n（已省略；--verbose-tools 查看完整返回）"
+            content = terminal_text(content) if self.verbose_tools else tool_preview(content, status_console.width)
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {data['elapsed']:.2f}s\n{content}")
         elif event.kind == "error":
             self.status(f"[运行错误] {data['stop_reason']}")
@@ -284,6 +361,12 @@ class StreamRenderer:
             self.status(f"[运行结束] stop_reason={data['stop_reason']}；{saved}")
 
     def finish(self, state: AgentState) -> None:
+        if self.transcript is not None:
+            self.close()
+            if self.visual_message:
+                if self.live is not None:
+                    render_state(state, show_content=False)
+                return
         self.close()
         streamed_final = self.complete and self.message_index == len(state.messages) - 1
         render_state(state, show_content=not streamed_final)
