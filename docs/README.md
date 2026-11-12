@@ -1,5 +1,7 @@
 # 文档导航
 
+本项目现名 **Li-Agent**，命令入口为 `li-agent`；改名验证见 [Day 11](history/day11.md)。
+
 本项目目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品。参照源码位于本地 `D:\test\Pi-Agent`；已核对版本与差异见 [产品路线](product/roadmap.md)。
 
 ## 从哪里开始

@@ -1,6 +1,6 @@
-# coding-agent
+# Li-Agent
 
-自研终端 coding agent。Python 3.12+ + OpenAI Chat Completions 兼容接口，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
+Li-Agent 是自研终端编程助手。Python 3.12+ + OpenAI Chat Completions 兼容接口，目标是直接操作本地仓库：读文件、改代码、跑命令，跑到测试变绿为止。
 
 已实现配置读取、CLI、工具注册与工作区绑定、状态结构、重复动作检测，以及 read、edit、write、bash 工具和路径、命令安全检查。兼容接口的流式适配与 Agent 主循环已接通消息、模型、工具执行和结果回灌，支持 token 统计、步数上限、无进展停止、保留完整历史的截断与自动摘要，以及逐步保存和受保护的会话恢复。已有单任务可复跑评测闭环；run/resume 支持实时正文与工具状态，chat 支持持续对话及绑定具体 Bash 请求的人工审批。
 
@@ -57,7 +57,7 @@ cp .env.example .env        # 填 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL
 uv sync --extra dev
 uv run python -m coding_agent run "把 tests 里失败的用例修好"
 # 也可以使用安装后的命令：
-uv run coding-agent run "把 tests 里失败的用例修好"
+uv run li-agent run "把 tests 里失败的用例修好"
 uv run --extra dev pytest -q
 ```
 
@@ -67,37 +67,37 @@ uv run --extra dev pytest -q
 会话默认保存到启动目录的 `.agent-sessions/`，可通过 `AGENT_SESSION_DIR` 或 `--sessions-dir` 指定。以下命令中的 SESSION_ID 使用 run 输出的实际 ID：
 
 ```powershell
-uv run coding-agent run "修改并验证代码" --workspace . --max-steps 10
-uv run coding-agent sessions
-uv run coding-agent sessions --workspace .
-uv run coding-agent tree --workspace D:/test/agent-playground
-uv run coding-agent name SESSION_ID "修复搜索功能"
-uv run coding-agent fork SESSION_ID
-uv run coding-agent history SESSION_ID
-uv run coding-agent fork SESSION_ID --turn 1
-uv run coding-agent history SESSION_ID --messages
-uv run coding-agent history SESSION_ID --all
-uv run coding-agent fork SESSION_ID --node 3
-uv run coding-agent fork SESSION_ID --message 4
-uv run coding-agent fork SESSION_ID --message 4 --summary
-uv run coding-agent fork SESSION_ID --turn 1 --summary
-uv run coding-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
-uv run coding-agent export SESSION_ID conversation.html
-uv run coding-agent export SESSION_ID conversation.jsonl
-uv run coding-agent import conversation.jsonl
+uv run li-agent run "修改并验证代码" --workspace . --max-steps 10
+uv run li-agent sessions
+uv run li-agent sessions --workspace .
+uv run li-agent tree --workspace D:/test/agent-playground
+uv run li-agent name SESSION_ID "修复搜索功能"
+uv run li-agent fork SESSION_ID
+uv run li-agent history SESSION_ID
+uv run li-agent fork SESSION_ID --turn 1
+uv run li-agent history SESSION_ID --messages
+uv run li-agent history SESSION_ID --all
+uv run li-agent fork SESSION_ID --node 3
+uv run li-agent fork SESSION_ID --message 4
+uv run li-agent fork SESSION_ID --message 4 --summary
+uv run li-agent fork SESSION_ID --turn 1 --summary
+uv run li-agent compact SESSION_ID --focus "保留接口名称和未完成事项"
+uv run li-agent export SESSION_ID conversation.html
+uv run li-agent export SESSION_ID conversation.jsonl
+uv run li-agent import conversation.jsonl
 # 显式迁移工作区绑定
-uv run coding-agent import conversation.jsonl --workspace D:/test/agent-playground
-uv run coding-agent show SESSION_ID
-uv run coding-agent diagnose SESSION_ID
-uv run coding-agent resume SESSION_ID --max-steps 40
+uv run li-agent import conversation.jsonl --workspace D:/test/agent-playground
+uv run li-agent show SESSION_ID
+uv run li-agent diagnose SESSION_ID
+uv run li-agent resume SESSION_ID --max-steps 40
 # 自定义存储目录时，各命令均可传 --sessions-dir D:\agent-sessions
 ```
 
 `--max-steps` 是本轮请求步数上限，恢复沿用本轮已用步数，不归零；单轮旧会话行为与原来一致。resume 使用保存的原始任务和绝对工作区，保留完整消息、用量、近期动作及已成功生成的摘要；摘要已报告用量不会重复计入。已完成的会话直接展示保存结果，不再请求模型。sessions 和 show 无需 API key，也不请求模型。
 
-在交互式终端运行 `uv run coding-agent chat --workspace .`。Enter 提交，Ctrl+J 插入换行，空白输入时可用上下键浏览本会话的输入历史。输入 `/help` 看命令，输入 `/` 后按 Tab 补全。
+在交互式终端运行 `uv run li-agent chat --workspace .`。Enter 提交，Ctrl+J 插入换行，空白输入时可用上下键浏览本会话的输入历史。输入 `/help` 看命令，输入 `/` 后按 Tab 补全。
 
-使用 `uv run coding-agent chat --temporary` 或 `uv run coding-agent run "任务" --temporary` 可将会话记录保存在内存中。临时模式仍会实际操作工作区文件。进程内支持追问、命名、分叉、导入和显式导出，退出后可通过已导出的文件另行导入。
+使用 `uv run li-agent chat --temporary` 或 `uv run li-agent run "任务" --temporary` 可将会话记录保存在内存中。临时模式仍会实际操作工作区文件。进程内支持追问、命名、分叉、导入和显式导出，退出后可通过已导出的文件另行导入。
 
 运行过程中可继续编辑输入。普通消息或 `/steer <消息>` 会在当前模型响应及已请求的整批工具结束后进入。方向调整沿用本轮步数预算。`/follow <消息>` 在当前工作正常完成后作为下一轮执行。空闲时也可先排队，再提交主任务。
 
@@ -153,7 +153,7 @@ uv run coding-agent resume SESSION_ID --max-steps 40
 ```powershell
 Remove-Item Env:\AGENT_API_KEY -ErrorAction SilentlyContinue
 $env:NO_PROXY = "agi.tongji.edu.cn"
-uv run coding-agent chat
+uv run li-agent chat
 ```
 
 `run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 已消费事件显示实时正文与工具开始/最终结果，尚无工具 stdout 中途更新。

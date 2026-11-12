@@ -1,6 +1,8 @@
-# coding-agent 产品说明书
+# Li-Agent 产品说明书
 
 适用版本：以 `c7bc78c` 为基线并包含已验收人工审批的本地版本；更新日期 2026-11-10（含本次待审核本地改动）。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+
+项目现名 **Li-Agent**，安装包和命令为 `li-agent`；Python 模块入口 `python -m coding_agent`、用户规则目录 `~/.coding-agent/` 和已有会话存储保持兼容。本机目录仍为 `D:\test\coding-agent`，目录重命名因占用暂缓。
 
 ## 1. 产品用途
 
@@ -40,7 +42,7 @@ AGENT_SESSION_DIR=.agent-sessions
 ### 2.2 完成第一轮对话
 
 ```powershell
-uv run coding-agent chat --workspace D:/test/agent-playground
+uv run li-agent chat --workspace D:/test/agent-playground
 ```
 
 在输入区提交：
@@ -58,10 +60,10 @@ uv run coding-agent chat --workspace D:/test/agent-playground
 首次任务创建后会得到会话 ID。输入 `/session` 查看信息，输入 `/exit` 退出。以后用实际 ID 重新打开：
 
 ```powershell
-uv run coding-agent chat --session SESSION_ID
+uv run li-agent chat --session SESSION_ID
 ```
 
-`SESSION_ID`、`NEW_ID` 和后文的数字编号都是占位示例，请替换为程序实际显示的值。`uv run python -m coding_agent` 与 `uv run coding-agent` 使用同一入口。
+`SESSION_ID`、`NEW_ID` 和后文的数字编号都是占位示例，请替换为程序实际显示的值。`uv run python -m coding_agent` 与 `uv run li-agent` 使用同一入口。
 
 ## 3. 配置参考
 
@@ -140,12 +142,12 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 普通 run 和 chat 自动保存会话。可用名称标记用途，并按项目查找：
 
 ```powershell
-uv run coding-agent sessions --workspace D:/test/agent-playground
-uv run coding-agent show SESSION_ID
-uv run coding-agent diagnose SESSION_ID
-uv run coding-agent name SESSION_ID "修复配置解析"
-uv run coding-agent chat --session SESSION_ID
-uv run coding-agent chat --continue --workspace D:/test/agent-playground
+uv run li-agent sessions --workspace D:/test/agent-playground
+uv run li-agent show SESSION_ID
+uv run li-agent diagnose SESSION_ID
+uv run li-agent name SESSION_ID "修复配置解析"
+uv run li-agent chat --session SESSION_ID
+uv run li-agent chat --continue --workspace D:/test/agent-playground
 ```
 
 `--continue` 打开指定工作区最近修改的会话；没有记录时进入新会话。如果最近会话未完成且不适合直接打开，会显示恢复提示，不会自动执行不确定的工具。
@@ -155,7 +157,7 @@ uv run coding-agent chat --continue --workspace D:/test/agent-playground
 **打开后追问**用于正常完成的会话，以及显式等待编辑或导航输入的分支。**resume** 用于适用的未完成任务，继续原轮次和已有预算：
 
 ```powershell
-uv run coding-agent resume SESSION_ID --max-steps 60
+uv run li-agent resume SESSION_ID --max-steps 60
 ```
 
 增加 max-steps 是提高原轮总步数上限，不是重新获得 60 步。审批暂停、无进展和工具结果未确认等状态仍会拒绝恢复。chat 中的 `/resume` 使用同一套保护。
@@ -163,7 +165,7 @@ uv run coding-agent resume SESSION_ID --max-steps 60
 临时会话只保存在当前进程内：
 
 ```powershell
-uv run coding-agent chat --temporary --workspace D:/test/agent-playground
+uv run li-agent chat --temporary --workspace D:/test/agent-playground
 ```
 
 临时会话中的文件工具仍真实操作工作区。退出前可以显式 `/export` 保存记录；退出后不能通过原内存会话 ID 找回它。
@@ -196,10 +198,10 @@ chat 消息区会保留完整审批详情、下一步提示、错误及决定处
 独立终端入口如下，默认仅查看：
 
 ```powershell
-uv run coding-agent approval SESSION_ID
-uv run coding-agent approval SESSION_ID --decision approve --token TOKEN
-uv run coding-agent approval SESSION_ID --decision reject --token TOKEN
-uv run coding-agent approval SESSION_ID --decision cancel --token TOKEN
+uv run li-agent approval SESSION_ID
+uv run li-agent approval SESSION_ID --decision approve --token TOKEN
+uv run li-agent approval SESSION_ID --decision reject --token TOKEN
+uv run li-agent approval SESSION_ID --decision cancel --token TOKEN
 ```
 
 这些入口需要应用配置；查看和取消不调用模型，批准或拒绝后的任务继续会调用模型。取消后任务仍暂停，CLI 可返回未完成退出码 1。chat 可重新打开等待审批的会话后操作；有未决工具时仍拒绝打开执行。运行中的普通输入或模型回复不构成人工批准。
@@ -240,12 +242,12 @@ uv run coding-agent approval SESSION_ID --decision cancel --token TOKEN
 用 `/tree` 看分支关系和当前位置，再用 `/open NEW_ID` 切换。离线等价命令为：
 
 ```powershell
-uv run coding-agent history SESSION_ID --all
-uv run coding-agent fork SESSION_ID --node 3
-uv run coding-agent fork SESSION_ID --message 4
-uv run coding-agent fork SESSION_ID --turn 1
-uv run coding-agent tree --workspace D:/test/agent-playground
-uv run coding-agent chat --session NEW_ID
+uv run li-agent history SESSION_ID --all
+uv run li-agent fork SESSION_ID --node 3
+uv run li-agent fork SESSION_ID --message 4
+uv run li-agent fork SESSION_ID --turn 1
+uv run li-agent tree --workspace D:/test/agent-playground
+uv run li-agent chat --session NEW_ID
 ```
 
 ### 6.1 携带源分支摘要
@@ -279,7 +281,7 @@ uv run coding-agent chat --session NEW_ID
 ```
 
 ```powershell
-uv run coding-agent compact SESSION_ID --focus "保留公开接口和未完成事项"
+uv run li-agent compact SESSION_ID --focus "保留公开接口和未完成事项"
 ```
 
 compact 需要模型接口。分支摘要与 compact 摘要分别保存，共同占用输入预算。固定内容仍放不下时会停止并提示超预算，不会假装支持更大的模型窗口。等待原文编辑、等待节点继续或未决工具等状态不能直接 compact。
@@ -299,8 +301,8 @@ HTML 用于离线阅读，JSONL 用于结构化存档和重新导入。导出会
 导入仅接受本项目支持的完整 JSONL，最大 32 MiB，会校验结构并分配新 ID。默认保留原工作区；必要时显式重绑：
 
 ```powershell
-uv run coding-agent export SESSION_ID D:/exports/conversation.jsonl
-uv run coding-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-playground
+uv run li-agent export SESSION_ID D:/exports/conversation.jsonl
+uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-playground
 ```
 
 重绑只修改工作区绑定，不迁移文件。导入后是否可打开或恢复仍由原状态决定。新摘要和导航记录需要支持它们的版本读取，旧版读取器会拒绝含这些记录的日志。
@@ -309,7 +311,7 @@ uv run coding-agent import D:/exports/conversation.jsonl --workspace D:/test/age
 
 ### 9.1 终端命令
 
-下表的命令均以 `uv run coding-agent` 为前缀。参数详情可离线查看 `--help`，如 `uv run coding-agent fork --help`。
+下表的命令均以 `uv run li-agent` 为前缀。参数详情可离线查看 `--help`，如 `uv run li-agent fork --help`。
 
 | 命令 | 用途 | 常用参数 |
 | --- | --- | --- |
@@ -389,7 +391,7 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 Remove-Item Env:\AGENT_API_KEY -ErrorAction SilentlyContinue
 $env:NO_PROXY = 'agi.tongji.edu.cn'
 $env:PYTHONIOENCODING = 'utf-8'
-uv run coding-agent chat --workspace D:/test/agent-playground
+uv run li-agent chat --workspace D:/test/agent-playground
 ```
 
 这会让应用重新从 `.env` 读取密钥，并让该主机绕过代理；不修改全局代理设置。其他服务请按实际网络要求配置，不直接照抄中转站名称。

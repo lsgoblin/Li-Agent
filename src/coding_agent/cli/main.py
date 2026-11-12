@@ -21,7 +21,7 @@ from coding_agent.core.export import redact
 from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
 from .chat import chat
 
-app = typer.Typer(add_completion=False, help="终端 coding agent")
+app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
 
 
 @app.callback()

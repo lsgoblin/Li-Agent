@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "coding-agent"
+name = "Li-Agent"
 version = "0.1.0"
-description = "自研终端 coding agent：读文件、改代码、跑命令，直到测试变绿"
+description = "Li-Agent：自研终端编程助手：读文件、改代码、跑命令，直到测试变绿"
 requires-python = ">=3.12"
 dependencies = [
     "openai>=1.40",
@@ -22,7 +22,7 @@ dev = [
 ]
 
 [project.scripts]
-coding-agent = "coding_agent.cli.main:main"
+li-agent = "coding_agent.cli.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
