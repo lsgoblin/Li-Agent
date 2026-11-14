@@ -24,6 +24,8 @@ coding_agent -> agent_core -> agent_ai
 
 每天开工按 [每日任务规则](docs/tasks/README.md) 创建或续写 `docs/tasks/YYYYMMDD-tasks.md`，记录当日范围、工期、完成情况及临时新增；首份台账见 [2026-11-09](docs/tasks/20261109-tasks.md)。
 
+当前接续开发见 [11-14 任务](docs/tasks/20261114-tasks.md)和 [11-13 台账](docs/tasks/20261113-tasks.md)：main/c55b588；Bash 01～08 实现及适用验证待审核，09/10 跨日收尾已由 11-14 两项交付待审核。旧交接与失败证据保留；未提交/push，父级完成统计不自动提升。
+
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
 | `src/agent_ai/openai_compatible.py`、`types.py` | 模型调用、流式分片累积、统一事件与用量结构 | 必须自己写 |
@@ -156,15 +158,15 @@ $env:NO_PROXY = "agi.tongji.edu.cn"
 uv run li-agent chat
 ```
 
-`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 已消费事件显示实时正文与工具开始/最终结果，尚无工具 stdout 中途更新。
+`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 消费工具更新快照及最终结果；Bash 使用合流尾部输出，100ms 尾沿更新、最终/取消快照与最近 5 个视觉行展示已接入，完整路径/警告/耗时独立，适用证据见[对齐映射](docs/reports/20261113-bash-alignment.md)。
 
 工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
 
 应用默认在每次模型请求前检查上下文，按完整消息组删除最旧的可删内容，保留全部 system、初始任务和最新组及对应 reasoning。完整历史留在状态中；固定内容仍超预算时以 `context_overflow` 停止，不发送下一次请求，也不增加请求步数。
 
-`AGENT_BASH_PATH` 可指定 Bash 的绝对路径，例如 Windows 上的 `D:/Git/bin/bash.exe`。留空时，Windows 依次检查 Program Files 中的 Git Bash、PATH 中 Git 的同安装目录、PATH 中的 Bash。旧 WSL 启动器和 WindowsApps 别名不参与自动查找。其他平台从 PATH 查找 Bash。找不到 Bash 时，工具会提示如何配置。
+`AGENT_BASH_PATH` 可指定 Bash 的绝对路径，例如 Windows 上的 `D:/Git/bin/bash.exe`。留空时，Windows 依次检查 Program Files 中的 Git Bash、PATH 中 Git 的同安装目录、PATH 中的 Bash。PATH 回退可识别旧 WSL 启动器，以 -s/stdin 传命令并在 WSL 内复用 POSIX 后端监督，需要 WSL Python 3.12+ 和 wslpath；其他平台先检查 /bin/bash，再查 PATH Bash，最后回退 sh。找不到 Bash 时，工具会提示如何配置。
 
-stdout 和 stderr 分别优先按 UTF-8 解码。Windows 默认使用系统 OEM 代码页处理非 UTF-8 输出，可用 `AGENT_BASH_FALLBACK_ENCODING` 指定已知编码，例如 `gbk`。长输出按字节保留头尾，编码判断基于保留的片段。同一输出流混用编码时可能出现乱码。
+stdout/stderr 使用异步管道按接收顺序合流，默认增量 UTF-8，非法字节替换；`AGENT_BASH_FALLBACK_ENCODING` 仅显式选择整个流的兼容编码（如 gbk），不自动猜码。公开参数为 command/可选 timeout（秒，允许小数，省略无超时）；只返回尾部最多 2000 行或 51200 字节，截断时提供系统临时目录中的单个完整原始日志路径，短输出不创建文件。日志关闭后保留，用户手动清理；历史超时兼容及平台范围见[说明书](docs/product/manual.md)。
 
 模型请求带有系统提示，说明工作区、操作系统、可用工具和 Bash 环境。规则先从 `~/.coding-agent/` 加载，再从最近的 Git 根目录向下加载到工作区。工作区不在 Git 仓库内时只检查工作区本身和用户目录。每个目录按 `AGENTS.md`、`AGENTS.MD`、`.AGENTS.md`、`CLAUDE.md`、`CLAUDE.MD` 的顺序选第一个有效候选。越接近工作区的规则优先，解析后的同一文件只加载一次，指向作用域外的链接会被跳过。
 
@@ -223,3 +225,5 @@ IDE 插件、多模型路由、RAG 知识库、Web UI、并行子 agent（有余
 11-10 本地交付：已配置模型显式切换、403 边界与真实续跑、缓存/执行指标及 CLI 底栏，已验收并获审核；见 [Day 9](docs/history/day9.md)与[使用说明](docs/product/manual.md#12-403-后切换模型与运行指标11-10-本地交付)。
 
 通用接口：使用 `AGENT_API_KEY`、`AGENT_BASE_URL`、`AGENT_MODEL` 指定 Chat Completions 兼容服务。三项均为必填，无默认端点/模型；旧配置名和旧模块已移除；见[配置说明](docs/product/manual.md#3-配置参考)。
+
+审核登记（2026-11-14）：用户已审核通过本次 Bash 对齐及精确格式修正交付，并授权中文 commit；仅认可实际交付和适用证据，未覆盖不变。独立改动保留，不 push，实际提交以 Git 记录为准。

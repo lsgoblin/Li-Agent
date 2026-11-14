@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import pytest
-from openai import AuthenticationError
+from openai import AuthenticationError, PermissionDeniedError
 
 from agent_ai.openai_compatible import stream_chat
 from coding_agent.core.tools import build_default_registry
@@ -63,12 +63,13 @@ async def test_live_invalid_key_propagates_authentication_error(api_config):
     )
     try:
         async with asyncio.timeout(90):
-            with pytest.raises(AuthenticationError):
+            with pytest.raises((AuthenticationError, PermissionDeniedError)) as rejected:
                 async for event in response:
                     events.append(event)
     finally:
         await response.aclose()
 
+    assert rejected.value.status_code in (401, 403)
     assert not events, "鉴权失败不应产生正常响应事件。"
 
 

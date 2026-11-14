@@ -13,8 +13,9 @@ def build_system_prompt(
     workspace: Path, tool_names: list[str], bash_path: str | None, input_budget: int,
 ) -> tuple[str, tuple[str, ...]]:
     sections = [
-        "你是终端编程助手。使用可用工具检查工作区、修改文件并验证结果。"
-        "简要报告实际完成的修改、涉及的路径和已运行的验证。",
+        "你是终端编程助手。按用户要求完成任务，需要检查、修改或验证工作区时使用可用工具。"
+        "遵守用户及项目规则指定的回复格式；精确输出要求只返回指定内容。"
+        "未规定回复格式的开发任务，简要报告实际完成的修改、涉及的路径和已运行的验证。",
         f"工作区及命令初始目录：{workspace.as_posix()}",
         f"操作系统：{system()}",
         f"可用工具：{', '.join(tool_names)}",
@@ -28,6 +29,8 @@ def build_system_prompt(
             sections.append(
                 f"命令解释器为 Bash（{shell}），请使用 Bash 语法。"
                 "命令需要审批时，向用户报告并等待审批。"
+                "Bash 参数为 command 和可选 timeout（秒，允许小数），省略时不设超时。"
+                "结果只返回尾部最多 2000 行或 51200 字节，截断时按完整日志路径查看。"
             )
     if {"grep", "find", "ls"}.issubset(tool_names):
         sections.append("优先用 grep 搜索内容、find 查找文件、ls 浏览目录。")

@@ -387,7 +387,8 @@ class SummaryContext:
         self._attempted_until = target
 
     def _request(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        messages = [{k: v for k, v in m.items() if k != "approval_required"} if "approval_required" in m else m for m in messages]
+        messages = [{k: v for k, v in m.items() if k not in {"approval_required", "approval_contract"}}
+                    if "approval_required" in m or "approval_contract" in m else m for m in messages]
         if self.branch_summaries:
             messages = list(messages)
             index = next(i for i, m in enumerate(messages) if m["role"] == "user")

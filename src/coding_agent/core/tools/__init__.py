@@ -3,3 +3,7 @@
 from .registry import build_default_registry
 
 __all__ = ["build_default_registry"]
+
+from .bash import create_bash_tool
+from .bash_options import BashOptions
+from .local_bash import create_local_bash_operations

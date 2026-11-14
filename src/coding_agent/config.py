@@ -44,6 +44,7 @@ class Config:
     max_output_tokens: int = 4_000
     context_safety_margin: int = 4_000
     use_summary: bool = True
+    bash_options: object | None = field(default=None, repr=False, compare=False)
     bash_path: str | None = None
     bash_fallback_encoding: str | None = None
     discovery_tools: bool = False

@@ -7,9 +7,10 @@ from pathlib import Path
 
 from agent_core.state import AgentState
 from .safety import Decision, SafetyPolicy
+from .tools.bash_input import validate_arguments, execution_arguments
 
 
-def approval_request(state: AgentState, workspace: str | None, shell: str, *, check_policy: bool = True) -> dict:
+def approval_request(state: AgentState, workspace: str | None, shell: str, *, check_policy: bool = True, execution_binding: dict | None = None, allow_unbound: bool = False) -> dict:
     if state.stop_reason != "requires_approval" or not workspace or (check_policy and not Path(workspace).is_dir()):
         raise ValueError("当前会话没有可审批的暂停请求或有效工作区。")
     if not isinstance(shell, str) or not Path(shell).is_absolute():
@@ -25,17 +26,34 @@ def approval_request(state: AgentState, workspace: str | None, shell: str, *, ch
     if call["function"]["name"] != "bash":
         raise ValueError("当前仅支持 Bash 命令审批。")
     args = json.loads(call["function"]["arguments"])
-    if (not isinstance(args, dict) or set(args) - {"command", "timeout_sec"}
-        or not isinstance(args.get("command"), str) or not args["command"].strip()
-        or "\x00" in args["command"] or type(args.get("timeout_sec", 60)) is not int
-        or args.get("timeout_sec", 60) < 1):
-        raise ValueError("待审批参数无效。")
+    validate_arguments(args, allow_legacy=True)
+    if "approval_contract" in results[0] and (type(results[0]["approval_contract"]) is not int
+                                             or results[0]["approval_contract"] not in (2, 3)):
+        raise ValueError("未知的审批参数契约，请人工核对请求。")
+    if results[0].get("approval_contract") in (2, 3):
+        validate_arguments(args)
+    if execution_binding is not None:
+        if (not isinstance(execution_binding, dict) or set(execution_binding) != {"command", "cwd", "shell", "env_sha256", "operations"}
+            or any(not isinstance(v, str) for v in execution_binding.values())
+            or not Path(execution_binding["cwd"]).is_absolute() or not Path(execution_binding["shell"]).is_absolute()
+            or len(execution_binding["env_sha256"]) != 64):
+            raise ValueError("实际执行绑定无效。")
+        validate_arguments({"command": execution_binding["command"]})
+    if results[0].get("approval_contract") == 3 and execution_binding is None and not allow_unbound:
+        raise ValueError("新版审批必须绑定实际执行上下文。")
     workspace = str(Path(workspace).resolve())
-    if check_policy and SafetyPolicy(workspace).check_command(args["command"]) is not Decision.ASK:
-        raise ValueError("该命令不属于可审批的 ASK 请求；拒绝规则不能被批准绕过。")
+    if check_policy:
+        raw = SafetyPolicy(workspace).check_command(args["command"])
+        actual = raw if execution_binding is None else SafetyPolicy(execution_binding["cwd"]).check_command(execution_binding["command"])
+        if raw is Decision.DENY or actual is Decision.DENY or Decision.ASK not in (raw, actual):
+            raise ValueError("该命令不属于可审批的 ASK 请求；拒绝规则不能被批准绕过。")
     payload = {"state": asdict(state), "workspace": workspace, "shell": shell}
+    if execution_binding is not None:
+        payload["execution_binding"] = execution_binding
     token = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    return {"token": token, "call": call, "arguments": args, "workspace": workspace, "shell": shell}
+    return {"approval_contract": results[0].get("approval_contract"), "token": token, "call": call, "arguments": args, "workspace": workspace, "shell": shell,
+            "execution_arguments": execution_arguments(args, contract=results[0].get("approval_contract")),
+            **({"execution_binding": execution_binding} if execution_binding is not None else {})}
 
 
 def approved_messages(request: dict, content: str) -> list[dict]:

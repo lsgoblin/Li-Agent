@@ -37,8 +37,8 @@ async def test_original_public_stubs_fail_all_five_independent_checks(tmp_path):
         assert result.failure_kind == "context_overflow"
         verification = result.extra["verification"]
         assert verification["meta"]["exit_code"] == 1
-        assert "Ran " in verification["meta"]["stderr"]
-        assert "FAILED" in verification["meta"]["stderr"]
+        assert "Ran " in verification["meta"]["output"]
+        assert "FAILED" in verification["meta"]["output"]
 
 
 async def test_original_tests_are_used_even_if_workspace_tests_are_replaced(tmp_path):
@@ -60,4 +60,4 @@ async def test_original_tests_are_used_even_if_workspace_tests_are_replaced(tmp_
         task.verify_command.replace("{eval_root}", str(runner.EVAL_ROOT)), workspace_root=str(tmp_path),
     )
     assert checked.ok, checked.content
-    assert "Ran 12 tests" in checked.meta["stderr"]
+    assert "Ran 12 tests" in checked.meta["output"]

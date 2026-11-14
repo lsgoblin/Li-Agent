@@ -2,7 +2,6 @@ import asyncio
 import os
 import shlex
 import sys
-from io import BytesIO
 from pathlib import Path
 
 import pytest
@@ -38,9 +37,9 @@ async def test_bash_reports_cwd_output_and_exit(
 
     assert result.ok is (exit_code == 0)
     assert result.meta["exit_code"] == exit_code
-    assert str(tmp_path.resolve()) in result.meta["stdout"]
-    assert "中文输出" in result.meta["stdout"]
-    assert "error-message" in result.meta["stderr"]
+    assert str(tmp_path.resolve()) in result.meta["output"]
+    assert "中文输出" in result.meta["output"]
+    assert "error-message" in result.meta["output"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows CMD 输出代码页")
@@ -49,13 +48,14 @@ async def test_bash_decodes_native_chinese_output(tmp_path):
     bash = build_default_registry(str(tmp_path), bash_fallback_encoding="gbk").get("bash")
     result = await bash.execute('MSYS2_ARG_CONV_EXCL="*" cmd.exe /d /c "chcp 936 >nul & dir /b"')
     assert result.ok, result.content
-    assert result.meta["stdout"].strip() == "中文.txt"
+    assert result.meta["output"].strip() == "中文.txt"
 
 
-def test_truncated_utf8_does_not_trigger_fallback_at_split_characters():
-    data = BytesIO(("中文" * 8).encode("utf-8"))
-    output = bash_module._read_output(data, "latin-1", limit=10)
-    assert output.splitlines() == ["中", "...省略 38 字节...", "文"]
+def test_truncated_utf8_keeps_character_boundaries():
+    from coding_agent.core.tools.output_accumulator import truncate_tail
+    output = truncate_tail("中文" * 8, max_bytes=10)
+    assert output["content"] == "文中文"
+    assert output["last_line_partial"]
 
 
 async def test_bash_reports_missing_explicit_path_without_falling_back(tmp_path):
@@ -87,13 +87,12 @@ async def test_bash_truncates_both_streams(tmp_path):
     result = await bash.execute(command)
 
     assert result.ok
-    assert "省略" in result.meta["stdout"]
-    assert result.meta["stdout"].startswith("HEAD")
-    assert result.meta["stdout"].rstrip().endswith("TAIL")
-    assert len(result.meta["stdout"]) < 12500
-    assert result.meta["stderr"].startswith("ERR")
-    assert result.meta["stderr"].rstrip().endswith("END")
-    assert len(result.meta["stderr"]) < 12500
+    assert result.meta["truncation"]["truncated"]
+    assert len(result.meta["output"].encode("utf-8")) <= 51200
+    raw = Path(result.meta["full_output_path"]).read_bytes()
+    assert b"HEAD" in raw and b"TAIL" in raw and b"ERR" in raw and b"END" in raw
+    assert len(raw) == 100014 + 2 * len(os.linesep)
+
 
 
 @pytest.mark.parametrize(
@@ -136,11 +135,11 @@ async def test_bash_rejects_invalid_timeout(
     bash = build_default_registry(str(tmp_path)).get("bash")
     result = await bash.execute(
         "echo hello",
-        timeout_sec=timeout,
+        timeout=timeout,
     )
 
     assert not result.ok
-    assert "正整数" in result.content
+    assert "有限正数" in result.content
 
 
 def child_command(tmp_path):
@@ -168,12 +167,12 @@ async def test_bash_timeout_kills_child_tree(tmp_path):
     command = child_command(tmp_path)
     bash = build_default_registry(str(tmp_path)).get("bash")
 
-    result = await bash.execute(command, timeout_sec=2)
+    result = await bash.execute(command, timeout=2)
 
     assert not result.ok
     assert result.meta["timed_out"]
     assert (tmp_path / "child.pid").exists()
-    assert "started" in result.meta["stdout"]
+    assert "started" in result.meta["output"]
 
     await asyncio.sleep(2)
     assert not (tmp_path / "leaked.txt").exists()

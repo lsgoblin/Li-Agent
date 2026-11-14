@@ -9,6 +9,9 @@ from pathlib import Path
 import asyncio
 from inspect import isawaitable
 from time import monotonic
+from uuid import uuid4
+import json
+from copy import deepcopy
 
 from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
@@ -24,6 +27,7 @@ from .core.session import SessionStore
 from .core.metrics import measured_stream
 from .core.tools import build_default_registry
 from .core.tools.bash import execute as execute_bash, resolve_bash
+from .core.tools.bash_options import resolve_context, context_binding
 
 
 def session_config(config: Config, store: SessionStore, session_id: str) -> Config:
@@ -67,8 +71,8 @@ async def _execute(
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
     tools = build_default_registry(
         config.workspace,
-        bash_path=config.bash_path,
-        bash_fallback_encoding=config.bash_fallback_encoding,
+        bash_path=_shell_path(config),
+        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options,
         discovery_tools=config.discovery_tools,
     )
     rule_files: tuple[str, ...] = ()
@@ -78,7 +82,7 @@ async def _execute(
         if not context.system_prompt:
             context.system_prompt, rule_files = await _disk(
                 build_system_prompt, Path(config.workspace), tools.names(),
-                config.bash_path, config.input_token_budget,
+                _shell_path(config), config.input_token_budget,
             )
         return await context(messages, schemas)
 
@@ -146,11 +150,32 @@ async def _execute(
     return state
 
 
+def _shell_path(config):
+    return (config.bash_options.shell_path if config.bash_options is not None else None) or config.bash_path
+
+
+async def _approval_plan(store, session_id, shell, config):
+    request = await _disk(store.approval, session_id, shell, check_policy=False)
+    context = resolve_context(request["arguments"]["command"], request["workspace"], config.bash_options, shell)
+    binding = context_binding(context, config.bash_options)
+    return request, context, binding
+
+
 async def approval_details(session_id: str, config: Config, *, store: SessionStore | None = None) -> dict:
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        shell = str(await _disk(resolve_bash, config.bash_path))
-        return await _disk(store.approval, session_id, shell)
+        shell = str(await _disk(resolve_bash, _shell_path(config)))
+        request, context, binding = await _approval_plan(store, session_id, shell, config)
+        details = await _disk(store.approval, session_id, shell, execution_binding=binding)
+        import os
+        import re
+        if request["approval_contract"] != 3:
+            details["legacy_token"] = request["token"]
+            details["legacy_review_required"] = True
+        details["env_overrides"] = {k: ("[REDACTED]" if re.search("KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE", k, re.I) else v)
+                                    for k, v in context["env"].items() if os.environ.get(k) != v}
+        details["env_overrides"].update({k: "[未传入]" for k in os.environ if k not in context["env"]})
+        return details
 
 
 async def decide_approval(
@@ -160,17 +185,52 @@ async def decide_approval(
     """只由显式用户入口调用；不放宽普通 resume，也不恢复未决工具。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        shell = str(await _disk(resolve_bash, config.bash_path))
-        request = await _disk(store.choose_approval, session_id, token, shell, choice)
+        shell = str(await _disk(resolve_bash, _shell_path(config)))
+        _, context, binding = await _approval_plan(store, session_id, shell, config)
+        request = await _disk(store.choose_approval, session_id, token, shell, choice, execution_binding=binding)
         if choice == "cancel":
             return await _disk(store.load, session_id)
         if choice == "approve":
             args = request["arguments"]
-            # 此参数没有加入模型工具 Schema；仅来自已持久化并核对的批准。
-            result = await execute_bash(**args, workspace_root=request["workspace"], shell_path=shell,
-                fallback_encoding=config.bash_fallback_encoding,
-                approved_command=(args["command"], request["workspace"]))
-            await _disk(store.finish_approval, session_id, token, result.to_message())
+            # Choice is already durably bound; display cannot authorize or replay it.
+            run_id, sequence = uuid4().hex, 0
+            observer = on_event
+            started = monotonic()
+            state = await _disk(store.load, session_id, allow_pending=True)
+            common = {"tool_call_id": "approved_" + token[:24], "tool_name": "bash",
+                      "arguments": json.dumps(args, ensure_ascii=False), "skipped": False}
+
+            async def notify(kind, **data):
+                nonlocal sequence, observer
+                sequence += 1
+                if observer is not None:
+                    try:
+                        value = observer(RunEvent(kind, run_id, sequence, session_id, state.step, deepcopy(data)))
+                        if isawaitable(value):
+                            await value
+                    except Exception:
+                        observer = None
+
+            async def update(result):
+                await notify("tool_update", **common, result=result, elapsed=monotonic() - started)
+
+            await notify("run_start", tokens_out=state.tokens_out, turn_start_step=state.turn_start_step)
+            await notify("tool_start", **common)
+            result, saved = None, False
+            try:
+                result = await execute_bash(**request["execution_arguments"], workspace_root=request["workspace"], shell_path=shell,
+                    fallback_encoding=config.bash_fallback_encoding, on_update=update,
+                    approved_command=(context["command"], context["cwd"]),
+                    options=config.bash_options, _context=context)
+                await _disk(store.finish_approval, session_id, token, result.to_message())
+                saved = True
+            finally:
+                await notify("tool_end", **common, result=result if saved else None,
+                             elapsed=monotonic() - started)
+                await notify("run_end", stop_reason="approved" if saved else "interrupted_tools",
+                             persisted=saved, finished=False, tokens_in=state.tokens_in,
+                             tokens_out=state.tokens_out, interrupted_tools=not saved)
+
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         return await _execute(task, replace(config, workspace=request["workspace"],
@@ -280,8 +340,8 @@ async def compact_session(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
         tools = build_default_registry(
-            workspace, bash_path=config.bash_path,
-            bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
+            workspace, bash_path=_shell_path(config),
+            bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
         )
         context = SummaryContext(
             CompactPolicy(input_token_budget=config.input_token_budget),
@@ -292,7 +352,7 @@ async def compact_session(
         context.restore(state)
         context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
         context.system_prompt, _ = await _disk(
-            build_system_prompt, Path(workspace), tools.names(), config.bash_path, config.input_token_budget,
+            build_system_prompt, Path(workspace), tools.names(), _shell_path(config), config.input_token_budget,
         )
         try:
             await context.manual(state.messages, tools.schemas(), focus=focus)
@@ -335,13 +395,13 @@ async def summarize_branch(
                 item.update(text=result.text, error=result.error)
                 if result.text:
                     workspace = await _disk(store.workspace, session_id)
-                    tools = build_default_registry(workspace, bash_path=config.bash_path,
-                        bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools)
+                    tools = build_default_registry(workspace, bash_path=_shell_path(config),
+                        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
                     context.branch_summaries = [*info["summaries"], item]
                     context.system_prompt, _ = await _disk(build_system_prompt, Path(workspace), tools.names(),
-                                                          config.bash_path, config.input_token_budget)
+                                                          _shell_path(config), config.input_token_budget)
                     # 复用实际发送视图和预算检查，不调用摘要或任务模型。
                     await context(state.messages, tools.schemas())
         except asyncio.CancelledError:

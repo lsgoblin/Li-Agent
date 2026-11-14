@@ -5,7 +5,7 @@ from functools import partial
 
 from agent_core.tools import ToolRegistry
 
-from .bash import BASH
+from .bash import BASH, create_bash_tool
 from .discovery import FIND, GREP, LS
 from .edit import EDIT
 from .read import READ
@@ -18,6 +18,7 @@ def build_default_registry(
     bash_path: str | None = None,
     bash_fallback_encoding: str | None = None,
     discovery_tools: bool = False,
+    bash_options=None,
 ) -> ToolRegistry:
     registry = ToolRegistry()
     selected = (READ, EDIT, BASH, WRITE)
@@ -26,6 +27,8 @@ def build_default_registry(
     for tool in selected:
         options = {"workspace_root": workspace_root}
         if tool is BASH:
-            options.update(shell_path=bash_path, fallback_encoding=bash_fallback_encoding)
+            registry.register(create_bash_tool(workspace_root, options=bash_options, shell_path=bash_path,
+                                               fallback_encoding=bash_fallback_encoding))
+            continue
         registry.register(replace(tool, execute=partial(tool.execute, **options)))
     return registry

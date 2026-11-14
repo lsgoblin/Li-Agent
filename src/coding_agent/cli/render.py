@@ -36,10 +36,35 @@ def tool_preview(text: str, width: int, *, lines: int = 12) -> str:
             + "\n".join(line.plain for line in wrapped[-(lines - head):]))
 
 
+def bash_output(meta, width, *, expanded=False):
+    output = terminal_text(meta.get("output", "")) or "(无输出)"
+    wrapped = Text(output).wrap(status_console, max(1, width), overflow="fold")
+    if not expanded and len(wrapped) > 5:
+        output = f"…（此前省略 {len(wrapped) - 5} 个显示行）\n" + "\n".join(line.plain for line in wrapped[-5:])
+    warnings = []
+    truncation = meta.get("truncation", {})
+    if truncation.get("truncated"):
+        if truncation["last_line_partial"]:
+            warnings.append("输出截断：末行仅显示尾部")
+        else:
+            end = truncation["total_lines"]
+            warnings.append(f"输出截断：显示 {end - truncation['output_lines'] + 1}～{end} / {end} 行")
+    if meta.get("full_output_path"):
+        warnings.append("完整日志：" + meta["full_output_path"])
+    if meta.get("timed_out"):
+        warnings.append("命令执行超时")
+    if meta.get("cancelled"):
+        warnings.append("命令已中止，结果未确认")
+    if meta.get("exit_code") is not None:
+        warnings.append(f"exit_code={meta['exit_code']}")
+    return output, "\n".join(warnings)
+
+
 def approval_text(request: dict, config: Config) -> str:
     safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
     return ("待审批请求（仅此命令；不授权同批其他工具或后续命令）\n"
-            + json.dumps({k: safe[k] for k in ("workspace", "shell", "arguments", "max_steps")},
+            + ("历史 token 仅供核对；请重新核对此处实际执行上下文，使用当前 approval_token。\n" if safe.get("legacy_review_required") else "")
+            + json.dumps({k: safe[k] for k in ("workspace", "shell", "arguments", "max_steps", "execution_arguments", "execution_binding", "env_overrides", "legacy_token", "legacy_review_required") if k in safe},
                          ensure_ascii=False, indent=2)
             + f"\napproval_token={safe['token']} call_id={safe['call']['id']}")
 
@@ -219,11 +244,33 @@ def render_sessions(entries: list[dict]) -> None:
         )
 
 
-def render_state(state: AgentState, *, show_content: bool = True) -> None:
+def render_state(state: AgentState, *, show_content: bool = True, show_bash_results=False, expanded_tools=False) -> None:
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
     console.print(f"tokens in={state.tokens_in} out={state.tokens_out}")
+    if show_bash_results:
+        calls = {c["id"]: c["function"] for m in state.messages for c in m.get("tool_calls", [])}
+        for message in state.messages:
+            call = calls.get(message.get("tool_call_id"), {})
+            if message.get("role") != "tool" or call.get("name") != "bash":
+                continue
+            body = terminal_text(message.get("content", ""))
+            status = body.split("\n", 1)[0]
+            warning = ""
+            if body.endswith("]") and "\n[输出已截断" in body:
+                body, warning = body.rsplit("\n[输出已截断", 1)
+                warning = "[输出已截断" + warning
+            if not expanded_tools:
+                wrapped = Text(body).wrap(console, max(1, console.width), overflow="fold")
+                if len(wrapped) > 5:
+                    body = f"…（此前省略 {len(wrapped)-5} 个显示行）\n" + "\n".join(line.plain for line in wrapped[-5:])
+                    if "exit_code=" in status:
+                        body = status + "\n" + body
+            arguments = terminal_text(call.get("arguments", ""))
+            if not expanded_tools:
+                arguments = tool_preview(arguments, console.width, lines=3)
+            console.print("[Bash 最终结果]\n" + arguments + "\n" + body + ("\n" + warning if warning else ""), markup=False, highlight=False, emoji=False)
 
     if not show_content or not state.finished or not state.messages:
         return
@@ -272,7 +319,7 @@ class StreamRenderer:
             self.visual_message = True
         elif event.kind == "message_end":
             self.complete = True
-        elif event.kind in ("tool_start", "tool_end"):
+        elif event.kind in ("tool_start", "tool_update", "tool_end"):
             view.tool({**data, "display_id": f"{event.run_id}:{event.step}:{data['tool_call_id']}"},
                       ended=event.kind == "tool_end")
         elif event.kind == "run_start":
@@ -339,6 +386,8 @@ class StreamRenderer:
             if not self.verbose_tools:
                 args = tool_preview(args, status_console.width, lines=3)
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {args}")
+        elif event.kind == "tool_update":
+            self.status(f"[工具输出] {data['tool_name']}\n{terminal_text(data['result'].content)}")
         elif event.kind == "tool_end":
             result = data["result"]
             if result is None:
@@ -348,7 +397,11 @@ class StreamRenderer:
                      "工具超时" if result.meta.get("timed_out") else
                      "工具完成" if result.ok else "工具失败")
             content = result.to_message()
-            content = terminal_text(content) if self.verbose_tools else tool_preview(content, status_console.width)
+            if data["tool_name"] == "bash" and "output" in result.meta:
+                body, warnings = bash_output(result.meta, status_console.width, expanded=self.verbose_tools)
+                content = body + ("\n" + warnings if warnings else "")
+            else:
+                content = terminal_text(content) if self.verbose_tools else tool_preview(content, status_console.width)
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {data['elapsed']:.2f}s\n{content}")
         elif event.kind == "error":
             self.status(f"[运行错误] {data['stop_reason']}")

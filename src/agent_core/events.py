@@ -11,7 +11,7 @@ from typing import Any, Literal
 class RunEvent:
     kind: Literal[
         "run_start", "turn_start", "text_delta", "reasoning_delta",
-        "message_end", "tool_start", "tool_end", "turn_end", "error", "run_end",
+        "message_end", "tool_start", "tool_update", "tool_end", "turn_end", "error", "run_end",
     ]
     run_id: str
     sequence: int

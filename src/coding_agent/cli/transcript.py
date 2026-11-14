@@ -42,13 +42,17 @@ class Transcript:
                      "arguments": data.get("arguments", ""), "expanded": self.verbose}
             self.blocks.append(block)
         block.update(status="跳过" if data.get("skipped") else "运行中")
+        if data.get("result") is not None:
+            block["meta"] = dict(data["result"].meta)
+        if not ended and data.get("result") is not None:
+            block.update(text=data["result"].content, elapsed=data.get("elapsed", 0))
         if ended:
             result = data.get("result")
             block.update(status=("中止·结果未确认" if result is None else
                 "跳过" if data.get("skipped") else "待审批·未执行" if result.meta.get("requires_approval") else
                 "超时" if result.meta.get("timed_out") else
                 "完成" if result.ok else "失败"),
-                text=result.to_message() if result is not None else "请核对会话状态，禁止自动重放。",
+                text=result.to_message() if result is not None else block.get("text", "") + "\n请核对会话状态，禁止自动重放。",
                 elapsed=data.get("elapsed", 0))
         self.version += 1
         self.offset = 0
@@ -75,15 +79,19 @@ class Transcript:
                 # 显式前景/背景配对，深浅终端都不依赖默认背景色。
                 bg = "#253342" if status in ("运行中", "待审批·未执行") else "#20392d" if status == "完成" else "#482c31"
                 content = safe_text(b.get("text", "等待工具返回…"))
-                if not b["expanded"]:
+                warnings = ""
+                if b["name"] == "bash" and "output" in b.get("meta", {}):
+                    from .render import bash_output
+                    content, warnings = bash_output(b["meta"], max(1, width - 6), expanded=b["expanded"])
+                elif not b["expanded"]:
                     content = tool_preview(content, max(1, width - 6))
                     if self.interactive:
                         content = content.replace("--verbose-tools 查看完整返回", "Ctrl+O 最近工具展开/收起")
-                args = tool_preview(b["arguments"], max(1, width - 6), lines=3)
+                args = safe_text(b["arguments"]) if b["expanded"] else tool_preview(safe_text(b["arguments"]), max(1, width - 6), lines=3)
                 footer = f"{status} · {b['elapsed']:.2f}s" if "elapsed" in b else status
                 footer += " · Ctrl+O 最近工具展开/收起" if self.interactive else " · --verbose-tools 完整返回"
                 parts.append(Padding(Panel(Group(Text(f"{b['name']}  {args}", style="bold"),
-                    Text(content), Text(footer, style="italic")),
+                    Text(content), Text(warnings), Text(footer, style="italic")),
                     style=f"white on {bg}", border_style=f"white on {bg}", padding=(1, 1)), (0, 0, 1, 0)))
             else:
                 parts.append(Text(safe_text(b["text"]), style="dim"))

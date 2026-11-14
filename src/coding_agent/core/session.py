@@ -77,6 +77,10 @@ class SessionStore:
         if any("approval_required" in m and (m["role"] != "tool" or m["approval_required"] is not True)
                for m in state.messages):
             raise ValueError("审批标记只能位于工具结果中且必须为 true。")
+        if any("approval_contract" in m and (m.get("approval_required") is not True
+                or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3))
+               for m in state.messages):
+            raise ValueError("无效的审批参数契约。")
         initial_task = next(
             (m.get("content") for m in state.messages if m.get("role") == "user"), None,
         )
@@ -220,13 +224,14 @@ class SessionStore:
                 header["name"] = self._validate_name(record["name"])
             elif set(record) == {"approval_choice"}:
                 item = record["approval_choice"]
-                if (not isinstance(item, dict) or set(item) != {"token", "shell", "choice", "binding_session", "workspace"}
+                if (not isinstance(item, dict) or set(item) not in ({"token", "shell", "choice", "binding_session", "workspace"},
+                        {"token", "shell", "choice", "binding_session", "workspace", "execution_binding"})
                     or item["choice"] not in ("approve", "reject", "cancel") or pending is not None):
                     raise ValueError("审批决定记录无效。")
                 if (not isinstance(item["binding_session"], str) or re.fullmatch(r"[0-9a-f]{32}", item["binding_session"]) is None
                     or not isinstance(item["workspace"], str) or not Path(item["workspace"]).is_absolute()):
                     raise ValueError("审批来源绑定无效。")
-                request = approval_request(replace(state, session_id=item["binding_session"]), item["workspace"], item["shell"], check_policy=False)
+                request = approval_request(replace(state, session_id=item["binding_session"]), item["workspace"], item["shell"], check_policy=False, execution_binding=item.get("execution_binding"))
                 if request["token"] != item["token"]:
                     raise ValueError("审批请求已变化或标识不匹配。")
                 if item["choice"] == "approve":
@@ -844,22 +849,23 @@ class SessionStore:
             raise ValueError("模型名称无效。")
         self._append_record(session_id, end, {"model_selection": model})
 
-    def approval(self, session_id: str, shell: str) -> dict:
+    def approval(self, session_id: str, shell: str, *, execution_binding=None, check_policy=True) -> dict:
         state, _, header, pending = self._read(session_id)
         if pending is not None:
             raise UncertainSessionError("工具状态未确认，禁止审批或重放。")
-        request = approval_request(state, header.get("workspace"), shell)
+        request = approval_request(state, header.get("workspace"), shell, execution_binding=execution_binding, check_policy=check_policy, allow_unbound=not check_policy)
         request["max_steps"] = header.get("request_info", {}).get("max_steps")
         return request
 
-    def choose_approval(self, session_id: str, token: str, shell: str, choice: str) -> dict:
+    def choose_approval(self, session_id: str, token: str, shell: str, choice: str, *, execution_binding=None) -> dict:
         """调用方持有会话锁；批准日志刷盘完成后才允许执行。"""
-        request = self.approval(session_id, shell)
+        request = self.approval(session_id, shell, execution_binding=execution_binding)
         if token != request["token"] or choice not in ("approve", "reject", "cancel"):
             raise ValueError("审批标识已变化或决定无效，请重新查看请求。")
         _, end, _, _ = self._read(session_id)
         self._append_record(session_id, end, {"approval_choice": {"token": token, "shell": shell, "choice": choice,
-                                                                 "binding_session": session_id, "workspace": request["workspace"]}})
+                                                                 "binding_session": session_id, "workspace": request["workspace"],
+                                                                 **({"execution_binding": execution_binding} if execution_binding is not None else {})}})
         return request
 
     def finish_approval(self, session_id: str, token: str, content: str) -> None:

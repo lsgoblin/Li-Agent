@@ -143,7 +143,7 @@ async def test_live_loop_reports_model_authentication_failure(api_config):
     async with asyncio.timeout(120):
         state = await run("Reply with OK.", stream=stream, tools=ToolRegistry())
     assert not state.finished
-    assert state.stop_reason == "model_error:AuthenticationError"
+    assert state.stop_reason in {"model_error:AuthenticationError", "model_error:PermissionDeniedError"}
     assert state.step == 1
     assert [m["role"] for m in state.messages] == ["user"]
 
@@ -184,7 +184,7 @@ async def test_loop_reports_unreachable_endpoint_failure():
         port = reserved.getsockname()[1]
         stream = partial(
             stream_chat, api_key="unused-key",
-            base_url=f"http://127.0.0.1:{port}",
+            base_url=f"http://127.0.0.1:{port}", model="unreachable-test",
         )
         async with asyncio.timeout(10):
             state = await run("Reply OK.", stream=stream, tools=ToolRegistry())

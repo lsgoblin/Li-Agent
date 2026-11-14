@@ -249,7 +249,11 @@ async def run(
                         allowed = set(tool.parameters.get("properties", {}))
                         if set(arguments) - allowed:
                             raise ValueError("工具参数包含未声明的字段。")
-                        result = await tool.execute(**arguments)
+                        async def update(result):
+                            await emit("tool_update", tool_call_id=call.tool_call_id,
+                                       tool_name=call.tool_name, result=result,
+                                       elapsed=monotonic() - tool_started)
+                        result = await tool.execute(**arguments, **({"on_update": update} if tool.supports_updates else {}))
                     except Exception as exc:
                         result = ToolResult(False, f"{type(exc).__name__}: {exc}")
 
@@ -262,7 +266,7 @@ async def run(
                                 ensure_ascii=False,
                                 sort_keys=True,
                             )
-                            if result.ok else f"error:{result.content}"
+                            if result.ok else f"error:{result.meta.get('error_signature', result.content)}"
                         )
                         if state.record_action(signature, no_progress_limit):
                             state.stop_reason = "no_progress"
@@ -271,7 +275,10 @@ async def run(
                     "role": "tool",
                     "tool_call_id": call.tool_call_id,
                     "content": result.to_message(),
-                    **({"approval_required": True} if result.meta.get("requires_approval") else {}),
+                    **({"approval_required": True,
+                        **({"approval_contract": result.meta["approval_contract"]}
+                           if "approval_contract" in result.meta else {})}
+                       if result.meta.get("requires_approval") else {}),
                 })
                 active_tool = None
                 await emit("tool_end", tool_call_id=call.tool_call_id,

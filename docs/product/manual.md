@@ -82,7 +82,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_CONTEXT_SAFETY_MARGIN` | `4000` | 输入预算中预留的安全余量 |
 | `AGENT_USE_SUMMARY` | `true` | 超预算时尝试自动生成历史摘要 |
 | `AGENT_BASH_PATH` | 自动查找 | Bash 可执行文件路径 |
-| `AGENT_BASH_FALLBACK_ENCODING` | Windows 系统 OEM 代码页 | 输出不能按 UTF-8 解码时的回退编码 |
+| `AGENT_BASH_FALLBACK_ENCODING` | 不设置（UTF-8） | 显式指定整个输出流的兼容编码，如 gbk；不自动猜码 |
 | `AGENT_DISCOVERY_TOOLS` | `false` | 是否启用 grep、find、ls |
 
 布尔配置仅接受 `true` 或 `false`。有效输入预算为总预算减去输出上限和安全余量，默认得到 32000；目前输入大小是粗估值，不等于模型实际窗口或精确 token 数。
@@ -95,7 +95,7 @@ Windows 找不到 Bash 时，可在 `.env` 中指定实际路径：
 AGENT_BASH_PATH=D:/Git/bin/bash.exe
 ```
 
-默认输出优先按 UTF-8 解码。确有中文乱码时，再按命令实际输出编码设置回退值，例如 `gbk`。启用 grep、find 时，还需要 PATH 中能找到 ripgrep 的 `rg`。
+默认使用增量 UTF-8 解码，跨块中文/emoji 保持完整，非法字节替换为 �，开头的 UTF-8 BOM 按 Pi 规则消耗。原生命令确实输出其他编码时，可显式设置兼容编码，例如 `gbk`，该编码用于整个输出流。启用 grep、find 时，还需要 PATH 中能找到 ripgrep 的 `rg`。
 
 已有会话始终使用其保存的工作区；修改默认工作区不会迁移旧会话。命令行中需要明确选择项目时，建议填写绝对工作区路径。
 
@@ -436,3 +436,34 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 
 
 模型请求统一由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。旧模块及旧配置名已删除。请在启动目录的 `.env` 中填写 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，然后重启；若已填写这三项，无需改动它们的值。其他非兼容协议、提供商特殊参数仍需单独适配和验收。
+
+
+### 2026-11-12～13 工具输出、参数展开与暂时性错误恢复
+
+Bash 参数为 `command` 和可选 `timeout`（秒，允许小数）；timeout 必须有限、大于 0、最大 2147483.647 秒，省略时不设超时。未知字段、空命令、空字节及非法超时在启动前拒绝。模型不能设置后端、环境或审批选项。
+
+Bash 默认使用异步 stdout/stderr 管道，按回调接收顺序汇入同一增量 UTF-8 累积器，不承诺两个流的操作系统全局写入顺序。工具只返回尾部最多 2000 行或 51200 字节，先达到者生效，优先保留完整行，仅超长末行允许部分截取。正常短输出不创建日志；超过原始字节、解码字节或行数阈值时创建单个 `li-agent-bash-*.log`，包含完整原始合流字节，非法字节也保留。结果的 `full_output_path` 是该日志的绝对路径；正在执行的截断快照可以读取同一路径，结束时冲刷关闭。日志创建、写入、flush 或 close 失败会报告失败，不发布虚构路径。
+
+日志位于系统临时目录，正常结束、超时或取消后保留，仅在本机保存，不随会话导出搬运。确认工具已结束后，可用编辑器打开并手动删除该文件；本版无自动轮转、配额或自动清理。运行时按 dirty 标记最多约每 100ms 发布有界快照；最后一块后静默仍更新，收尾强制最终快照并停止计时。Bash 折叠显示最近 5 个视觉行和此前省略量，展开保留完整参数与实际尾部结果；截断范围/部分末行、完整日志入口和耗时独立显示。
+
+旧会话和旧结果继续可读。新请求不接受 `timeout_sec`；它只允许从结构完整的历史审批读取，必须是范围内正整数，保留原参数及历史 token。最早无契约标记的旧请求省略超时仍为 60 秒，输入契约 2/3 省略超时均不设超时。新请求使用 `approval_contract=3` 并强制实际上下文绑定。旧 0～2 待审批请求缺少完整环境基线，原 token 在详情中以 `legacy_token` 只读保留，不能授权新的执行上下文；用户须在已有审批界面重新核对 command/cwd/shell/环境差异，使用当前 `approval_token` 正式决定。不会重写旧请求或自动执行。旧已完成审批仍按原记录校验、可查看，结果未确认的工具禁止重放。冲突/非法参数、未知契约或缺少结构化标记的旧请求拒绝审批，需人工核对并提出新请求。内部契约及绑定不进入模型参数。
+
+Shell 按显式绝对路径、Windows 已知 Git Bash 位置/PATH（保留通过 Git cmd 目录定位相邻 bin 的现有兼容规则，优先于旧 WSL），或 Unix `/bin/bash`/PATH Bash/sh 回退选择。普通 Shell 使用 argv 的 `-c`；Windows 旧 WSL 入口使用 `-s` 和 stdin，并在 WSL 内以同一 POSIX 后端监督进程，防止父退出导致桥接断开、后代尾部丢失。该分支需要 WSL 内 Python 3.12+、wslpath 及可访问的应用安装目录；缺少时明确失败，可改用 Git Bash。WSL 环境变量传递遵循 WSLENV。Windows 隐藏窗口，POSIX 独立进程组；工作区是初始 cwd。应用保留 `PYTHONIOENCODING=utf-8`、`PYTHONUNBUFFERED=1` 适配，其余环境从应用继承。Windows 通过 Job Object 管理进程树并在应用终止时关闭；POSIX 按独立进程组清理，主线程 SIGTERM/SIGHUP 走取消收尾。父退出后按 100ms 管道空闲宽限结束，持续输出重置宽限，读任务停止后关闭句柄。Windows Git Bash、旧 WSL 及 WSL 内 Linux POSIX 分支已实际检查；独立原生窗口人工视觉、独立 Linux/macOS 主机未验，详见[对齐映射](../reports/20261113-bash-alignment.md)。
+
+Ctrl+O 展开最近工具后，可浏览完整参数和已返回结果；--verbose-tools 同样显示完整参数。折叠仍有明确缩略提示。完整工具返回和完整原始日志是不同入口：长日志仍按返回的本地路径查看。run/resume/chat 的流式入口消费工具更新；文本回退输出快照，--no-stream 不实时刷新，结束后显示 Bash 最终尾部/状态及独立日志入口；配合 --verbose-tools 可看完整参数与实际返回。NO_COLOR 保持无色。审批前不执行也不产生工具输出，批准并通过执行前持久化校验后才显示新的实际执行块；未决工具仍不能重放。
+
+### 应用开发者注入 Bash 执行选项（11-13，待审核）
+
+`coding_agent.core.tools` 导出 `BashOptions`、`create_bash_tool`、`create_local_bash_operations`。registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂；这不是新的模型参数或环境配置入口。
+
+- `shell_path`：应用指定 Shell；优先于后端默认及普通配置，审批显示实际 Shell。
+- `operations`：可替换的异步执行函数，接收 command/cwd、on_data、timeout、env、shell_path，返回 exit_code/timed_out。必须 await 字节回调以保留有界背压，并遵守超时/取消及上下文契约。这里只提供接口，没有 SSH/容器实现。
+- `command_prefix`：前缀与原命令之间加换行，仅拼接一次。
+- `spawn_hook`：同步、无副作用的上下文解析函数，接收并返回 command/cwd/env。只有应用显式声明 `spawn_hook_is_pure=True` 才允许调用；开发者负责纯度，不能靠 Python 自动验证任意函数。不得在解析时启动进程或做外部写入。
+
+原始和实际命令均检查安全规则。ASK/DENY 不调用真正的执行后端；前缀或纯 hook 引入 ASK 时也暂停。审批 token 绑定会话、原参数、工作区、实际 command/cwd/shell、完整 env 的摘要及 operations 身份；任意变化要求重新查看并决定。环境原值不进入审批记录，详情显示脱敏改写及删除项。批准落盘后直接使用已绑定上下文，不为执行再运行 hook。原会话锁、预算、结果保存及未决保护不变；旧读取器可能拒绝新增 execution_binding 的审批记录，请用当前版本读取。
+
+
+### 精确回复格式（11-14）
+
+用户或适用项目规则规定精确回复格式时，系统提示要求只返回该格式指定的内容；通用修改/路径/验证汇报仅用于未规定回复格式的开发任务。规则仍在每次运行/继续时重新加载，原历史不改写。不对特定答案做代码后处理，也不保证所有模型每次严格服从；真实失败及复验见 [11-14 台账](../tasks/20261114-tasks.md)。

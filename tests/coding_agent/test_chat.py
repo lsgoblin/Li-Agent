@@ -154,7 +154,7 @@ async def test_live_chat_interrupts_model_and_bash_then_returns_to_input(api_con
         monkeypatch,
         "Do not call tools. Explain sorting in at least 500 words.",
         "/session", "/new",
-        "Immediately call bash once with the exact command python job.py and timeout_sec 30. Do not use other tools.",
+        "Immediately call bash once with the exact command python job.py and timeout 30. Do not use other tools.",
         "/session", "不要执行任何命令。", "/exit",
     )
     try:

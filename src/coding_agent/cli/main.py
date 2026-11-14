@@ -65,7 +65,7 @@ def run_command(
     if renderer is not None:
         renderer.finish(state)
     else:
-        render_state(state)
+        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
     raise typer.Exit(code=0 if state.finished else 1)
 
 
@@ -96,7 +96,7 @@ def resume_command(
     if renderer is not None:
         renderer.finish(state)
     else:
-        render_state(state)
+        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
     raise typer.Exit(code=0 if state.finished else 1)
 
 
