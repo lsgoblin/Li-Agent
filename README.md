@@ -24,7 +24,7 @@ coding_agent -> agent_core -> agent_ai
 
 每天开工按 [每日任务规则](docs/tasks/README.md) 创建或续写 `docs/tasks/YYYYMMDD-tasks.md`，记录当日范围、工期、完成情况及临时新增；首份台账见 [2026-11-09](docs/tasks/20261109-tasks.md)。
 
-当前接续开发见 [11-14 任务](docs/tasks/20261114-tasks.md)和 [11-13 台账](docs/tasks/20261113-tasks.md)：main/c55b588；Bash 01～08 实现及适用验证待审核，09/10 跨日收尾已由 11-14 两项交付待审核。旧交接与失败证据保留；未提交/push，父级完成统计不自动提升。
+当前接续开发见 [11-14 任务](docs/tasks/20261114-tasks.md)和 [11-13 台账](docs/tasks/20261113-tasks.md)：main/668f1d3；Bash 01～08 实现及适用验证已获审核，09/10 跨日收尾已由 11-14 两项交付已获审核。旧交接与失败证据保留；源码已提交，未 push，父级完成统计不自动提升。
 
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
