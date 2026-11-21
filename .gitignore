@@ -13,3 +13,11 @@ build/
 evals/results/
 evals/fixtures/*/.git
 .DS_Store
+
+# 每日台账是本地记录，不入库；规则文档 docs/tasks/README.md 仍跟踪
+docs/tasks/2*-tasks.md
+
+# 交接快照与本地笔记不入库（旧命名 *-handoff.md，新命名 handoff-*.md）
+*-handoff.md
+handoff-*.md
+docs/Notes/
