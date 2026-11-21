@@ -56,23 +56,16 @@
 | [Day 2](history/archive/day02-log.md) | 模型流适配与最小 Agent 闭环 |
 | [Day 3](history/archive/day03-log.md) | 上下文预算、摘要与会话恢复 |
 | [Day 4](history/archive/day04-log.md) | 评测闭环、公开子集与阶段收尾 |
-| [Day 4 开工交接](history/archive/day04-handoff.md) | Day 3 结束时的交接快照 |
-| [Day 5 开工交接](history/archive/day05-handoff.md) | Day 4 完成后的背景、代码边界与 Day 5 范围 |
 | [Day 5](history/archive/day05-log.md) | 交互终端、会话和中止验收 |
 | [Day 6](history/archive/day06-log.md) | write、Bash、项目上下文与搜索工具 |
-| [Day 6 开工交接](history/archive/day06-handoff.md) | 当时的工作区快照与接续顺序 |
 | [Day 7](history/archive/day07-log.md) | 会话管理、临时会话与运行控制 |
-| [Day 7 结束交接](history/archive/day07-handoff.md) | 当时的环境与后续范围 |
 | [Day 8](history/archive/day08-log.md) | 消息编辑、分叉摘要、节点导航、诊断与自主审批 |
-| [2026-11-10 交接](history/archive/day08-20261110-handoff.md) | 接续 11-10 计划、未提交范围及代码/验收入口 |
 | [Day 9](history/archive/day09-log.md) | 模型切换、指标、通用接口、代理排障及提前排期 |
-| [Day 9 收尾交接](history/archive/day09-handoff.md) | 11-10 实际 Git/环境、独立改动、未覆盖项与 11-11 接续 |
 | [Day 10](history/archive/day10-log.md) | 输出/缩略、菜单、两模型复验、审批简写与综合验收 |
-| [Day 10 交接](history/archive/day10-handoff.md) | 414db49 实际基线、独立改动、证据/未覆盖及 11-12 接续 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 
-交接快照按规则只作本地记录、不随仓库提交，因此上表中交接链接在仓库视图里可能无法解析；阶段记录与评测报告随仓库保存。
+交接快照只作本地记录，不随仓库提交，因此不列入本表；阶段记录与评测报告随仓库保存。
 
 ## 4. 目录
 
