@@ -1,6 +1,6 @@
 # Li-Agent 产品说明书
 
-适用版本：以 `c7bc78c` 为基线并包含已验收人工审批的本地版本；更新日期 2026-11-10（含本次待审核本地改动）。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+适用版本：产品代码基线 `beb7e66`（最近一次代码提交），文档核对至 `2ed6932`。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
 
 项目现名 **Li-Agent**，安装包和命令为 `li-agent`；Python 模块入口 `python -m coding_agent`、用户规则目录 `~/.coding-agent/` 和已有会话存储保持兼容。本机目录仍为 `D:\test\coding-agent`，目录重命名因占用暂缓。
 
@@ -396,7 +396,7 @@ uv run li-agent chat --workspace D:/test/agent-playground
 
 这会让应用重新从 `.env` 读取密钥，并让该主机绕过代理；不修改全局代理设置。其他服务请按实际网络要求配置，不直接照抄中转站名称。
 
-2026-11-10 已再次对比核实：同一模型、密钥和请求，继承 Windows 系统代理返回 HTTP 403（“当前网络环境不支持”），直连返回 200。即使没有 HTTP_PROXY/HTTPS_PROXY 环境变量，默认客户端仍可能读取 Windows 系统代理。
+已核实：同一模型、密钥和请求，继承 Windows 系统代理返回 HTTP 403（“当前网络环境不支持”），直连返回 200。即使没有 HTTP_PROXY/HTTPS_PROXY 环境变量，默认客户端仍可能读取 Windows 系统代理。
 
 对已确认需要直连的目标，可把主机加入启动目录 `.env` 的标准变量（有其他主机时保留并用逗号追加）：
 
@@ -404,23 +404,22 @@ uv run li-agent chat --workspace D:/test/agent-playground
 NO_PROXY=agi.tongji.edu.cn
 ```
 
-只写主机，不写协议或 `/v1`；更换端点后按实际主机调整。保存后退出并重新启动 chat，启动时会加载 `.env`，让该主机绕过代理；其他目标仍按代理配置连接。同名进程环境变量优先于 `.env`，如终端已设置 NO_PROXY，也要核对其值。此次排障已修复本地 `.env`，没有关闭系统代理或更改密钥，也不在 403 后自动更换网络重复请求。其他 403 仍需按账号权限、服务策略和网络逐项判断。
+只写主机，不写协议或 `/v1`；更换端点后按实际主机调整。保存后退出并重新启动 chat，启动时会加载 `.env`，让该主机绕过代理；其他目标仍按代理配置连接。同名进程环境变量优先于 `.env`，如终端已设置 NO_PROXY，也要核对其值。本机 `.env` 已按此修复，没有关闭系统代理或更改密钥，也不在 403 后自动更换网络重复请求。其他 403 仍需按账号权限、服务策略和网络逐项判断。
 
 ## 11. 安全边界与当前限制
 
-read、edit、write 会检查解析后的路径，限制在绑定工作区内。write 可以创建文件和父目录，也可以替换文件内容；edit 用于精确局部修改。默认模型可调用 read、bash、edit、write，可选启用 grep、find、ls。
+edit、write 检查解析后的路径并限制在绑定工作区内；read 另允许当前已登记技能的只读资源，范围见下方 Skills 说明。write 可以创建文件和父目录，也可以替换文件内容；edit 用于精确局部修改。默认模型可调用 read、bash、edit、write，可选启用 grep、find、ls。
 
 Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂停需审批的命令；这**不构成文件系统沙箱**。命令仍可能访问工作区之外的路径。使用前应理解任务和所用项目的风险。
 
 需要审批的命令不会因模型说“同意”而执行。批准来自明确的用户入口，审批参数不在模型工具 Schema 中。程序不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要再批准旧工具请求。
 
-目前还没有完整的多提供商逐一验收、会话内模型切换、图片输入、用户/项目设置系统、Skills 与可执行扩展加载、外部分享、JSON 事件模式和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
+目前还没有完整的多提供商逐一验收、图片输入、用户/项目设置系统、Skills 的完整忽略/列表/刷新、可执行扩展加载、外部分享、JSON 事件模式和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
 
 若要进行编程能力评测，请阅读 [评测任务说明](../../evals/tasks/README.md)。固定五题结果只代表选定子集，不是完整基准成绩，也不能替代真实项目使用验收。
+相关文档：[文档导航](../README.md)、[功能清单](features.md)、[产品路线](roadmap.md)、[实现契约](../spec/runtime-events.md)、[阶段记录](../history/archive/day08-log.md)。
 
-相关文档：[文档导航](../README.md)、[功能清单](features.md)、[产品路线](roadmap.md)、[阶段记录](../history/day8.md)。
-
-## 12. 403 后切换模型与运行指标（11-10 本地交付）
+## 12. 模型切换与运行指标
 
 在启动目录的 `.env` 或启动进程的环境中设置 `AGENT_FALLBACK_MODELS=GLM-5.3-Flash`（示例 ID，需核对账号权限），然后启动 chat。输入 `/model` 查看当前模型及已配置候选；403 后执行 `/model GLM-5.3-Flash`，再输入 `/resume` 继续原轮。选择本身不请求 API，不自动尝试其他候选。中转站整体拒绝访问时，同站其他模型也可能失败；每次失败均停止，工具不会重放，步数照常计入上限。
 
@@ -432,38 +431,65 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 
 旧日志没有新指标，因此底栏显示未知；导入/分叉保留所选日志前缀中的指标，表示继承的历史，不代表又花费一次。新日志记录每次实际请求的模型、结果分类、用量及请求耗时，不保存接口异常正文。进程突然退出、断流或取消时尚未收到的 usage 无法还原，金额和模型窗口不估算，底栏输入预算仅为应用配置。
 
-11-10 当前端点实际返回了 `cached_tokens=0`；`cache_write_tokens` 未报告，`created_cache_tokens` 扩展字段语义未核实，写入仍显示未知。尚未验证真实正缓存命中或真实中转站 403。详见 [本次阶段记录](../history/day9.md)。
+模型请求统一由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。请在启动目录的 `.env` 中填写 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，然后重启；若已填写这三项，无需改动它们的值。其他非兼容协议、提供商特殊参数仍需单独适配和验收。
 
+## 13. 工具输出与重试
 
-模型请求统一由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。旧模块及旧配置名已删除。请在启动目录的 `.env` 中填写 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，然后重启；若已填写这三项，无需改动它们的值。其他非兼容协议、提供商特殊参数仍需单独适配和验收。
+Bash 参数为 `command` 和可选 `timeout`（秒，允许小数）；timeout 必须有限、大于 0、最大 2147483.647 秒，省略时不设超时。未知字段、空命令、空字节及非法超时在启动前拒绝。
 
+工具只返回尾部最多 2000 行或 51200 字节，先达到者生效；正常短输出不创建日志，超过阈值时创建单个 `li-agent-bash-*.log`，结果的 `full_output_path` 是完整日志的绝对路径。日志位于系统临时目录，结束、超时或取消后保留，需手动清理；本版无自动轮转、配额或自动清理。截断范围、部分末行、完整日志入口和耗时独立显示。
 
-### 2026-11-12～13 工具输出、参数展开与暂时性错误恢复
+Ctrl+O 展开最近工具后，可浏览完整参数和已返回结果；`--verbose-tools` 同样显示完整参数。完整工具返回和完整原始日志是不同入口：长日志仍按返回的本地路径查看。run/resume/chat 的流式入口消费工具更新；文本回退输出快照，`--no-stream` 不实时刷新，结束后显示 Bash 最终尾部/状态及独立日志入口。NO_COLOR 保持无色。审批前不执行也不产生工具输出，批准并通过执行前持久化校验后才显示新的实际执行块；未决工具仍不能重放。
 
-Bash 参数为 `command` 和可选 `timeout`（秒，允许小数）；timeout 必须有限、大于 0、最大 2147483.647 秒，省略时不设超时。未知字段、空命令、空字节及非法超时在启动前拒绝。模型不能设置后端、环境或审批选项。
+`AGENT_MODEL_MAX_RETRIES` 默认 2，范围 0～10，0 关闭。仅主模型请求在尚未收到任何响应事件时，对连接/超时及 HTTP 408、429、5xx 做有限重试；401/403、配置或协议错误、已经收到分片后的断流不重试。等待依次为 1、2、4…秒，结合有效的 Retry-After 秒数或 HTTP 日期，单次等待最多 30 秒。可见提示包含尝试次数、错误类型、等待时间，Ctrl+C 可取消等待和请求。摘要请求不自动重试。
 
-Bash 默认使用异步 stdout/stderr 管道，按回调接收顺序汇入同一增量 UTF-8 累积器，不承诺两个流的操作系统全局写入顺序。工具只返回尾部最多 2000 行或 51200 字节，先达到者生效，优先保留完整行，仅超长末行允许部分截取。正常短输出不创建日志；超过原始字节、解码字节或行数阈值时创建单个 `li-agent-bash-*.log`，包含完整原始合流字节，非法字节也保留。结果的 `full_output_path` 是该日志的绝对路径；正在执行的截断快照可以读取同一路径，结束时冲刷关闭。日志创建、写入、flush 或 close 失败会报告失败，不发布虚构路径。
+细节见 [工具契约](../spec/tools.md)、[重试策略](../spec/retry.md)、[审批契约](../spec/approval.md)。
 
-日志位于系统临时目录，正常结束、超时或取消后保留，仅在本机保存，不随会话导出搬运。确认工具已结束后，可用编辑器打开并手动删除该文件；本版无自动轮转、配额或自动清理。运行时按 dirty 标记最多约每 100ms 发布有界快照；最后一块后静默仍更新，收尾强制最终快照并停止计时。Bash 折叠显示最近 5 个视觉行和此前省略量，展开保留完整参数与实际尾部结果；截断范围/部分末行、完整日志入口和耗时独立显示。
+## 14. 精确回复格式
 
-旧会话和旧结果继续可读。新请求不接受 `timeout_sec`；它只允许从结构完整的历史审批读取，必须是范围内正整数，保留原参数及历史 token。最早无契约标记的旧请求省略超时仍为 60 秒，输入契约 2/3 省略超时均不设超时。新请求使用 `approval_contract=3` 并强制实际上下文绑定。旧 0～2 待审批请求缺少完整环境基线，原 token 在详情中以 `legacy_token` 只读保留，不能授权新的执行上下文；用户须在已有审批界面重新核对 command/cwd/shell/环境差异，使用当前 `approval_token` 正式决定。不会重写旧请求或自动执行。旧已完成审批仍按原记录校验、可查看，结果未确认的工具禁止重放。冲突/非法参数、未知契约或缺少结构化标记的旧请求拒绝审批，需人工核对并提出新请求。内部契约及绑定不进入模型参数。
+用户或适用项目规则规定精确回复格式时，系统提示要求只返回该格式指定的内容；通用修改/路径/验证汇报仅用于未规定回复格式的开发任务。规则在每次运行/继续时重新加载，原历史不改写；不保证所有模型每次严格服从。细节见 [上下文契约](../spec/context.md)。
 
-Shell 按显式绝对路径、Windows 已知 Git Bash 位置/PATH（保留通过 Git cmd 目录定位相邻 bin 的现有兼容规则，优先于旧 WSL），或 Unix `/bin/bash`/PATH Bash/sh 回退选择。普通 Shell 使用 argv 的 `-c`；Windows 旧 WSL 入口使用 `-s` 和 stdin，并在 WSL 内以同一 POSIX 后端监督进程，防止父退出导致桥接断开、后代尾部丢失。该分支需要 WSL 内 Python 3.12+、wslpath 及可访问的应用安装目录；缺少时明确失败，可改用 Git Bash。WSL 环境变量传递遵循 WSLENV。Windows 隐藏窗口，POSIX 独立进程组；工作区是初始 cwd。应用保留 `PYTHONIOENCODING=utf-8`、`PYTHONUNBUFFERED=1` 适配，其余环境从应用继承。Windows 通过 Job Object 管理进程树并在应用终止时关闭；POSIX 按独立进程组清理，主线程 SIGTERM/SIGHUP 走取消收尾。父退出后按 100ms 管道空闲宽限结束，持续输出重置宽限，读任务停止后关闭句柄。Windows Git Bash、旧 WSL 及 WSL 内 Linux POSIX 分支已实际检查；独立原生窗口人工视觉、独立 Linux/macOS 主机未验，详见[对齐映射](../reports/20261113-bash-alignment.md)。
+## 15. Skills 使用
 
-Ctrl+O 展开最近工具后，可浏览完整参数和已返回结果；--verbose-tools 同样显示完整参数。折叠仍有明确缩略提示。完整工具返回和完整原始日志是不同入口：长日志仍按返回的本地路径查看。run/resume/chat 的流式入口消费工具更新；文本回退输出快照，--no-stream 不实时刷新，结束后显示 Bash 最终尾部/状态及独立日志入口；配合 --verbose-tools 可看完整参数与实际返回。NO_COLOR 保持无色。审批前不执行也不产生工具输出，批准并通过执行前持久化校验后才显示新的实际执行块；未决工具仍不能重放。
+技能文件使用 UTF-8 `SKILL.md`：
 
-### 应用开发者注入 Bash 执行选项（11-13，待审核）
+```markdown
+---
+name: receipt
+description: 票据归档：生成带归档编号的回执时使用。
+---
+先读取 references/format.txt，再按用户要求生成回执。
+```
 
-`coding_agent.core.tools` 导出 `BashOptions`、`create_bash_tool`、`create_local_bash_operations`。registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂；这不是新的模型参数或环境配置入口。
+启动时仅名称、描述、位置进入模型上下文；匹配任务后模型先用 read 读取正文，再按需读取引用。`disable-model-invocation: true` 隐藏初始目录条目，仍可显式调用，不是保密或权限隔离开关。
 
-- `shell_path`：应用指定 Shell；优先于后端默认及普通配置，审批显示实际 Shell。
-- `operations`：可替换的异步执行函数，接收 command/cwd、on_data、timeout、env、shell_path，返回 exit_code/timed_out。必须 await 字节回调以保留有界背压，并遵守超时/取消及上下文契约。这里只提供接口，没有 SSH/容器实现。
-- `command_prefix`：前缀与原命令之间加换行，仅拼接一次。
-- `spawn_hook`：同步、无副作用的上下文解析函数，接收并返回 command/cwd/env。只有应用显式声明 `spawn_hook_is_pure=True` 才允许调用；开发者负责纯度，不能靠 Python 自动验证任意函数。不得在解析时启动进程或做外部写入。
+项目技能默认不加载；以下决定只授权资源加载，不批准 Bash 命令：
 
-原始和实际命令均检查安全规则。ASK/DENY 不调用真正的执行后端；前缀或纯 hook 引入 ASK 时也暂停。审批 token 绑定会话、原参数、工作区、实际 command/cwd/shell、完整 env 的摘要及 operations 身份；任意变化要求重新查看并决定。环境原值不进入审批记录，详情显示脱敏改写及删除项。批准落盘后直接使用已绑定上下文，不为执行再运行 hook。原会话锁、预算、结果保存及未决保护不变；旧读取器可能拒绝新增 execution_binding 的审批记录，请用当前版本读取。
+```powershell
+# 仅本次允许项目技能，run/resume/chat 均支持
+uv run li-agent run "生成回执" --workspace D:/work/demo --trust-project-skills
+# 持久化到用户 ~/.coding-agent/settings.json；拒绝用 --deny
+uv run li-agent trust-skills --workspace D:/work/demo --allow
+# 显式额外根；--skill 可以重复，--no-skills 仍保留这些额外根
+uv run li-agent run "/skill:receipt 归档编号 QX-204" --workspace D:/work/demo --no-skills --skill D:/my-skills/receipt
+```
 
+项目范围内的显式路径也要求项目信任。`--no-trust-project-skills` 可覆盖持久化允许，仅本次拒绝。信任绑定真实项目根，不能由项目自己的配置授予。
 
-### 精确回复格式（11-14）
+Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/settings.json` 和可信工作目录 `.coding-agent/settings.json`：
 
-用户或适用项目规则规定精确回复格式时，系统提示要求只返回该格式指定的内容；通用修改/路径/验证汇报仅用于未规定回复格式的开发任务。规则仍在每次运行/继续时重新加载，原历史不改写。不对特定答案做代码后处理，也不保证所有模型每次严格服从；真实失败及复验见 [11-14 台账](../tasks/20261114-tasks.md)。
+```json
+{
+  "skills": ["../shared-skills/receipt"],
+  "noSkills": false,
+  "enableSkillCommands": true
+}
+```
+
+布尔配置优先级为命令行 > 环境 > 可信项目 > 用户 > 默认；路径数组按项目覆盖用户，环境 `AGENT_SKILL_PATHS`（JSON 字符串数组）和重复 `--skill` 追加路径。环境开关为 `AGENT_NO_SKILLS`、`AGENT_ENABLE_SKILL_COMMANDS`。CLI 的 `--skills` 恢复自动发现，`--no-skill-commands`/`--skill-commands` 控制显式入口。
+
+发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。当前仍未实现完整忽略规则、技能列表/补全与显式刷新。
+
+## 16. 开发者接口
+
+应用可通过 `BashOptions` 注入 Shell 路径、执行后端、命令前缀和纯上下文 hook；契约与纯度要求见 [工具契约的应用注入一节](../spec/tools.md#应用注入bashoptions)。

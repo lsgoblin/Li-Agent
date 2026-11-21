@@ -1,87 +1,116 @@
 # 文档导航
 
-本项目现名 **Li-Agent**，命令入口为 `li-agent`；改名验证见 [Day 11](history/day11.md)。
+本项目现名 **Li-Agent**，命令入口为 `li-agent`。目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品；参照源码位于本地 `D:\test\Pi-Agent`，版本与差异见 [产品路线](product/roadmap.md#6-参照版本与范围边界)。
 
-本项目目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品。参照源码位于本地 `D:\test\Pi-Agent`；已核对版本与差异见 [产品路线](product/roadmap.md)。
+## 1. 文档规则
 
-## 当前开发与 Bash 交付
+文档分两类，规则不同：
 
-| 目的 | 阅读入口 | 说明 |
+| 类别 | 目录/文件 | 规则 |
 | --- | --- | --- |
-| 查 11-12 当前任务 | [2026-11-12 任务](tasks/20261112-tasks.md) | 01 顺延；02/03/07 已获审核、未提交，04/05 待开始 |
-| 查 11-13 当前任务 | [2026-11-13 任务](tasks/20261113-tasks.md) | Pi Bash 01～08 实现及适用验证待审核；09/10 跨日接至 11-14 |
-| 接续当前开发 | [11-14 任务](tasks/20261114-tasks.md)、[11-13 台账](tasks/20261113-tasks.md) | main/c55b588；05～10 剩余实现与适用验证/文档已交付待审核，保留独立改动及旧交接 |
-| 查看 Bash 对齐证据 | [01-A～01-J 映射](reports/20261113-bash-alignment.md) | 需求、实现、测试及真实证据、失败/修复、适配与未覆盖，待审核 |
+| **活文档** | `product/features.md`、`product/roadmap.md`、`product/manual.md`、`spec/`、`design/architecture.md` | 只描述当前事实；禁止日期段落，禁止“本轮/今日/待审核/暂保持”等时效词 |
+| **追加记录** | `design/decisions.md` | 只追加，不改写旧条；可带决策日期作为标识 |
+| **快照** | `tasks/`、`history/`、`reports/` | 允许日期；写完即冻结，不回改；纠正结论写在新快照里 |
 
-## 从哪里开始
+每个事实只有一个家：
 
-| 目的 | 阅读入口 | 文档职责 |
-| --- | --- | --- |
-| 安装并使用产品 | [产品说明书](product/manual.md) | 首次启动、配置、命令速查、会话与分支操作、安全边界及排障 |
-| 每天开工、查任务与状态 | [每日任务规则与索引](tasks/README.md) | 单一计划任务表、按编号拆解、状态及验收 |
-| 接续当前开发 | [Day 10](history/day10.md)、[11-11 台账](tasks/20261111-tasks.md) | 本日 UI/菜单/审批简写及 13 修复已获审核；14 待修复，未覆盖项保留 |
-| 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) | 固定功能编号、状态、优先级、依赖与验收目标 |
-| 查完成程度、已完成任务编号、剩余工作和开发顺序 | [产品路线与任务进度](product/roadmap.md) | 功能进度总表、子任务编号、交付/验收记录与阶段安排 |
-| 理解现有代码如何组织 | [项目架构](design/architecture.md) | 当前模块、依赖、入口和实现边界 |
-| 查设计选择及理由 | [决策记录](design/decisions.md) | 按时间保留决定、取舍及当时验收状态 |
-| 查公开任务成绩和产品问题 | [Day 4 公开评测](reports/day4-public-eval.md) | 固定子集、运行条件、结果及证据分析 |
-| 回顾某一天做了什么 | [阶段历史](#阶段历史) | 历史实现过程和验收，不替代当前计划 |
-| 查看使用命令和开发规则 | [项目 README](../README.md)、[全局规则](../.AGENTS.md) | 启动、使用与开发协作约定 |
+| 事实 | 唯一位置 |
+| --- | --- |
+| 功能编号、状态、优先级、验收标准、已知限制 | [product/features.md](product/features.md) |
+| 任务编号与完成证据 | [product/roadmap.md](product/roadmap.md) |
+| 实现契约（参数、协议、阈值、格式） | [spec/](spec/) |
+| 模块结构与设计取舍 | [design/](design/) |
+| 用户操作方式 | [product/manual.md](product/manual.md) |
+| 按日过程、审核与提交登记 | [tasks/](tasks/) |
+| 阶段历史与交接快照 | [history/](history/) |
+| 一次性验收与评测报告 | [reports/](reports/) |
 
-新设计建议按“功能清单 → 路线 → 架构 → 相关决策/源码”阅读，并引用功能和任务编号。功能定义、状态及验收目标以功能清单为准；跨日期任务与进度在路线中维护，实际开工日按每日规则建立执行台账，功能状态变化时同步功能清单与路线，不另建重复的全量 task.md。
+写入规则：
 
-## 目录
+1. 新事实先找“家”，没有家才新建文件，并在本页登记。
+2. 功能状态只改 `features.md` 一处；`roadmap.md` 只追加任务编号与证据，不复制状态或统计。
+3. 实现契约变更只改 `spec/`，其他文档用链接指向，不复制细节。
+4. 按日过程只写进 `tasks/YYYYMMDD-tasks.md`；`history/` 与 `reports/` 写完不改。
+
+## 2. 从哪里开始
+
+| 目的 | 阅读入口 |
+| --- | --- |
+| 安装并使用产品 | [产品说明书](product/manual.md) |
+| 每天开工、查任务与状态 | [每日任务规则与索引](tasks/README.md) |
+| 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) |
+| 查已完成任务编号、剩余工作与证据 | [产品路线与任务进度](product/roadmap.md) |
+| 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md) |
+| 理解现有代码如何组织 | [项目架构](design/architecture.md) |
+| 查设计选择及理由 | [决策记录](design/decisions.md) |
+| 查公开任务成绩和产品问题 | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
+| 查看 Bash 对齐证据 | [01-A～01-J 映射](reports/20261113-bash-alignment.md) |
+| 查看 Skills 首日证据 | [首日交付报告](reports/20261115-skills-first-day.md) |
+| 回顾某一天做了什么 | [阶段历史](#3-阶段历史) |
+| 查看开发规则 | [项目 README](../README.md)、[全局规则](../.AGENTS.md) |
+
+## 3. 阶段历史
+
+| 文档 | 内容 |
+| --- | --- |
+| [Day 1](history/archive/day01-log.md) | 工程分层与本地工具 |
+| [Day 2](history/archive/day02-log.md) | 模型流适配与最小 Agent 闭环 |
+| [Day 3](history/archive/day03-log.md) | 上下文预算、摘要与会话恢复 |
+| [Day 4](history/archive/day04-log.md) | 评测闭环、公开子集与阶段收尾 |
+| [Day 4 开工交接](history/archive/day04-handoff.md) | Day 3 结束时的交接快照 |
+| [Day 5 开工交接](history/archive/day05-handoff.md) | Day 4 完成后的背景、代码边界与 Day 5 范围 |
+| [Day 5](history/archive/day05-log.md) | 交互终端、会话和中止验收 |
+| [Day 6](history/archive/day06-log.md) | write、Bash、项目上下文与搜索工具 |
+| [Day 6 开工交接](history/archive/day06-handoff.md) | 当时的工作区快照与接续顺序 |
+| [Day 7](history/archive/day07-log.md) | 会话管理、临时会话与运行控制 |
+| [Day 7 结束交接](history/archive/day07-handoff.md) | 当时的环境与后续范围 |
+| [Day 8](history/archive/day08-log.md) | 消息编辑、分叉摘要、节点导航、诊断与自主审批 |
+| [2026-11-10 交接](history/archive/day08-20261110-handoff.md) | 接续 11-10 计划、未提交范围及代码/验收入口 |
+| [Day 9](history/archive/day09-log.md) | 模型切换、指标、通用接口、代理排障及提前排期 |
+| [Day 9 收尾交接](history/archive/day09-handoff.md) | 11-10 实际 Git/环境、独立改动、未覆盖项与 11-11 接续 |
+| [Day 10](history/archive/day10-log.md) | 输出/缩略、菜单、两模型复验、审批简写与综合验收 |
+| [Day 10 交接](history/archive/day10-handoff.md) | 414db49 实际基线、独立改动、证据/未覆盖及 11-12 接续 |
+
+历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
+
+交接快照按规则只作本地记录、不随仓库提交，因此上表中交接链接在仓库视图里可能无法解析；阶段记录与评测报告随仓库保存。
+
+## 4. 目录
 
 ```text
 docs/
 ├── README.md
-├── product/
-│   ├── features.md
-│   ├── manual.md
-│   └── roadmap.md
-├── tasks/
-│   ├── README.md
-│   ├── 20261109-tasks.md
-│   ├── 20261110-tasks.md
-│   └── 20261111-tasks.md
-├── design/
-│   ├── architecture.md
-│   └── decisions.md
-├── history/
-│   ├── day1.md
-│   ├── day2.md
-│   ├── day3.md
-│   ├── day4.md
-│   ├── day4-handoff.md
-│   └── day10.md
-└── reports/
-    └── day4-public-eval.md
+├── product/              # 活文档：产品定义
+│   ├── features.md         功能、状态、优先级、验收标准、已知限制
+│   ├── roadmap.md          任务编号与证据
+│   └── manual.md           用户操作说明
+├── spec/                 # 活文档：实现契约
+│   ├── runtime-events.md   运行事件协议
+│   ├── tools.md            工具参数、输出、日志与进程
+│   ├── approval.md         审批绑定与决定
+│   ├── skills.md           Skills 格式、发现、信任与读取
+│   ├── context.md          提示、预算、摘要与压缩
+│   └── retry.md            模型请求重试
+├── design/               # 活文档：结构与取舍
+│   ├── architecture.md     当前模块、依赖、入口
+│   ├── decisions.md        决策记录（只追加，可带决策日期）
+│   └── runtime-events.md   迁移存根，内容见 spec/
+├── tasks/                # 快照：每日台账（本地记录，不入库）
+│   └── README.md
+├── history/              # 快照：阶段记录与交接
+│   ├── log-YYYYMMDD-<topic>.md
+│   ├── handoff-YYYYMMDD-<topic>.md
+│   └── archive/            2026-11-21 之前的记录，只读
+└── reports/              # 快照：验收与评测
+    ├── day4-public-eval.md
+    ├── day6-public-eval.md
+    ├── 20261113-bash-alignment.md
+    └── 20261115-skills-first-day.md
 ```
 
-## 阶段历史
+## 5. 维护约定
 
-| 文档 | 内容 | 阅读状态 |
-| --- | --- | --- |
-| [Day 1](history/day1.md) | 工程分层与本地工具 | 历史记录 |
-| [Day 2](history/day2.md) | 模型流适配与最小 Agent 闭环 | 历史记录 |
-| [Day 3](history/day3.md) | 上下文预算、摘要与会话恢复 | 历史记录 |
-| [Day 4](history/day4.md) | 评测闭环、公开子集与阶段收尾 | 历史记录 |
-| [Day 4 开工交接](history/day4-handoff.md) | Day 3 结束时给下一次开发的交接快照 | 已归档，不能作为当前任务指令 |
-
-| [Day 9](history/day9.md) | 模型切换、通用接口、配置清理及代理排障 | 已验收并获审核，提交及任务记录见台账 |
-| [Day 10](history/day10.md) | Markdown/工具分层、命令菜单、明确短语审批与反馈修复 | 已交付范围获审核，14 和验收缺口保留 |
-
-历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。评测报告也必须按其固定版本、样本和运行条件解读。
-
-## 维护约定
-
-产品文档、阶段记录及交接快照的更新触发条件、交接内容和命名要求统一见 [.AGENTS.md 第 8 节](../.AGENTS.md#8-文档更新与交接)。相关文档在交付审核前同步，提交前核对；新交接保留旧快照，并在本页更新当前接续入口。
-
-- `product/`：`features.md` 定义功能及验收目标；`roadmap.md` 按功能编号记录完成/剩余任务、证据与进度总表；`manual.md` 说明当前使用方法。
-- `tasks/`：按北京时间的实际开工日维护 `YYYYMMDD-tasks.md`；记录当天任务、状态、临时变更、验收和顺延；创建规则、模板与日期索引见该目录 README。
-- `design/`：维护现有架构、具体功能设计与长期决策；新设计关联功能编号，已实现与提案分清。
-- `history/`：记录阶段过程或交接快照。保留原始验收数据，归档后不把历史待办当成当前待办。
-- `reports/`：保存可共享的验收与评测报告。原始会话、代码副本、日志和临时脚本继续留在被 Git 忽略的结果目录。
-- 文档新增、移动或改名时，同步更新本索引、正文相对链接、项目 README 与全局规则中的入口。未来阶段记录继续放入 `history/`。
-
-审核登记（2026-11-14）：Bash 对齐交付已获审核；独立改动保留，不 push。
+- 文档新增、移动或改名时，同步更新本页索引、正文相对链接、项目 README 与全局规则中的入口。
+- 活文档不写日期；需要记录“哪天做了什么”时写进当天台账，不写进 product/spec/design。
+- 决策记录只追加：改变旧决定时新增一条并注明取代关系，不改写原文。
+- 审核与提交登记写进 `tasks/`；历史快照保持当时结论。

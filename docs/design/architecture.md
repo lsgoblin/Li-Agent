@@ -2,7 +2,7 @@
 
 目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述第二阶段接入 write、Bash 配置和项目规则后的代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
 
-阶段过程见 [文档导航](../README.md#阶段历史)。
+阶段过程见 [文档导航](../README.md#3-阶段历史)。
 
 ## 目录
 
@@ -94,7 +94,7 @@ __main__ / coding-agent
 
 `AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、write、bash 及默认工具集的组装属于编程应用。
 
-`agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件](runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 已消费事件实时渲染，工具 stdout 更新尚未接入。
+`agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件协议](../spec/runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 已消费事件实时渲染，工具中途更新见同一协议。
 
 运行时的可选 `prepare_messages(messages, schemas)` 回调支持同步结果或 Awaitable，接收完整历史并返回本次发送视图，不覆盖 `AgentState.messages`。应用默认注入 `SummaryContext`，按完整 assistant 与本批全部 tool 结果分组，保留所有 system、初始任务和最新非 system 组，reasoning 随对应消息保留。超预算时对移除范围生成事实摘要，成功与失败范围分别缓存；失败时回退到 `compact()`。固定内容仍无法容纳时以 `context_overflow` 停止，不增加请求步数；取消向上传播。
 
@@ -152,31 +152,19 @@ CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别�
 
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
-## 当前完成范围
+## 当前实现状态
 
-已实现配置读取、状态结构、重复动作检测、通用工具注册表、编程工具 Schema、应用组装、CLI 参数与结果展示，以及 read、edit、write、bash 的实际执行。
-
-默认工具注册表为四个工具绑定工作区。read、edit、write 在访问文件前检查解析后的目标路径。write 自动创建父目录，与 edit 共用同目录临时文件和等待磁盘操作收尾的机制。bash 执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。ASK 返回 `requires_approval`，命令不会启动，人工审批交互尚未实现。
-
-可选的 grep、find、ls 共用工作区路径检查和输出上限。grep 和 find 直接启动 ripgrep 进程，从管道按记录读取。ls 在磁盘线程中读取一层目录。
-
-bash 直接启动选定的 Bash，命令作为 `-c` 参数传入。应用配置经工具注册表传递给执行器。stdout 和 stderr 分别按 UTF-8 优先、指定编码回退的规则解码，支持头尾截断、退出码回收，以及超时和取消时的进程树清理。工作区仅作为 Bash 的初始目录，命令仍可能访问工作区外的路径；当前检查不构成文件系统沙箱。Windows 进程清理已有测试，POSIX 分支尚未实测。
-
-Chat Completions 兼容协议的流式适配已实现正文和 reasoning 分流、按 index 累积工具调用，以及请求用量和结束原因输出。完整工具调用在响应流读完后发出，适配器不执行工具。真实集成测试已验证文本与用量、鉴权失败、两个同名工具调用按 ID 回传结果，以及提前关闭、取消和主动关闭真实 HTTP 响应后的清理。中断响应不输出伪造的 done，实际 SDK 客户端和 HTTP 响应均被关闭。
-
-最小 Agent 主循环已接通模型与实际工具执行，按调用 ID 回灌结果，并保留 reasoning。工具参数需为 JSON 对象且参数名必须在工具 Schema 中声明；工具错误回传模型，步数耗尽、重复动作、审批需求和模型异常都有明确的停止原因。真实集成测试已验证读取、修改和再次读取文件的闭环，以及步数上限、重复动作停止、工具错误回传、鉴权失败和 CLI 启动。补充验收覆盖审批后不执行同批后续工具并补齐结果配对、缺参、错误参数类型、未知工具及额外 workspace_root 参数拦截；取消继续向上传播。
-
-Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CLI 提供 run、resume、chat、sessions、show。Day 4 已接通评测执行和固定公开子集；Day 5 第一小步增加应用层连续追问，实时展示已接入 run/resume，chat 已支持终端连续追问，人工审批交互尚未实现。非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序等模型异常情况尚无专项验收；主动断开真实 HTTP 响应的测试不等同于穷尽所有服务端断流方式。
+各功能的实现状态与已知限制以 [功能清单](../product/features.md) 为准，本文不重复记录交付进度。工具参数、输出与进程契约见 [工具契约](../spec/tools.md)，事件协议见 [运行事件协议](../spec/runtime-events.md)，预算与摘要见 [上下文契约](../spec/context.md)，审批见 [审批契约](../spec/approval.md)，重试见 [重试策略](../spec/retry.md)。
 
 ## 会话与上下文的实现边界
 
-预算、截断、摘要和持久化在 Day 3 分步接入；过程与历史验收见 [Day 3 开发记录](../history/day3.md)。
+以下是会话与上下文相关模块的当前边界。
 
-- `session.py` 已实现 v2 快照与执行前日志，校验状态类型、原始任务、工具配对、摘要边界和状态不倒退。完整的 pending 记录尚未被对应请求和结果快照结束时拒绝自动恢复。旧 v1 快照只保留读取兼容，不能作为新式工具执行日志使用。Windows 使用 msvcrt、POSIX 使用 flock 的非阻塞进程锁；本轮实测 Windows，POSIX 分支未在此环境实测。
-- `prompt.py` 按工作区发现规则，读取文本并组装基础系统提示。`app.py` 在一轮首次准备模型请求时读取，流式终端通过 `turn_start` 显示路径。
+- `session.py` 实现 v2 快照与执行前日志，校验状态类型、原始任务、工具配对、摘要边界和状态不倒退。完整 pending 记录未被对应请求和结果快照结束时拒绝自动恢复。旧 v1 快照只保留读取兼容，不能作为新式工具执行日志使用。Windows 使用 msvcrt、POSIX 使用 flock 的非阻塞进程锁；Windows 已实测，POSIX 分支未在本环境实测。
+- `prompt.py` 按工作区发现规则，读取文本并组装基础系统提示。`app.py` 在一轮首次准备模型请求时读取，流式终端通过 `turn_start` 显示路径。规则发现与预算口径见 [上下文契约](../spec/context.md)。
 - `context.py` 实现预算估算、完整消息组截断和增量摘要缓存。系统提示是主请求的固定内容，规则文本与历史共用预算，摘要覆盖范围仍按会话历史索引计算。
-- `safety.py` 已在具体工具执行前接入路径和命令检查；人工审批交互后续由应用层接入。
-- `app.py` 已绑定上下文、持久化回调与模型输出上限。默认 32000 是开发用的粗估阈值，不等于模型窗口大小，预算校准和 tokenizer 留待后期。`cli/chat.py` 使用 prompt_toolkit 实现多行编辑、输入历史与基础命令。新任务调用 `run_task`，后续追问调用 `submit_turn`，每轮复用 StreamRenderer。打开会话时检查锁、快照、完成状态及工作区，追问时由应用层再次检查；chat 不自动恢复未完成任务。运行时将 SIGINT 转给当前轮次，等待模型、工具和文件操作清理后再显示输入。工具中止可能留下 pending，阻止自动续跑。
+- `safety.py` 在具体工具执行前接入路径和命令检查；人工审批见 [审批契约](../spec/approval.md)。
+- `app.py` 绑定上下文、持久化回调与模型输出上限；默认输入预算 32000 为粗估阈值，口径见 [上下文契约](../spec/context.md)。`cli/chat.py` 使用 prompt_toolkit 实现多行编辑、输入历史与基础命令。新任务调用 `run_task`，后续追问调用 `submit_turn`，每轮复用 StreamRenderer。打开会话时检查锁、快照、完成状态及工作区，追问时由应用层再次检查；chat 不自动恢复未完成任务。运行时将 SIGINT 转给当前轮次，等待模型、工具和文件操作清理后再显示输入。工具中止可能留下 pending，阻止自动续跑。
 
 ## 新功能放在哪里
 
@@ -192,4 +180,4 @@ Day 3 的预算、分组、截断、摘要、逐步保存与恢复已实现，CL
 
 按职责扩展现有模块，出现实际复杂度后再增加目录。终端继续使用现有库，暂不自建 TUI 框架或多包发布流程。
 
-2026-11-10 当前接口：应用通过 `agent_ai.openai_compatible` 绑定模型请求，通用模块不提供默认地址/模型，也不读取配置。Config 必须显式提供 api_key、base_url、model；from_env 只读取 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，三项均必填。旧模块和旧配置别名已删除，导出收集 AGENT_API_KEY 的环境/.env 来源脱敏。该整理不引入提供商注册表，不代表非兼容协议已接入。
+当前接口：应用通过 `agent_ai.openai_compatible` 绑定模型请求，通用模块不提供默认地址/模型，也不读取配置。Config 必须显式提供 api_key、base_url、model；from_env 只读取 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，三项均必填。旧模块和旧配置别名已删除，导出收集 AGENT_API_KEY 的环境/.env 来源脱敏。该整理不引入提供商注册表，不代表非兼容协议已接入。

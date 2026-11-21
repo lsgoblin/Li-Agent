@@ -24,7 +24,7 @@ coding_agent -> agent_core -> agent_ai
 
 每天开工按 [每日任务规则](docs/tasks/README.md) 创建或续写 `docs/tasks/YYYYMMDD-tasks.md`，记录当日范围、工期、完成情况及临时新增；首份台账见 [2026-11-09](docs/tasks/20261109-tasks.md)。
 
-当前接续开发见 [11-14 任务](docs/tasks/20261114-tasks.md)和 [11-13 台账](docs/tasks/20261113-tasks.md)：main/668f1d3；Bash 01～08 实现及适用验证已获审核，09/10 跨日收尾已由 11-14 两项交付已获审核。旧交接与失败证据保留；源码已提交，未 push，父级完成统计不自动提升。
+当前 Skills 三天计划见 [11-15 任务](docs/tasks/20261115-tasks.md)、[11-16 任务](docs/tasks/20261116-tasks.md)、[11-17 任务](docs/tasks/20261117-tasks.md)：首日六项基础实现和适用验证已获审核（2026-11-20），真实自动/显式隐藏调用与重定向 CLI 已通过；后两日继续补齐模块及验收交付，仍待开始。详见[首日交付报告](docs/reports/20261115-skills-first-day.md)。排期快照为 main/beb7e66；此前 Bash 已审核提交，见 [11-14 台账](docs/tasks/20261114-tasks.md)。旧交接、失败证据及独立改动保留，父级完成统计不因排期提升。
 
 | 路径 | 职责 | 谁来写 |
 | --- | --- | --- |
@@ -128,7 +128,7 @@ uv run li-agent resume SESSION_ID --max-steps 40
 
 中止后，尚未消费的队列仍可查看和取回，正在编辑的草稿会回到输入区。新用户消息保存成功后才从队列移除。遇到审批、无进展或未决工具状态时，队列保留并等待用户处理。切换或新建会话前先取回或清空队列。队列属于当前进程，正常退出时会显示未消费内容。
 
-应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：正常完成后先保存新要求，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。对于显式创建的待编辑分支，此入口保存原文的修改后继续所选消息所在的轮次。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/day5.md)。
+应用层已提供 `coding_agent.app.submit_turn(session_id, prompt, config)`：正常完成后先保存新要求，再沿用历史执行；累计步数与 token 保留，新轮获得独立步数预算。对于显式创建的待编辑分支，此入口保存原文的修改后继续所选消息所在的轮次。未完成任务仍使用 `resume_task`，审批、无进展和未决工具状态不能通过提交新轮绕过。Python 调用与终端 chat 共用此入口；见 [Day 5 第一小步](docs/history/archive/day05-log.md)。
 
 会话名称以独立记录追加到日志。未命名时，列表显示首条任务的前 80 个字符。离线 `name`、`sessions`、`show` 均可在无 API key 时使用。`sessions` 默认列出所有可读会话，`--workspace` 按绝对工作区精确筛选；未筛选时损坏会话显示为 unreadable。
 
@@ -140,7 +140,7 @@ uv run li-agent resume SESSION_ID --max-steps 40
 
 离线 `history SESSION_ID` 可查看轮次，再用 `fork SESSION_ID --turn 轮次` 选择历史点。`show 新ID` 显示来源会话与轮次。历史点分叉沿用当前工作区的文件内容。
 
-离线 `history SESSION_ID --messages` 可查看用户消息，再用 `fork SESSION_ID --message 消息编号` 创建待编辑分支（不能与 `--turn` 同用），随后用 `chat --session 新ID` 修改提交。分支只保留截至所选原文保存时的日志，不包含该消息之后的回复或摘要；原文标为待提交，不会自动执行。首次消息从零步开始；追问保留其新轮预算，方向调整保留原轮剩余预算。计数沿用所选历史点，不代表所有分支的合计费用。消息分叉同样要求源会话正常完成，不恢复文件系统，也不会重放历史工具。验收见 [Day 8 第一小步](docs/history/day8.md)。
+离线 `history SESSION_ID --messages` 可查看用户消息，再用 `fork SESSION_ID --message 消息编号` 创建待编辑分支（不能与 `--turn` 同用），随后用 `chat --session 新ID` 修改提交。分支只保留截至所选原文保存时的日志，不包含该消息之后的回复或摘要；原文标为待提交，不会自动执行。首次消息从零步开始；追问保留其新轮预算，方向调整保留原轮剩余预算。计数沿用所选历史点，不代表所有分支的合计费用。消息分叉同样要求源会话正常完成，不恢复文件系统，也不会重放历史工具。验收见 [Day 8 第一小步](docs/history/archive/day08-log.md)。
 
 加 `--summary` 会请求真实模型。消息选择的摘要从该条用户原文开始，到分叉时源分支末尾；轮次选择从该轮末尾之后开始，不重复总结共同前缀。分支来源以零起点、左闭右开的消息范围显示，并校验源历史的冻结前缀。来源丢失或改变、请求或候选摘要超预算时明确失败，不自动截断来源或扩大预算。失败不妨碍打开分支，已报告的摘要用量累计到目标分支，源会话不变；默认从末尾分叉通常没有新增历史可摘要。跨会话的任意分支切换摘要仍待消息节点导航阶段交付。
 
@@ -158,7 +158,7 @@ $env:NO_PROXY = "agi.tongji.edu.cn"
 uv run li-agent chat
 ```
 
-`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/design/runtime-events.md)；CLI 消费工具更新快照及最终结果；Bash 使用合流尾部输出，100ms 尾沿更新、最终/取消快照与最近 5 个视觉行展示已接入，完整路径/警告/耗时独立，适用证据见[对齐映射](docs/reports/20261113-bash-alignment.md)。
+`run_task / resume_task / submit_turn` 支持可选的同步或异步 `on_event(event)` 回调，订阅正文分片、完整响应、工具开始/结束、轮次和运行结束以及错误。事件携带运行 ID、会话 ID、累计步数和序号，工具事件携带调用 ID、结果及耗时。事件契约及保存边界见 [运行事件](docs/spec/runtime-events.md)；CLI 消费工具更新快照及最终结果；Bash 使用合流尾部输出，100ms 尾沿更新、最终/取消快照与最近 5 个视觉行展示已接入，完整路径/警告/耗时独立，适用证据见[对齐映射](docs/reports/20261113-bash-alignment.md)。
 
 工具批次执行前先写入并 fsync 执行前记录，整批完成后再保存配对完整的快照。如果写文件已经发生，但取消、崩溃或磁盘错误使结果未保存，resume 会拒绝自动重放；show 可查看 pending_step 与计划工具名称，需人工核对。requires_approval 和 no_progress 停止也不能靠 resume 绕过。新会话使用 v2 JSONL 日志和进程文件锁；残缺尾行可恢复，完整损坏记录会报错。旧 v1 快照仍可读取，但没有可用工作区/执行日志时禁止自动续跑；系统不承诺外部工具副作用恰好执行一次。
 
@@ -184,7 +184,7 @@ stdout/stderr 使用异步管道按接收顺序合流，默认增量 UTF-8，非
 
 `.env` 支持 `AGENT_CONTEXT_TOKEN_BUDGET`（默认 40000）、`AGENT_MAX_OUTPUT_TOKENS`（4000）和 `AGENT_CONTEXT_SAFETY_MARGIN`（4000）。有效输入预算为总预算减去输出上限与安全余量，默认 32000；输入计数使用 UTF-8 字节数加封装余量粗估。该值是开发预算，不是模型窗口或精确 token 数，预算校准与 tokenizer 留待后期。输出上限通过 API 的 `max_tokens` 参数执行；配置不合法时 CLI 返回 2，达到生成上限时运行以 `model_length` 停止。
 
-`tests/ai/test_openai_compatible.py` 使用已配置的真实兼容接口，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `AGENT_API_KEY` 时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
+`tests/ai/test_openai_compatible.py` 使用已配置的真实兼容接口，覆盖文本与用量、鉴权失败、两个工具调用和结果回传，以及提前关闭流、主动关闭真实 HTTP 响应后的资源释放。`tests/coding_agent/test_loop_live.py` 覆盖读改验证、步数上限、重复动作、工具错误回传、审批后停止同批后续调用、缺参、错误类型、未知工具、额外工作区参数拦截及取消传播；也检查入口参数和不可达端点。CLI 有真实调用测试。配置 `AGENT_API_KEY`时运行真实服务测试会实际请求接口；未配置时对应测试会跳过，本地参数校验和不可达端点测试仍会执行。
 
 ## 评测
 
@@ -201,8 +201,8 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 2. 已实现 `agent_ai.openai_compatible.stream_chat()` 的异步事件流，并通过真实文本、工具调用、取消、提前关闭、主动断开真实 HTTP 响应和输出上限触发 length 的验证；非法 JSON、异常调用 ID、特定分片顺序等情况尚未做专项验证。
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 实时正文、工具状态与最终汇总，以及 token 统计、步数限制与无进展检测。
-5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/day3.md)。
-6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/day4.md)；后续按 [Pi 产品复刻路线](docs/product/roadmap.md) 推进交互式产品能力。
+5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/archive/day03-log.md)。
+6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/archive/day04-log.md)；后续按 [Pi 产品复刻路线](docs/product/roadmap.md) 推进交互式产品能力。
 
 新建、列出、查看和恢复会话已有命令入口；chat 可连续追问、切换到新会话或打开已完成会话。
 
@@ -218,11 +218,11 @@ IDE 插件、多模型路由、RAG 知识库、Web UI、并行子 agent（有余
 
 ## 参考
 
-架构参考 `earendil-works/pi`（TypeScript）里 `packages/ai`、`packages/agent` 与 `packages/coding-agent` 的分层。代码是独立 Python 实现，不逐行翻译。终端展示继续使用 Rich 与 prompt_toolkit。
+本项目架构参考 pi-agent（`earendil-works/pi`）的分层设计：模型层 `packages/ai`、通用 Agent 运行时 `packages/agent` 和编程应用层 `packages/coding-agent`，分别对应本项目的 `agent_ai`、`agent_core` 和 `coding_agent`。
 
-简历与面试表述落在"我实现了什么"，不写"参考 Pi"。
+在这一分层思路基础上，本项目使用 Python 实现模型适配、Agent 主循环、工具执行和安全检查，终端展示采用 Rich 与 prompt_toolkit。
 
-11-10 本地交付：已配置模型显式切换、403 边界与真实续跑、缓存/执行指标及 CLI 底栏，已验收并获审核；见 [Day 9](docs/history/day9.md)与[使用说明](docs/product/manual.md#12-403-后切换模型与运行指标11-10-本地交付)。
+11-10 01～05 已提交 `03d81ed`：已配置模型显式切换、403 边界与真实续跑、缓存/执行指标及 CLI 底栏；见 [Day 9](docs/history/archive/day09-log.md)与[使用说明](docs/product/manual.md#12-模型切换与运行指标)。
 
 通用接口：使用 `AGENT_API_KEY`、`AGENT_BASE_URL`、`AGENT_MODEL` 指定 Chat Completions 兼容服务。三项均为必填，无默认端点/模型；旧配置名和旧模块已移除；见[配置说明](docs/product/manual.md#3-配置参考)。
 

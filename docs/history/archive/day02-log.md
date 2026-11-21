@@ -1,6 +1,6 @@
 # Day 2：模型流适配与最小 Agent 闭环
 
-> 历史阶段记录：正文状态与验收对应当时，当前范围与进度从 [文档导航](../README.md) 查看。
+> 历史阶段记录：正文状态与验收对应当时，当前范围与进度从 [文档导航](../../README.md) 查看。
 
 ## 目标与完成基线
 
@@ -8,11 +8,11 @@
 
 阶段完成基线为 `30b50e4`，阶段末全量 **92 项测试通过、无跳过**。主循环和 CLI 已可运行任务；上下文截断、摘要、会话恢复与 evals 执行留待后续。
 
-本页记录 Day 2 的历史验收。当前工作区可能已有 Day 3 的设计或待实现测试，其状态见 [Day 3 开发记录](day3.md)，不计入本页的 92 项基线。
+本页记录 Day 2 的历史验收。当前工作区可能已有 Day 3 的设计或待实现测试，其状态见 [Day 3 开发记录](day03-log.md)，不计入本页的 92 项基线。
 
 ## 模型适配与事件协议
 
-实现位置：[deepseek.py](../../src/agent_ai/deepseek.py)、[types.py](../../src/agent_ai/types.py)。
+实现位置：[deepseek.py](../../../src/agent_ai/deepseek.py)、[types.py](../../../src/agent_ai/types.py)。
 
 `stream_chat(messages, tools, *, api_key, base_url, model)` 是异步生成器，返回 `AsyncIterator[StreamEvent]`。参数由应用注入，不读取环境变量或应用配置。
 
@@ -32,11 +32,11 @@
 
 用量处理兼容结束分片携带 usage，以及独立空 choices 用量分片；不能在读到 finish_reason 时提前停止消费。用量缺失时不伪造零用量。请求异常、取消或缺少结束原因时不输出伪造的 done。
 
-模型协议和官方文档核对依据见 [决策记录](../design/decisions.md) 的 D8。
+模型协议和官方文档核对依据见 [决策记录](../../design/decisions.md) 的 D8。
 
 ## 最小主循环
 
-实现位置：[loop.py](../../src/agent_core/loop.py)。
+实现位置：[loop.py](../../../src/agent_core/loop.py)。
 
 ```text
 初始任务
@@ -65,11 +65,11 @@ assistant 历史保留完整正文、reasoning、调用 ID、名称及参数原�
 
 每次实际工具执行后，成功时记录工具名和规范化参数，失败时记录错误内容。该检测是启发式判断。审批或无进展触发后，同批剩余调用不执行，但补齐明确的未执行结果，保持消息配对完整。取消向上传播。
 
-**finished=True 表示模型正常结束，实际修改仍需文件检查和测试确认。** 主循环的设计取舍见 [决策记录](../design/decisions.md) 的 D9。
+**finished=True 表示模型正常结束，实际修改仍需文件检查和测试确认。** 主循环的设计取舍见 [决策记录](../../design/decisions.md) 的 D9。
 
 ## CLI 最终正文
 
-实现位置：[render.py](../../src/coding_agent/cli/render.py)。
+实现位置：[render.py](../../../src/coding_agent/cli/render.py)。
 
 CLI 输出停止原因、步数和 token 统计。正常结束且最后一条消息是无工具调用的 assistant 消息时，再显示其非空正文；不展示 reasoning 和中间工具消息。
 
@@ -81,9 +81,9 @@ CLI 输出停止原因、步数和 token 统计。正常结束且最后一条消
 
 主要测试位置：
 
-- [模型事件结构](../../tests/ai/test_types.py) 与 [真实模型流](../../tests/ai/test_deepseek.py)。
-- [真实主循环](../../tests/coding_agent/test_loop_live.py) 与 [CLI](../../tests/coding_agent/test_cli.py)。
-- [公共 API 配置](../../tests/conftest.py)：配置密钥时请求真实服务，未配置时跳过对应集成测试。本地参数和不可达端点测试仍会执行。
+- [模型事件结构](../../../tests/ai/test_types.py) 与 [真实模型流](../../../tests/ai/test_deepseek.py)。
+- [真实主循环](../../../tests/coding_agent/test_loop_live.py) 与 [CLI](../../../tests/coding_agent/test_cli.py)。
+- [公共 API 配置](../../../tests/conftest.py)：配置密钥时请求真实服务，未配置时跳过对应集成测试。本地参数和不可达端点测试仍会执行。
 
 新增模型协议验收按用户要求不构造模拟响应；模型返回的事件原样进入主循环。92 项包含本地单元测试与真实集成测试。
 
@@ -102,7 +102,7 @@ CLI 输出停止原因、步数和 token 统计。正常结束且最后一条消
 
 不可达端点在当前验收环境返回 HTTP 500，测试接受 APIConnectionError 或 InternalServerError；这不代表穷尽所有网络失败分类。主动关闭真实 HTTP 响应也不代表覆盖所有服务端断流方式。
 
-尚未专项覆盖：非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序及服务端 length 等异常结束。完整边界记录见 [决策记录](../design/decisions.md) 的 D10。
+尚未专项覆盖：非法 JSON、非对象参数、重复调用 ID、缺少或重复 done、特定分片顺序及服务端 length 等异常结束。完整边界记录见 [决策记录](../../design/decisions.md) 的 D10。
 
 ## 提交与阶段验收
 
@@ -124,4 +124,4 @@ uv run coding-agent run "任务描述" --workspace "工作区路径"
 
 下一阶段从输入预算和上下文截断开始，先处理完整消息组，再接入运行时；摘要、会话恢复和 evals 后续实施。Day 2 的 run 每次新建状态，尚无历史恢复或上下文处理入口。
 
-累计 tokens_in 记录多次请求的用量，不能作为下一次请求的上下文长度。截断要保留初始任务、system、完整工具请求与结果配对，以及所保留 assistant 的 reasoning。详细设计和待验收状态见 [Day 3 开发记录](day3.md)。
+累计 tokens_in 记录多次请求的用量，不能作为下一次请求的上下文长度。截断要保留初始任务、system、完整工具请求与结果配对，以及所保留 assistant 的 reasoning。详细设计和待验收状态见 [Day 3 开发记录](day03-log.md)。

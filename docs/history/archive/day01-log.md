@@ -1,6 +1,6 @@
 # Day 1：工程分层与本地工具
 
-> 历史阶段记录：正文状态与验收对应当时，当前范围与进度从 [文档导航](../README.md) 查看。
+> 历史阶段记录：正文状态与验收对应当时，当前范围与进度从 [文档导航](../../README.md) 查看。
 
 ## 目标与阶段结果
 
@@ -38,7 +38,7 @@ CLI 支持 `python -m coding_agent` 和 `coding-agent`。当时运行任务会�
 
 ## read
 
-实现位置：[read.py](../../src/coding_agent/core/tools/read.py)。
+实现位置：[read.py](../../../src/coding_agent/core/tools/read.py)。
 
 - 读取 UTF-8 文本，兼容 UTF-8 BOM，返回行号。
 - 支持 offset、limit，提示尚未显示的行数。
@@ -47,7 +47,7 @@ CLI 支持 `python -m coding_agent` 和 `coding-agent`。当时运行任务会�
 
 ## edit
 
-实现位置：[edit.py](../../src/coding_agent/core/tools/edit.py)。
+实现位置：[edit.py](../../../src/coding_agent/core/tools/edit.py)。
 
 - 使用 old_string / new_string 唯一精确替换，拒绝重复及重叠匹配。
 - 未匹配时返回近似定位提示，帮助重新读取和修正参数。
@@ -57,7 +57,7 @@ CLI 支持 `python -m coding_agent` 和 `coding-agent`。当时运行任务会�
 
 ## bash
 
-实现位置：[bash.py](../../src/coding_agent/core/tools/bash.py)。
+实现位置：[bash.py](../../../src/coding_agent/core/tools/bash.py)。
 
 - 使用系统 shell，Windows 当前为 cmd.exe，工作区作为初始 cwd。
 - 返回 stdout、stderr 和真实退出码；输出暂存临时文件，保留有限头尾内容。
@@ -69,7 +69,7 @@ CLI 支持 `python -m coding_agent` 和 `coding-agent`。当时运行任务会�
 
 ## 安全检查与收尾
 
-实现位置：[safety.py](../../src/coding_agent/core/safety.py)。
+实现位置：[safety.py](../../../src/coding_agent/core/safety.py)。
 
 `check_path()` 解析真实路径，检查目标是否处于工作区内。`check_command()` 先统一大小写，再依次匹配 DENY、ASK，其余 ALLOW。
 
@@ -98,4 +98,4 @@ uv run --extra dev pytest -q
 
 ## 交给 Day 2
 
-下一阶段实现 DeepSeek 流适配，明确工具调用身份、分片与结束语义，再接通消息 → 模型 → 工具 → 结果回灌的主循环。完成情况见 [Day 2 开发记录](day2.md)，分层取舍见 [决策记录](../design/decisions.md) 的 D1–D7。
+下一阶段实现 DeepSeek 流适配，明确工具调用身份、分片与结束语义，再接通消息 → 模型 → 工具 → 结果回灌的主循环。完成情况见 [Day 2 开发记录](day02-log.md)，分层取舍见 [决策记录](../../design/decisions.md) 的 D1–D7。
