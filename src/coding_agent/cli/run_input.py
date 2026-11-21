@@ -52,6 +52,9 @@ class RunInput:
             queue = self.steering if command == "/steer" else self.followups
             queue.append(parts[0])
             console.print("方向调整已排队，将在安全边界进入。" if command == "/steer" else "后续消息已排队。")
+        elif text.startswith("/skill:"):
+            self.steering.append(message)
+            console.print("技能调用已排队，将在安全边界验证并展开。")
         elif text.startswith("/"):
             console.print("运行中可输入 /steer、/follow、/pending 或 /exit。")
         else:

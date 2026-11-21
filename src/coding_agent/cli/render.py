@@ -326,6 +326,10 @@ class StreamRenderer:
             view.notice(f"准备上下文 · model={data.get('model', self.model)}")
         elif event.kind == "turn_start":
             view.notice(f"等待模型 · step={event.step}")
+        elif event.kind == "retry_wait":
+            view.notice(f"模型重试 {data['attempt']}/{data['max_retries']} · {data['delay']:.1f}s 后重试 · {data['reason']} · Ctrl+C 可取消")
+        elif event.kind == "retry_end":
+            view.notice("模型重试：" + data["outcome"])
         elif event.kind == "error":
             view.notice(f"运行错误 · {data['stop_reason']}")
         elif event.kind == "run_end":
@@ -351,6 +355,9 @@ class StreamRenderer:
         status_console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
 
     def __call__(self, event: RunEvent) -> None:
+        if event.kind == "turn_start":
+            for diagnostic in event.data.get("skill_diagnostics", ()):
+                self.status(f"[技能] {diagnostic}")
         if self.chat_status is not None:
             self.chat_status.observe(event)
         if self.transcript is not None:
@@ -386,6 +393,10 @@ class StreamRenderer:
             if not self.verbose_tools:
                 args = tool_preview(args, status_console.width, lines=3)
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {args}")
+        elif event.kind == "retry_wait":
+            self.status(f"[模型重试] {data['attempt']}/{data['max_retries']} · {data['delay']:.1f}s · {data['reason']} · Ctrl+C 可取消")
+        elif event.kind == "retry_end":
+            self.status("[模型重试] " + data["outcome"])
         elif event.kind == "tool_update":
             self.status(f"[工具输出] {data['tool_name']}\n{terminal_text(data['result'].content)}")
         elif event.kind == "tool_end":

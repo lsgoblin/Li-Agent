@@ -23,6 +23,7 @@ from .core.context import CompactPolicy, SummaryContext, summarize, estimate_pro
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
+from .core.skills import discover_skills, expand_skill_input, format_diagnostic
 from .core.session import SessionStore
 from .core.metrics import measured_stream
 from .core.tools import build_default_registry
@@ -50,8 +51,11 @@ async def switch_model(session_id: str, model: str, config: Config, *, store: Se
 async def _execute(
     task: str, config: Config, store: SessionStore, initial: AgentState, *,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+    skill_catalog=None,
 ) -> AgentState:
     config = await _disk(session_config, config, store, initial.session_id)
+    if skill_catalog is None:
+        skill_catalog = await _disk(discover_skills, config)
     raw_stream = partial(
         stream_chat,
         api_key=config.api_key,
@@ -74,6 +78,7 @@ async def _execute(
         bash_path=_shell_path(config),
         bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options,
         discovery_tools=config.discovery_tools,
+        skill_catalog=skill_catalog,
     )
     rule_files: tuple[str, ...] = ()
 
@@ -83,6 +88,7 @@ async def _execute(
             context.system_prompt, rule_files = await _disk(
                 build_system_prompt, Path(config.workspace), tools.names(),
                 _shell_path(config), config.input_token_budget,
+                skill_catalog,
             )
         return await context(messages, schemas)
 
@@ -92,7 +98,8 @@ async def _execute(
         if event.kind == "run_start":
             event = replace(event, data={**event.data, "model": redact(config.model, (config.api_key,))})
         if event.kind == "turn_start" and event.step == initial.step + 1:
-            event = replace(event, data={**event.data, "rule_files": rule_files})
+            event = replace(event, data={**event.data, "rule_files": rule_files,
+                "skill_diagnostics": tuple(format_diagnostic(d) for d in skill_catalog.diagnostics)})
         if event.kind == "run_end" and not initial.finished:
             await _disk(store.record_execution, initial.session_id, {
                 "elapsed": max(0.0, monotonic() - started),
@@ -107,17 +114,17 @@ async def _execute(
                 await result
 
     async def checkpoint(state: AgentState) -> None:
+        nonlocal request_step
+        request_step = state.step + 1
         context.flush(state)
         await _disk(store.append_step, state.session_id, state)
 
     async def before_tools(state: AgentState) -> None:
         await _disk(store.begin_tools, state.session_id, state)
 
-    request_step = initial.step
+    request_step = initial.step + 1
 
     async def task_stream(messages, schemas):
-        nonlocal request_step
-        request_step += 1
         await _disk(store.record_request, initial.session_id, {
             "step": request_step, "model": redact(config.model, (config.api_key,)),
             "input_estimate": estimate_prompt_tokens(messages, tools=schemas),
@@ -138,6 +145,7 @@ async def _execute(
         stream=task_stream,
         tools=tools,
         max_steps=config.max_steps,
+        max_retries=config.model_max_retries,
         no_progress_limit=config.no_progress_limit,
         prepare_messages=prepare_messages,
         initial_state=initial,
@@ -245,13 +253,31 @@ async def run_task(
     workspace = Path(config.workspace).resolve()
     if not workspace.is_dir():
         raise ValueError("工作区不存在或不是目录。")
+    config = replace(config, workspace=str(workspace))
+    catalog = await _disk(discover_skills, config)
+    task = await _skill_input(task, config, catalog)
     store = store or SessionStore(config.session_dir)
     session_id = await _disk(store.new_session, task, workspace=workspace)
     with store.claim(session_id):
         initial = await _disk(store.load, session_id)
         options = {"has_steering": has_steering} if has_steering is not None else {}
         return await _execute(task, replace(config, workspace=str(workspace)), store, initial,
-                              on_event=on_event, **options)
+                              on_event=on_event, skill_catalog=catalog, **options)
+
+
+async def _skill_input(raw, config, catalog, history=()):
+    expanded = await _disk(expand_skill_input, raw, catalog)
+    if expanded != raw:
+        tools = build_default_registry(config.workspace, bash_path=_shell_path(config),
+            bash_options=config.bash_options, discovery_tools=config.discovery_tools, skill_catalog=catalog)
+        system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
+                               _shell_path(config), config.input_token_budget, catalog)
+        first = next((m for m in history if m["role"] == "user"), None)
+        fixed = [{"role": "system", "content": system}, *([first] if first else []),
+                 {"role": "user", "content": expanded}]
+        if estimate_prompt_tokens(fixed, tools=tools.schemas()) > config.input_token_budget:
+            raise ValueError("技能展开及目录超过输入预算；原始输入未提交，请缩小技能或增加预算。")
+    return expanded
 
 
 async def resume_task(
@@ -290,7 +316,10 @@ async def submit_turn(
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能追加要求。")
+        config = replace(config, workspace=workspace)
+        catalog = await _disk(discover_skills, config)
         draft = await _disk(store.draft_prompt, session_id) is not None
+        prompt = await _skill_input(prompt, config, catalog, initial.messages[:-1] if draft else initial.messages)
         if draft:
             if steering or not isinstance(prompt, str) or not prompt.strip():
                 raise ValueError("分支原文需要非空的普通提交。")
@@ -317,7 +346,7 @@ async def submit_turn(
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         options = {"has_steering": has_steering} if has_steering is not None else {}
         return await _execute(task, replace(config, workspace=workspace), store, initial,
-                              on_event=on_event, **options)
+                              on_event=on_event, skill_catalog=catalog, **options)
 
 
 async def compact_session(

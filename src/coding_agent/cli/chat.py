@@ -264,7 +264,7 @@ async def chat(
             shown_approval = None
         resume_current = False
         try:
-            if stripped.startswith("/") and "\n" not in stripped:
+            if stripped.startswith("/") and not stripped.startswith("/skill:") and "\n" not in stripped:
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
@@ -546,5 +546,7 @@ async def chat(
                     inputs.pending()
         except (RuntimeError, ValueError, OSError) as exc:
             feedback(str(exc), error=True)
+            if message.strip().startswith("/skill:") and not (inputs.steering or inputs.followups):
+                inputs.draft = message
             if inputs.steering or inputs.followups:
                 inputs.pending()

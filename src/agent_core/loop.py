@@ -13,6 +13,7 @@ from time import monotonic
 from uuid import uuid4
 
 from agent_ai.types import StreamEvent
+from agent_ai.retry import retry_delay
 
 from .state import AgentState
 from .events import EventHook, RunEvent
@@ -36,6 +37,8 @@ async def run(
     stream: StreamFn,
     tools: ToolRegistry,
     max_steps: int = 40,
+    max_retries: int = 0,
+    retry_base_delay: float = 1.0,
     no_progress_limit: int = 3,
     prepare_messages: PrepareMessagesFn | None = None,
     initial_state: AgentState | None = None,
@@ -49,6 +52,10 @@ async def run(
         raise ValueError("task 必须是非空字符串。")
     if type(max_steps) is not int or max_steps < 1:
         raise ValueError("max_steps 必须是正整数。")
+    if type(max_retries) is not int or not 0 <= max_retries <= 10:
+        raise ValueError("max_retries 必须在 0～10 之间。")
+    if not 0 <= retry_base_delay <= 30:
+        raise ValueError("retry_base_delay 必须在 0～30 之间。")
     if type(no_progress_limit) is not int or no_progress_limit < 1:
         raise ValueError("no_progress_limit 必须是正整数。")
 
@@ -145,39 +152,61 @@ async def run(
             saw_done = False
             invalid = False
 
-            response = None
-            try:
-                response = stream(model_messages, schemas)
-                async for event in response:
-                    if saw_done:
-                        invalid = True
-                        continue
-                    if event.kind == "text_delta":
-                        text.append(event.text)
-                        await emit("text_delta", text=event.text, message_index=len(state.messages))
-                    elif event.kind == "reasoning_delta":
-                        reasoning.append(event.text)
-                        await emit("reasoning_delta", text=event.text, message_index=len(state.messages))
-                    elif event.kind == "tool_call":
-                        calls.append(event)
-                    elif event.kind == "usage" and event.usage is not None:
-                        state.tokens_in += event.usage.prompt_tokens
-                        state.tokens_out += event.usage.completion_tokens
-                    elif event.kind == "done":
-                        saw_done = True
-                        finish_reason = event.finish_reason
-                    else:
-                        invalid = True
-            except Exception as exc:
-                state.stop_reason = f"model_error:{type(exc).__name__}"
-                status = getattr(exc, "status_code", None)
-                if type(status) is int:
-                    await emit("error", stop_reason=state.stop_reason, http_status=status)
-                return state
-            finally:
-                close = getattr(response, "aclose", None)
-                if close is not None:
-                    await close()
+            attempt = 0
+            while True:
+                response = None
+                received = False
+                try:
+                    response = stream(model_messages, schemas)
+                    async for event in response:
+                        received = True
+                        if saw_done:
+                            invalid = True
+                            continue
+                        if event.kind == "text_delta":
+                            text.append(event.text)
+                            await emit("text_delta", text=event.text, message_index=len(state.messages))
+                        elif event.kind == "reasoning_delta":
+                            reasoning.append(event.text)
+                            await emit("reasoning_delta", text=event.text, message_index=len(state.messages))
+                        elif event.kind == "tool_call":
+                            calls.append(event)
+                        elif event.kind == "usage" and event.usage is not None:
+                            state.tokens_in += event.usage.prompt_tokens
+                            state.tokens_out += event.usage.completion_tokens
+                        elif event.kind == "done":
+                            saw_done = True
+                            finish_reason = event.finish_reason
+                        else:
+                            invalid = True
+                    break
+                except asyncio.CancelledError:
+                    if attempt:
+                        await emit("retry_end", outcome="重试已取消", attempt=attempt)
+                    raise
+                except Exception as exc:
+                    delay = retry_delay(exc, attempt + 1, retry_base_delay)
+                    if received or delay is None or attempt >= max_retries:
+                        if attempt:
+                            await emit("retry_end", outcome="重试失败", attempt=attempt)
+                        state.stop_reason = f"model_error:{type(exc).__name__}"
+                        status = getattr(exc, "status_code", None)
+                        if type(status) is int:
+                            await emit("error", stop_reason=state.stop_reason, http_status=status)
+                        return state
+                    attempt += 1
+                    retry_reason = type(exc).__name__
+                finally:
+                    close = getattr(response, "aclose", None)
+                    if close is not None:
+                        await close()
+                await emit("retry_wait", attempt=attempt, max_retries=max_retries,
+                           delay=delay, reason=retry_reason)
+                try:
+                    await asyncio.sleep(delay)
+                except asyncio.CancelledError:
+                    await emit("retry_end", outcome="重试已取消", attempt=attempt)
+                    raise
 
             if invalid or not saw_done or finish_reason is None:
                 state.stop_reason = "invalid_response"
@@ -196,6 +225,8 @@ async def run(
                 state.stop_reason = "invalid_response"
                 return state
 
+            if attempt:
+                await emit("retry_end", outcome="请求已恢复", attempt=attempt)
             assistant: dict[str, Any] = {
                 "role": "assistant",
                 "content": "".join(text) or None,

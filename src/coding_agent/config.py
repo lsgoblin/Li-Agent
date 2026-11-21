@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -34,7 +35,7 @@ class Config:
     api_key: str = field(repr=False)
     base_url: str
     model: str
-    max_steps: int = 40
+    max_steps: int = 80
     no_progress_limit: int = 3
     # 文件工具的工作区根目录，也是 Bash 的初始目录。
     workspace: str = "."
@@ -49,8 +50,19 @@ class Config:
     bash_fallback_encoding: str | None = None
     discovery_tools: bool = False
     fallback_models: tuple[str, ...] = ()
+    model_max_retries: int = 2
+    skill_paths: tuple[str, ...] = ()
+    no_skills: bool | None = None
+    enable_skill_commands: bool | None = None
+    trust_project_skills: bool | None = None
 
     def __post_init__(self) -> None:
+        if (not isinstance(self.skill_paths, tuple)
+                or any(not isinstance(p, str) or not p.strip() for p in self.skill_paths)):
+            raise ValueError("skill_paths 必须是非空路径字符串的元组。")
+        for name in ("no_skills", "enable_skill_commands", "trust_project_skills"):
+            if getattr(self, name) is not None and type(getattr(self, name)) is not bool:
+                raise ValueError(f"{name} 必须是布尔值或 None。")
         for name in ("base_url", "model"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
@@ -70,6 +82,8 @@ class Config:
                 b"\x00".decode(self.bash_fallback_encoding, errors="replace")
             except LookupError as exc:
                 raise ValueError("AGENT_BASH_FALLBACK_ENCODING 必须是有效的文本编码。") from exc
+        if type(self.model_max_retries) is not int or not 0 <= self.model_max_retries <= 10:
+            raise ValueError("model_max_retries 必须在 0～10 之间。")
         for name in (
             "max_steps",
             "no_progress_limit",
@@ -129,8 +143,21 @@ class Config:
         if discovery_switch not in ("true", "false"):
             raise ValueError("AGENT_DISCOVERY_TOOLS 必须是 true 或 false。")
 
+        skill_switches = {}
+        for env, name in (("AGENT_NO_SKILLS", "no_skills"),
+                          ("AGENT_ENABLE_SKILL_COMMANDS", "enable_skill_commands")):
+            value = os.environ.get(env)
+            if value is not None:
+                if value.strip().lower() not in ("true", "false"):
+                    raise ValueError(f"{env} 必须是 true 或 false。")
+                skill_switches[name] = value.strip().lower() == "true"
+        paths = json.loads(os.environ.get("AGENT_SKILL_PATHS", "[]"))
+        if not isinstance(paths, list):
+            raise ValueError("AGENT_SKILL_PATHS 必须是 JSON 路径数组。")
         return cls(
+            skill_paths=tuple(paths), **skill_switches,
             api_key=connection["AGENT_API_KEY"],
+            model_max_retries=int(os.environ.get("AGENT_MODEL_MAX_RETRIES", "2")),
             base_url=connection["AGENT_BASE_URL"],
             model=connection["AGENT_MODEL"],
             workspace=os.environ.get("AGENT_WORKSPACE", ".").strip(),

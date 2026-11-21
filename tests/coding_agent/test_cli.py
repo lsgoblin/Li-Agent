@@ -22,7 +22,7 @@ def test_run_command_passes_workspace_and_reports_result(
     async def fake_run_task(task, config, *, on_event=None):
         assert task == "修复测试"
         assert config.workspace == "repo"
-        assert (on_event is None) == bool(stream_option)
+        assert callable(on_event)  # no-stream 也要显示技能来源/失败诊断。
         return AgentState(
             finished=finished, stop_reason="test", step=2, tokens_in=10, tokens_out=5
         )

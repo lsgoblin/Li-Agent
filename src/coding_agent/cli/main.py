@@ -38,11 +38,16 @@ def run_command(
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     temporary: bool = typer.Option(False, "--temporary", help="会话记录仅保存在内存中"),
+    skill: list[str] | None = typer.Option(None, "--skill", help="额外技能文件或目录，可重复"),
+    no_skills: bool | None = typer.Option(None, "--no-skills/--skills", help="关闭自动发现，仍加载 --skill"),
+    skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
+    trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
 ) -> None:
     """执行一个任务。"""
     renderer = None
     try:
         config = Config.from_env()
+        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
         if workspace != ".":
             config = replace(config, workspace=workspace)
         if max_steps is not None:
@@ -51,7 +56,7 @@ def run_command(
             config = replace(config, session_dir=sessions_dir)
         renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
         options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
-        state = asyncio.run(run_task(task, config, on_event=renderer, **options))
+        state = asyncio.run(run_task(task, config, on_event=_skill_events(renderer), **options))
     except NotImplementedError as exc:
         render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
@@ -76,17 +81,22 @@ def resume_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
+    skill: list[str] | None = typer.Option(None, "--skill"),
+    no_skills: bool | None = typer.Option(None, "--no-skills/--skills"),
+    skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
+    trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""
     renderer = None
     try:
         config = Config.from_env()
+        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
         if max_steps is not None:
             config = replace(config, max_steps=max_steps)
         if sessions_dir is not None:
             config = replace(config, session_dir=sessions_dir)
         renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
-        state = asyncio.run(resume_task(session_id, config, on_event=renderer))
+        state = asyncio.run(resume_task(session_id, config, on_event=_skill_events(renderer)))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
@@ -109,12 +119,17 @@ def chat_command(
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     continue_recent: bool = typer.Option(False, "--continue", "-c", help="打开当前工作区最近会话"),
     temporary: bool = typer.Option(False, "--temporary", help="会话记录仅保存在内存中"),
+    skill: list[str] | None = typer.Option(None, "--skill"),
+    no_skills: bool | None = typer.Option(None, "--no-skills/--skills"),
+    skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
+    trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills"),
 ) -> None:
     """启动交互式多轮会话。"""
     try:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise ValueError("chat 需要交互式终端；脚本请使用 run 或 resume。")
         config = Config.from_env()
+        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
         config = replace(config, **{
             name: value for name, value in (
                 ("workspace", workspace), ("session_dir", sessions_dir), ("max_steps", max_steps),
@@ -125,6 +140,39 @@ def chat_command(
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None
     except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+def _skill_options(config, paths, disabled, commands, trusted):
+    return replace(config, skill_paths=(*config.skill_paths, *(paths or [])), **{
+        name: value for name, value in (("no_skills", disabled), ("enable_skill_commands", commands),
+                                       ("trust_project_skills", trusted)) if value is not None
+    })
+
+
+def _skill_events(renderer):
+    if renderer is not None:
+        return renderer
+    def observe(event):
+        if event.kind == "turn_start":
+            for diagnostic in event.data.get("skill_diagnostics", ()):
+                console.print(f"[技能] {diagnostic}", markup=False, highlight=False)
+    return observe
+
+
+@app.command("trust-skills")
+def trust_skills_command(
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+    allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目技能信任决定"),
+) -> None:
+    """在可信用户配置中保存决定，不请求模型。"""
+    from pathlib import Path
+    from coding_agent.core.skill_settings import remember_project_trust
+    try:
+        root = remember_project_trust(Path(workspace), allow)
+        console.print(f"项目技能信任已记录：{root} = {allow}", markup=False)
+    except (ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 

@@ -30,13 +30,14 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
 
     monkeypatch.setattr(app, "stream_chat", capture_request)
 
-    async def fake_run(task, *, stream, tools, max_steps, no_progress_limit, prepare_messages,
+    async def fake_run(task, *, stream, tools, max_steps, max_retries, no_progress_limit, prepare_messages,
                        initial_state, on_checkpoint, before_tools, on_event):
         assert initial_state.messages == [{"role": "user", "content": task}]
         assert initial_state.session_id
         assert callable(on_checkpoint) and callable(before_tools)
         assert callable(on_event)  # 应用内部始终记录执行片段指标。
         assert (max_steps, no_progress_limit) == (7, 2)
+        assert max_retries == config.model_max_retries
         assert callable(stream)
         schemas = tools.schemas()
         assert {tool["function"]["name"] for tool in schemas} == {"read", "edit", "bash", "write"}

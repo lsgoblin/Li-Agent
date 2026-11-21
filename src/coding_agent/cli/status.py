@@ -44,6 +44,10 @@ class ChatStatus:
             self.output_start = event.data["tokens_out"]
             self.session = event.session_id[:8]
             self.phase = "准备上下文"
+        elif event.kind == "retry_wait":
+            self.phase = f"重试等待 {event.data['attempt']}/{event.data['max_retries']}"
+        elif event.kind == "retry_end":
+            self.phase = "等待模型"
         elif event.kind == "turn_start":
             self.phase = "等待模型"
         elif event.kind in ("text_delta", "reasoning_delta"):

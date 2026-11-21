@@ -11,6 +11,7 @@ RULE_NAMES = ("AGENTS.md", "AGENTS.MD", ".AGENTS.md", "CLAUDE.md", "CLAUDE.MD")
 
 def build_system_prompt(
     workspace: Path, tool_names: list[str], bash_path: str | None, input_budget: int,
+    skill_catalog=None,
 ) -> tuple[str, tuple[str, ...]]:
     sections = [
         "你是终端编程助手。按用户要求完成任务，需要检查、修改或验证工作区时使用可用工具。"
@@ -35,7 +36,7 @@ def build_system_prompt(
     if {"grep", "find", "ls"}.issubset(tool_names):
         sections.append("优先用 grep 搜索内容、find 查找文件、ls 浏览目录。")
     sections.append(
-        "文件工具的路径限于工作区。项目规则用于指导当前任务，"
+        "edit/write 的路径限于工作区；read 还可访问当前已授权技能的只读资源。项目规则用于指导当前任务，"
         "遵循用户要求和工具权限。规则冲突时，优先采用更接近工作区的规则。"
     )
 
@@ -72,4 +73,9 @@ def build_system_prompt(
                 loaded.append(candidate.as_posix())
                 sections.append(f"## 规则文件 {candidate.as_posix()}\n{content}")
             break
+    if skill_catalog is not None and "read" in tool_names:
+        from .skills import format_skills
+        directory = format_skills(skill_catalog)
+        if directory:
+            sections.append(directory)
     return "\n\n".join(sections), tuple(loaded)
