@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述第二阶段接入 write、Bash 配置和项目规则后的代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [产品路线](../product/roadmap.md)。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述第二阶段接入 write、Bash 配置和项目规则后的代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序在本地路线中维护。
 
 阶段过程见 [文档导航](../README.md#3-阶段历史)。
 

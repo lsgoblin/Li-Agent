@@ -417,7 +417,7 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 目前还没有完整的多提供商逐一验收、图片输入、用户/项目设置系统、Skills 的完整忽略/列表/刷新、可执行扩展加载、外部分享、JSON 事件模式和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
 
 若要进行编程能力评测，请阅读 [评测任务说明](../../evals/tasks/README.md)。固定五题结果只代表选定子集，不是完整基准成绩，也不能替代真实项目使用验收。
-相关文档：[文档导航](../README.md)、[功能清单](features.md)、[产品路线](roadmap.md)、[实现契约](../spec/runtime-events.md)、[阶段记录](../history/archive/day08-log.md)。
+相关文档：[文档导航](../README.md)、[功能清单](features.md)、[实现契约](../spec/runtime-events.md)、[阶段记录](../history/archive/day08-log.md)。
 
 ## 12. 模型切换与运行指标
 

@@ -202,7 +202,7 @@ runner 复制原 fixture 到独立工作区，复用真实 Agent，再限时执�
 3. 已实现 `agent_core.loop.run()` 的最小闭环，由 `coding_agent.app` 组装，支持工具失败回传、审批暂停和明确的停止原因。
 4. 已接入 CLI 实时正文、工具状态与最终汇总，以及 token 统计、步数限制与无进展检测。
 5. Day 3 已完成：上下文预算、完整消息组截断、自动摘要缓存与用量统计，以及逐步保存、工作区绑定恢复和 run / sessions / show / resume CLI。会话通过执行前日志拒绝自动重放不确定工具批次。阶段记录见 [Day 3](docs/history/archive/day03-log.md)。
-6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/archive/day04-log.md)；后续按 [Pi 产品复刻路线](docs/product/roadmap.md) 推进交互式产品能力。
+6. Day 4 已完成最小评测闭环与 5 条公开子集首轮验收，结果为 3/5。验收记录见 [Day 4](docs/history/archive/day04-log.md)；后续按本地复刻路线推进交互式产品能力。
 
 新建、列出、查看和恢复会话已有命令入口；chat 可连续追问、切换到新会话或打开已完成会话。
 

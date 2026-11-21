@@ -1,6 +1,6 @@
 # 文档导航
 
-本项目现名 **Li-Agent**，命令入口为 `li-agent`。目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品；参照源码位于本地 `D:\test\Pi-Agent`，版本与差异见 [产品路线](product/roadmap.md#6-参照版本与范围边界)。
+本项目现名 **Li-Agent**，命令入口为 `li-agent`。目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品；参照源码位于本地 `D:\test\Pi-Agent`，版本与差异在本地路线中维护，不随仓库发布。
 
 ## 1. 文档规则
 
@@ -8,7 +8,7 @@
 
 | 类别 | 目录/文件 | 规则 |
 | --- | --- | --- |
-| **活文档** | `product/features.md`、`product/roadmap.md`、`product/manual.md`、`spec/`、`design/architecture.md` | 只描述当前事实；禁止日期段落，禁止“本轮/今日/待审核/暂保持”等时效词 |
+| **活文档** | `product/features.md`、`product/manual.md`、`spec/`、`design/architecture.md` | 只描述当前事实；禁止日期段落，禁止“本轮/今日/待审核/暂保持”等时效词 |
 | **追加记录** | `design/decisions.md` | 只追加，不改写旧条；可带决策日期作为标识 |
 | **快照** | `tasks/`、`history/`、`reports/` | 允许日期；写完即冻结，不回改；纠正结论写在新快照里 |
 
@@ -17,7 +17,7 @@
 | 事实 | 唯一位置 |
 | --- | --- |
 | 功能编号、状态、优先级、验收标准、已知限制 | [product/features.md](product/features.md) |
-| 任务编号与完成证据 | [product/roadmap.md](product/roadmap.md) |
+| 任务编号与完成证据 | 本地 `product/roadmap.md`（不入库） |
 | 实现契约（参数、协议、阈值、格式） | [spec/](spec/) |
 | 模块结构与设计取舍 | [design/](design/) |
 | 用户操作方式 | [product/manual.md](product/manual.md) |
@@ -28,7 +28,7 @@
 写入规则：
 
 1. 新事实先找“家”，没有家才新建文件，并在本页登记。
-2. 功能状态只改 `features.md` 一处；`roadmap.md` 只追加任务编号与证据，不复制状态或统计。
+2. 功能状态只改 `features.md` 一处；本地路线只追加任务编号与证据，不复制状态或统计。
 3. 实现契约变更只改 `spec/`，其他文档用链接指向，不复制细节。
 4. 按日过程只写进 `tasks/YYYYMMDD-tasks.md`；`history/` 与 `reports/` 写完不改。
 
@@ -39,7 +39,6 @@
 | 安装并使用产品 | [产品说明书](product/manual.md) |
 | 每天开工、查任务与状态 | [每日任务规则与索引](tasks/README.md) |
 | 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) |
-| 查已完成任务编号、剩余工作与证据 | [产品路线与任务进度](product/roadmap.md) |
 | 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
 | 查设计选择及理由 | [决策记录](design/decisions.md) |
@@ -82,7 +81,6 @@ docs/
 ├── README.md
 ├── product/              # 活文档：产品定义
 │   ├── features.md         功能、状态、优先级、验收标准、已知限制
-│   ├── roadmap.md          任务编号与证据
 │   └── manual.md           用户操作说明
 ├── spec/                 # 活文档：实现契约
 │   ├── runtime-events.md   运行事件协议
