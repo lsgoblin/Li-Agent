@@ -52,6 +52,8 @@ def test_temporary_run_uses_normal_cli_without_persistent_session(tmp_path, monk
     monkeypatch.setenv("AGENT_MODEL", "test-model")
     monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "8001")
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
     result = CliRunner().invoke(cli_app, ["run", "任务", "--temporary"])
     assert result.exit_code == 1, result.output
     assert "context_overflow" in result.output
