@@ -27,6 +27,7 @@ from coding_agent.core.export import redact
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .run_input import RunInput
+from .skill_view import SkillCache, format_skill_list
 from .status import ChatStatus
 from prompt_toolkit.application.current import get_app
 
@@ -36,6 +37,7 @@ COMMANDS = {
     "/model": "查看候选或切换模型：/model [已配置名称]；切换后用 /resume 继续",
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
+    "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
     "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
@@ -61,13 +63,24 @@ COMMANDS = {
 
 
 class CommandCompleter(Completer):
-    def __init__(self, running=lambda: False):
+    def __init__(self, running=lambda: False, skills=None):
         self.running = running
+        self.skills = skills or (lambda: ())
 
     def get_completions(self, document, complete_event):
         text = document.text
-        if (text in COMMANDS or not text.startswith("/") or any(c.isspace() for c in text)
-                or document.cursor_position != len(text)):
+        if document.cursor_position != len(text):
+            return
+        if text.startswith("/skill:"):
+            if any(c.isspace() for c in text):
+                return
+            prefix = text[len("/skill:"):]
+            for name, description, hidden in self.skills():
+                if name.startswith(prefix) and name != prefix:
+                    meta = ("隐藏 · " if hidden else "") + description
+                    yield Completion(name, start_position=-len(prefix), display_meta=meta)
+            return
+        if text in COMMANDS or not text.startswith("/") or any(c.isspace() for c in text):
             return
         for name, description in COMMANDS.items():
             if self.running() and name not in ("/steer", "/follow", "/pending", "/exit"):
@@ -209,6 +222,22 @@ async def chat(
     inputs = RunInput()
     shown_approval: tuple[str, str] | None = None
     status = ChatStatus(config)
+    skills = SkillCache(config)
+
+    def skill_workspace() -> str:
+        return (store.workspace(session_id) if session_id is not None else None) or config.workspace
+
+    def completion_rows():
+        try:
+            return skills.rows(skill_workspace())
+        except (OSError, ValueError, RuntimeError):
+            # 补全不能把磁盘错误抛进输入循环；错误在 /skills 中如实展示。
+            return ()
+
+    def attach_skills() -> None:
+        completer = getattr(prompt, "completer", None)
+        if isinstance(completer, CommandCompleter):
+            completer.skills = completion_rows
 
     def bind_status():
         if isinstance(prompt, PromptSession):
@@ -219,6 +248,7 @@ async def chat(
             prompt.refresh_interval = 0.3
 
     bind_status()
+    attach_skills()
 
     def feedback(text: str, *, error: bool = False) -> None:
         text = terminal_text(redact(text, (config.api_key, *Config.export_secrets_from_env())))
@@ -282,6 +312,20 @@ async def chat(
                         if args[0] not in (config.model, *config.fallback_models):
                             raise ValueError("模型未配置，请设置 AGENT_FALLBACK_MODELS。")
                         config = replace(config, model=args[0], fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
+                    continue
+                if command == "/skills":
+                    if len(args) > 1 or (args and args[0] != "refresh"):
+                        raise ValueError("用法：/skills [refresh]")
+                    workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
+                    if not workspace:
+                        raise ValueError("会话缺少有效工作区绑定。")
+                    try:
+                        catalog = await run_disk(skills.refresh if args else skills.catalog_for, workspace)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        raise ValueError(f"技能列表读取失败：{exc}") from exc
+                    for line in format_skill_list(catalog, console.width, workspace=workspace):
+                        console.print(line, markup=False, highlight=False, emoji=False)
+                    console.print("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
                     continue
                 if command in ("/steer", "/follow"):
                     inputs.accept(stripped)
@@ -435,6 +479,7 @@ async def chat(
                     session_id = None
                     prompt = new_prompt()
                     bind_status()
+                    attach_skills()
                     console.print("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
@@ -453,6 +498,7 @@ async def chat(
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
                     prompt = new_prompt()
                     bind_status()
+                    attach_skills()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
@@ -474,6 +520,7 @@ async def chat(
                     session_id = selected
                     prompt = new_prompt()
                     bind_status()
+                    attach_skills()
                     console.print(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
@@ -508,6 +555,7 @@ async def chat(
                     if state is None:
                         return None
                     session_id = state.session_id
+                    skills.invalidate()
                     status.metrics = await run_disk(store.metrics, session_id)
                     if state.stop_reason == "steered" or state.finished:
                         if inputs.steering:

@@ -340,6 +340,7 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 | --- | --- |
 | `/help` | 查看命令说明 |
 | `/session`、`/sessions` | 当前状态及当前工作区会话 |
+| `/skills`、`/skills refresh` | 查看技能列表（名称、描述、来源、可见性、诊断）；refresh 重新扫描磁盘，均不请求模型 |
 | `/name 名称`、`/new` | 命名当前会话或切到新会话 |
 | `/open ID`、`/open last` | 打开适用的会话 |
 | `/history`、`/history --messages`、`/history --all` | 浏览轮次、用户消息或全部节点 |
@@ -488,7 +489,7 @@ Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/sett
 
 布尔配置优先级为命令行 > 环境 > 可信项目 > 用户 > 默认；路径数组按项目覆盖用户，环境 `AGENT_SKILL_PATHS`（JSON 字符串数组）和重复 `--skill` 追加路径。环境开关为 `AGENT_NO_SKILLS`、`AGENT_ENABLE_SKILL_COMMANDS`。CLI 的 `--skills` 恢复自动发现，`--no-skill-commands`/`--skill-commands` 控制显式入口。
 
-发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。当前仍未实现完整忽略规则、技能列表/补全与显式刷新。
+发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。chat 中用 `/skills` 查看列表、`/skill:` 前缀补全名称；刷新快照与历史/导出视图仍按后续交付。
 
 ## 16. 开发者接口
 
