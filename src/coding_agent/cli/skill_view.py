@@ -34,7 +34,8 @@ def format_skill_list(catalog: SkillCatalog, width: int, *, workspace: str | Non
     visible = sum(1 for skill in catalog.skills if not skill.disable_model_invocation)
     hidden = len(catalog.skills) - visible
     mode = "开启" if catalog.commands else "关闭（/skill: 不可用）"
-    lines = [f"技能 {len(catalog.skills)} 个（可见 {visible} / 隐藏 {hidden}）", f"显式调用：{mode}"]
+    lines = [f"技能 {len(catalog.skills)} 个（可见 {visible} / 隐藏 {hidden}）", f"显式调用：{mode}",
+             f"快照指纹：{catalog.fingerprint()[:12]}"]
     if workspace:
         lines.append(f"工作区 {workspace}")
     if not catalog.skills:
@@ -57,6 +58,17 @@ def format_skill_list(catalog: SkillCatalog, width: int, *, workspace: str | Non
     return [clip(line, width) for line in lines]
 
 
+def catalog_diff(previous: SkillCatalog, current: SkillCatalog) -> tuple[list[str], list[str], list[str]]:
+    """比较两次快照：新增、移除、正文/来源变化。"""
+    old = {skill.name: skill for skill in previous.skills}
+    new = {skill.name: skill for skill in current.skills}
+    added = sorted(new.keys() - old.keys())
+    removed = sorted(old.keys() - new.keys())
+    changed = sorted(name for name in old.keys() & new.keys()
+                     if (old[name].fingerprint, old[name].source) != (new[name].fingerprint, new[name].source))
+    return added, removed, changed
+
+
 class SkillCache:
     """按工作区缓存发现结果；invalidate 后在下一次查看或补全时重扫。"""
 
@@ -64,10 +76,16 @@ class SkillCache:
         self.config = config
         self.workspace: str | None = None
         self.catalog: SkillCatalog | None = None
+        self.previous: SkillCatalog | None = None
+        self.previous_workspace: str | None = None
 
     def _load(self, workspace: str) -> SkillCatalog:
         key = str(Path(workspace).resolve())
         if self.catalog is None or self.workspace != key:
+            if self.catalog is not None and self.workspace == key:
+                self.previous, self.previous_workspace = self.catalog, key
+            elif self.workspace is not None and self.workspace != key:
+                self.previous = self.previous_workspace = None
             self.catalog = discover_skills(replace(self.config, workspace=key))
             self.workspace = key
         return self.catalog
@@ -76,6 +94,9 @@ class SkillCache:
         return self._load(workspace)
 
     def refresh(self, workspace: str) -> SkillCatalog:
+        key = str(Path(workspace).resolve())
+        if self.catalog is not None and self.workspace == key:
+            self.previous, self.previous_workspace = self.catalog, key
         self.invalidate()
         return self._load(workspace)
 

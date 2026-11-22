@@ -27,7 +27,7 @@ from coding_agent.core.export import redact
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .run_input import RunInput
-from .skill_view import SkillCache, format_skill_list
+from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
 from prompt_toolkit.application.current import get_app
 
@@ -319,12 +319,28 @@ async def chat(
                     workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
                     if not workspace:
                         raise ValueError("会话缺少有效工作区绑定。")
+                    previous, previous_workspace = None, None
                     try:
                         catalog = await run_disk(skills.refresh if args else skills.catalog_for, workspace)
                     except (OSError, ValueError, RuntimeError) as exc:
                         raise ValueError(f"技能列表读取失败：{exc}") from exc
+                    if args:
+                        previous, previous_workspace = skills.previous, skills.previous_workspace
                     for line in format_skill_list(catalog, console.width, workspace=workspace):
                         console.print(line, markup=False, highlight=False, emoji=False)
+                    if args and previous is not None and previous_workspace == str(Path(workspace).resolve()):
+                        added, removed, changed = catalog_diff(previous, catalog)
+                        if added or removed or changed:
+                            parts = []
+                            if added:
+                                parts.append("新增 " + "、".join(added))
+                            if removed:
+                                parts.append("移除 " + "、".join(removed))
+                            if changed:
+                                parts.append("正文变化 " + "、".join(changed))
+                            console.print("与上次快照相比：" + "；".join(parts), markup=False, highlight=False, emoji=False)
+                        else:
+                            console.print("与上次快照一致。", markup=False, highlight=False, emoji=False)
                     console.print("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
                     continue
                 if command in ("/steer", "/follow"):

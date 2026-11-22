@@ -489,7 +489,7 @@ Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/sett
 
 布尔配置优先级为命令行 > 环境 > 可信项目 > 用户 > 默认；路径数组按项目覆盖用户，环境 `AGENT_SKILL_PATHS`（JSON 字符串数组）和重复 `--skill` 追加路径。环境开关为 `AGENT_NO_SKILLS`、`AGENT_ENABLE_SKILL_COMMANDS`。CLI 的 `--skills` 恢复自动发现，`--no-skill-commands`/`--skill-commands` 控制显式入口。
 
-发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。chat 中用 `/skills` 查看列表、`/skill:` 前缀补全名称；刷新快照与历史/导出视图仍按后续交付。
+发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。chat 中用 `/skills` 查看列表与快照指纹、`/skill:` 前缀补全名称；`/skills refresh` 报告新增/移除/正文变化。修改在下一轮或 refresh 后生效，运行中的工具批次不会中途换表；历史与导出视图仍按后续交付。
 
 ## 16. 开发者接口
 

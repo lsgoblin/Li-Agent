@@ -129,6 +129,12 @@ class SkillCatalog:
     grants: tuple[SkillGrant, ...] = ()
     commands: bool = True
 
+    def fingerprint(self) -> str:
+        """技能表内容指纹；用于核对列表与刷新是否指向同一快照。"""
+        material = "\n".join(f"{skill.name}\0{skill.source}\0{skill.fingerprint}"
+                             for skill in sorted(self.skills, key=lambda item: item.name))
+        return sha256(material.encode("utf-8")).hexdigest()
+
     def resolve_read(self, path: Path) -> Path | None:
         for grant in self.grants:
             try:
