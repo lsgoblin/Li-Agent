@@ -1,6 +1,6 @@
 # Li-Agent 产品说明书
 
-适用版本：产品代码基线 `beb7e66`（最近一次代码提交），文档核对至 `2ed6932`。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+适用版本：产品代码基线 `4a59508`（最近一次代码提交），文档核对至 `4a59508`。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
 
 项目现名 **Li-Agent**，安装包和命令为 `li-agent`；Python 模块入口 `python -m coding_agent`、用户规则目录 `~/.coding-agent/` 和已有会话存储保持兼容。本机目录仍为 `D:\test\coding-agent`，目录重命名因占用暂缓。
 
