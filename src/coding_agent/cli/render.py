@@ -218,7 +218,7 @@ def render_history(entries: list[dict], *, messages: bool = False, nodes: bool =
             console.print(f"node={entry['node']} role={entry['role']} {label} text={content}", markup=False, highlight=False, emoji=False)
             continue
         if messages:
-            text = json.dumps(entry["text"], ensure_ascii=False)
+            text = json.dumps(entry.get("display", entry["text"]), ensure_ascii=False)
             console.print(f"message={entry['message']} text={text}", markup=False, highlight=False, emoji=False)
             continue
         task = json.dumps(entry["task"], ensure_ascii=False)

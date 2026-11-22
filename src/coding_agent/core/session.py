@@ -20,6 +20,7 @@ from .context import group_messages
 from .disk import staged_write
 from .export import redact, render_html
 from .approval import approval_request, approved_messages
+from .skill_message import display_text
 
 
 class UncertainSessionError(RuntimeError):
@@ -302,7 +303,7 @@ class SessionStore:
                     or state.messages[-1].get("role") != "user"
                 ):
                     raise ValueError("分支待编辑记录必须位于未执行的用户消息之后。")
-                header["draft_prompt"] = state.messages[-1]["content"]
+                header["draft_prompt"] = display_text(state.messages[-1]["content"])
             elif set(record) == {"fork_prompt"}:
                 prompt = record["fork_prompt"]
                 if "draft_prompt" not in header or not isinstance(prompt, str) or not prompt.strip():
@@ -400,7 +401,7 @@ class SessionStore:
             users = [message["content"] for message in state["messages"] if message["role"] == "user"]
             turns[number] = {
                 "turn": number, "step": state["step"], "record_index": index,
-                "task": " ".join(users[-1].split())[:120],
+                "task": " ".join(display_text(users[-1]).split())[:120],
             }
         return list(turns.values())
 
@@ -411,18 +412,20 @@ class SessionStore:
 
     @staticmethod
     def _user_points(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        points = [{"message": 1, "text": records[0]["task"], "record_index": 0}]
+        points = [{"message": 1, "text": records[0]["task"], "display": display_text(records[0]["task"]),
+                   "record_index": 0}]
         length = 1
         for index, record in enumerate(records[1:], start=1):
             if "state" in record:
                 messages = record["state"]["messages"]
                 for position in range(length, len(messages)):
                     if messages[position]["role"] == "user":
-                        points.append({"message": position + 1, "text": messages[position]["content"],
+                        content = messages[position]["content"]
+                        points.append({"message": position + 1, "text": content, "display": display_text(content),
                                        "record_index": index})
                 length = len(messages)
             elif "fork_prompt" in record:
-                points[-1].update(text=record["fork_prompt"], record_index=index)
+                points[-1].update(text=record["fork_prompt"], display=record["fork_prompt"], record_index=index)
             elif "approval_result" in record:
                 length += 3  # 批准所生成的审计用户消息不是可编辑的原任务。
             elif record.get("approval_choice", {}).get("choice") == "reject":
@@ -460,7 +463,9 @@ class SessionStore:
                 safe = True
             elif safe and ("branch_summary" in record or "navigation" in record):
                 boundaries[length] = index
-        return [{"node": i, "role": m["role"], "text": m.get("content") or json.dumps(m.get("tool_calls", []), ensure_ascii=False),
+        return [{"node": i, "role": m["role"],
+                 "text": display_text(m.get("content") or "") if m["role"] == "user"
+                         else m.get("content") or json.dumps(m.get("tool_calls", []), ensure_ascii=False),
                  "mode": "edit" if i in users else "continue" if i in boundaries else "blocked",
                  "record_index": users.get(i, boundaries.get(i))}
                 for i, m in enumerate(messages, start=1)]
