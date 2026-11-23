@@ -35,7 +35,7 @@ class Config:
     api_key: str = field(repr=False)
     base_url: str
     model: str
-    max_steps: int = 80
+    max_steps: int = 200
     no_progress_limit: int = 3
     # 文件工具的工作区根目录，也是 Bash 的初始目录。
     workspace: str = "."
