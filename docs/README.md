@@ -45,6 +45,7 @@
 | 查公开任务成绩和产品问题 | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
 | 查看 Bash 对齐证据 | [01-A～01-J 映射](reports/20261113-bash-alignment.md) |
 | 查看 Skills 首日证据 | [首日交付报告](reports/20261115-skills-first-day.md) |
+| 查看 Skills 边界回归、真实联验与 12 点映射 | [边界回归](reports/20261122-skills-boundary.md)、[真实联验](reports/20261122-skills-live.md)、[12 点映射](reports/20261122-skills-mapping.md) |
 | 回顾某一天做了什么 | [阶段历史](#3-阶段历史) |
 | 查看开发规则 | [项目 README](../README.md)、[全局规则](../.AGENTS.md) |
 
@@ -96,7 +97,10 @@ docs/
     ├── day4-public-eval.md
     ├── day6-public-eval.md
     ├── 20261113-bash-alignment.md
-    └── 20261115-skills-first-day.md
+    ├── 20261115-skills-first-day.md
+    ├── 20261122-skills-boundary.md
+    ├── 20261122-skills-live.md
+    └── 20261122-skills-mapping.md
 ```
 
 ## 5. 维护约定

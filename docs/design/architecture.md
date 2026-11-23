@@ -1,6 +1,6 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述第二阶段接入 write、Bash 配置和项目规则后的代码结构；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序在本地路线中维护。
+目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述当前代码结构（含 Skills、审批、分支与会话导出）；规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序在本地路线中维护。
 
 阶段过程见 [文档导航](../README.md#3-阶段历史)。
 
@@ -15,6 +15,7 @@ coding-agent/
 │   ├── agent_ai/
 │   │   ├── __init__.py
 │   │   ├── openai_compatible.py
+│   │   ├── retry.py
 │   │   └── types.py
 │   ├── agent_core/
 │   │   ├── __init__.py
@@ -27,24 +28,44 @@ coding-agent/
 │       ├── __main__.py
 │       ├── config.py
 │       ├── app.py
-│       ├── core/
+│       ├── cli/
 │       │   ├── __init__.py
-│       │   ├── context.py
-│       │   ├── prompt.py
-│       │   ├── session.py
-│       │   ├── safety.py
-│       │   └── tools/
-│       │       ├── __init__.py
-│       │       ├── registry.py
-│       │       ├── read.py
-│       │       ├── edit.py
-│       │       ├── write.py
-│       │       ├── discovery.py
-│       │       └── bash.py
-│       └── cli/
+│       │   ├── chat.py
+│       │   ├── main.py
+│       │   ├── render.py
+│       │   ├── run_input.py
+│       │   ├── skill_view.py
+│       │   ├── status.py
+│       │   └── transcript.py
+│       └── core/
 │           ├── __init__.py
-│           ├── main.py
-│           └── render.py
+│           ├── approval.py
+│           ├── context.py
+│           ├── disk.py
+│           ├── export.py
+│           ├── ignore.py
+│           ├── memory_session.py
+│           ├── metrics.py
+│           ├── prompt.py
+│           ├── safety.py
+│           ├── session.py
+│           ├── skill_message.py
+│           ├── skill_settings.py
+│           ├── skills.py
+│           └── tools/
+│               ├── __init__.py
+│               ├── bash.py
+│               ├── bash_input.py
+│               ├── bash_options.py
+│               ├── discovery.py
+│               ├── edit.py
+│               ├── local_bash.py
+│               ├── output_accumulator.py
+│               ├── read.py
+│               ├── registry.py
+│               ├── windows_job.py
+│               ├── write.py
+│               └── wsl_supervisor.py
 ├── tests/
 │   ├── ai/
 │   ├── agent_core/
@@ -58,9 +79,11 @@ coding-agent/
 └── docs/
     ├── README.md
     ├── product/
+    ├── spec/
     ├── design/
     ├── history/
-    └── reports/
+    ├── reports/
+    └── tasks/
 ```
 
 ## 依赖边界
@@ -151,6 +174,15 @@ core/approval.py 从暂停快照提取唯一的 Bash 审批请求，校验 ASK �
 CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别维护方向调整与后续消息队列。队列项在新用户消息保存后移除，取消发生在写入收尾时会核对实际快照。Ctrl+C 保留未消费队列与编辑草稿，后续消息仅在正常完成后提交。消息级历史的轮次编号以完成状态转换为准，方向调整属于原轮次。
 
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
+
+## Skills 的实现边界
+
+- `core/skills.py`：`SKILL.md` 解析、来源发现、冲突与诊断、`SkillGrant` 授权校验、快照指纹与显式展开（`expand_skill_input`）。规模上限与读取边界见 [Skills 契约](../spec/skills.md)。
+- `core/ignore.py`：逐目录读取 `.gitignore`/`.ignore`/`.fdignore`，实现 gitignore 常用子集，不引入新依赖。
+- `core/skill_settings.py`：用户与项目配置、来源顺序、信任与开关解析；项目配置不能授予信任，未信任时不读项目 Skills 配置或内容。
+- `cli/skill_view.py`：`/skills` 列表渲染、刷新差异与进程内快照缓存；`/skill:` 补全与草稿处理在 `cli/chat.py`。
+- `core/skill_message.py`：显式调用的冻结消息解析与显示视图；历史、分支草稿与 HTML 导出显示原文，JSONL 保留完整正文。
+- 应用在 run 启动、chat 每条新消息保存前、resume 启动各扫描一次；整轮复用同一 catalog，工具批次中途不换表。
 
 ## 当前实现状态
 
