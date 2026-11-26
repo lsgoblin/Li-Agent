@@ -1,0 +1,203 @@
+# 缺陷与待优化项
+
+本文件统一记录当前已知缺陷、待优化项与已知限制的事实、位置、证据和状态。**只记事实，不写解决方案、不写修复建议、不写排期承诺。**
+
+- 编号 `FIX-NNN` 只增不改；状态变化原地更新，保留首次发现日期。
+- 每条只写：现象、证据/复现、位置、影响、状态。
+- 完整证据仍留在对应报告或台账，本文件只做引用，不复制报告正文。
+- 修复完成后把状态改为“已修”，证据写进报告或台账，**不删除条目**；结论被推翻时新增条目说明，不改写旧结论。
+
+状态取值：`未修` / `待修` / `已修待验证` / `已修` / `已知限制` / `不修（附依据）`。
+
+## 汇总
+
+| 编号 | 类型 | 标题 | 发现日期 | 状态 |
+| --- | --- | --- | --- | --- |
+| [FIX-001](#fix-001) | 缺陷 | 会话日志体积随步数平方增长 | 2026-11-23 | 未修 |
+| [FIX-002](#fix-002) | 优化项 | 快照内 `recent_actions` 重复保存工具参数 | 2026-11-24 | 未修 |
+| [FIX-003](#fix-003) | 缺陷 | CLI 未完成退出码为 2 且无说明 | 2026-11-22 | 未修 |
+| [FIX-004](#fix-004) | 缺陷 | `context_overflow` 后无可用恢复路径 | 2026-11-23 | 未修 |
+| [FIX-005](#fix-005) | 缺陷 | `diagnose` 对 `context_overflow` 的恢复提示与实际不符 | 2026-11-23 | 未修 |
+| [FIX-006](#fix-006) | 已知限制 | 输入预算按字节估算，与模型 token 窗口不对应 | 2026-11-23 | 已知限制 |
+| [FIX-007](#fix-007) | 缺陷 | 审批详情移出视口、长参数展开仍省略中段 | 2026-11-11 | 待修 |
+| [FIX-008](#fix-008) | 已知限制 | 重定向输出中文乱码（捕获端） | 2026-11-22 | 已知限制 |
+| [FIX-009](#fix-009) | 优化项 | 会话无保留期与归档机制 | 2026-11-23 | 未实现 |
+| [FIX-010](#fix-010) | 缺陷 | 独立终端下 chat 工具块重绘错位、历史重复出现 | 2026-11-25 | 已修 |
+| [FIX-011](#fix-011) | 缺陷 | Ctrl+O 展开后工具块内残留旧单元格 | 2026-11-25 | 已修 |
+
+---
+
+<a id="fix-001"></a>
+## FIX-001 会话日志体积随步数平方增长
+
+- 类型：缺陷
+- 发现日期：2026-11-23（`ee68792d`），2026-11-24 复现（`06619334`）
+- 状态：未修
+
+**现象**：单个会话 JSONL 文件随步数近似平方增长。实测 `.agent-sessions/ee68792da3944791a11ee62e483052e8.jsonl` 为 49.28 MB（80 步 / 168 条消息），`.agent-sessions/06619334431347b693cc4c9f328165d4.jsonl` 为 92.26 MB（136 步 / 289 条消息）。
+
+**证据**：两份文件的 `state` 记录分别占 99.6% 和 99.7%；末快照只有 0.51 MB 和 0.59 MB；按记录字节统计，重复的历史内容约占全文件 99%。
+
+**位置**：`src/coding_agent/core/session.py:359-371`（`append_step` 写入 `asdict(state)` 全量快照）；`src/coding_agent/app.py:116-120`（每步 checkpoint 调用）。
+
+**影响**：磁盘占用随会话变长快速上升；每次 `append_step` 先 `_read` 整个文件再追加，落盘路径耗时随文件增大而增加（上述 92 MB 会话累计读取量约 GB 级）。
+
+<a id="fix-002"></a>
+## FIX-002 快照内 `recent_actions` 重复保存工具参数
+
+- 类型：优化项
+- 发现日期：2026-11-24
+- 状态：未修
+
+**现象**：每份快照的 `recent_actions` 保存完整工具参数（bash 命令全文、write 文件内容），同一份内容在 `messages` 与 `recent_actions` 中各存一遍。
+
+**证据**：`06619334` 末快照中 `recent_actions` 164.1 KB，占该快照 28%；其中 bash 125 条 104.9 KB、write 5 条 47.4 KB、edit 4 条 2.4 KB。
+
+**位置**：`src/agent_core/state.py:17`（`recent_actions` 字段）；`src/agent_core/loop.py` 中 `record_action` 的调用处。
+
+**影响**：与 FIX-001 叠加，进一步放大每份快照体积。
+
+<a id="fix-003"></a>
+## FIX-003 CLI 未完成退出码为 2 且无说明
+
+- 类型：缺陷
+- 发现日期：2026-11-22
+- 状态：未修
+
+**现象**：`approval`、`fork --summary`、`compact` 在“未完成”路径返回退出码 2，且不打印任何错误说明；说明书与审批契约写的是未完成退出码 1。
+
+**证据**：`docs/reports/20261122-skills-live.md` 第 4 节；`docs/reports/20261122-skills-mapping.md:49`；`docs/product/manual.md:207`；`docs/spec/approval.md:46`。
+
+**位置**：`src/coding_agent/cli/main.py` 三个命令函数中 `try` 块内的 `raise typer.Exit(code=1)`，与同函数末尾 `except (RuntimeError, ValueError, OSError)` 的捕获关系。
+
+**影响**：脚本无法用退出码区分“未完成（1）”与“配置/参数错误（2）”，且失败无提示。
+
+<a id="fix-004"></a>
+## FIX-004 `context_overflow` 后无可用恢复路径
+
+- 类型：缺陷
+- 发现日期：2026-11-23
+- 状态：未修
+
+**现象**：当最新一组工具结果单独超出输入预算时，会话停在 `context_overflow`：`resume` 立即复现溢出；`compact` 报“没有新增的可压缩历史”；`fork` 报“会话尚未完成”；提交新消息被 `next_turn` 守卫拒绝。
+
+**证据**：`docs/reports/20261123-context-exhaustion.md` 场景 A 与 A2～A5。
+
+**位置**：`src/coding_agent/core/context.py`（`compact` 在最新组超预算时抛 `OverflowError`）；`src/agent_core/loop.py:141`（映射为 `context_overflow`）。
+
+**影响**：会话成为死局，只能另开会话；原始历史与已产生的工具结果仍留在文件中。
+
+<a id="fix-005"></a>
+## FIX-005 `diagnose` 对 `context_overflow` 的恢复提示与实际不符
+
+- 类型：缺陷
+- 发现日期：2026-11-23
+- 状态：未修
+
+**现象**：`diagnose` 在 `context_overflow` 状态下输出“可尝试 resume”，但 `resume` 只会立即复现同一溢出。
+
+**证据**：`docs/reports/20261123-context-exhaustion.md` 第 5 节第 2 条。
+
+**位置**：`src/coding_agent/cli/render.py:91`（`context_overflow` 原因文案）、`src/coding_agent/cli/render.py:121-122`（`can_try_resume` 提示）。
+
+**影响**：诊断文案引导用户走一条必然失败的恢复路径。
+
+<a id="fix-006"></a>
+## FIX-006 输入预算按字节估算，与模型 token 窗口不对应
+
+- 类型：已知限制
+- 发现日期：2026-11-23
+- 状态：已知限制
+
+**现象**：`estimate_prompt_tokens` 返回 UTF-8 字节数加封装余量，不是 token 数；中文密集内容约为 2 字节/token。生产配置 `AGENT_CONTEXT_TOKEN_BUDGET=1000000`、`AGENT_MAX_OUTPUT_TOKENS=393216`、`AGENT_CONTEXT_SAFETY_MARGIN=4000`，对应 `input_budget=602784` 字节。
+
+**证据**：`docs/reports/20261123-context-exhaustion.md` 第 3 节；`docs/spec/context.md` 的预算说明。
+
+**位置**：`src/coding_agent/core/context.py`（`estimate_prompt_tokens`）；`src/coding_agent/config.py`（预算计算）。
+
+**影响**：“预算内”不保证“模型窗口内”；超出真实窗口时以 `model_error` 失败，而不是 `context_overflow`。
+
+<a id="fix-007"></a>
+## FIX-007 审批详情移出视口、长参数展开仍省略中段
+
+- 类型：缺陷
+- 发现日期：2026-11-11
+- 状态：待修（登记 20261111-13/14）
+
+**现象**：80×24 PTY 下首次输入批准短语后，审批详情与提示随 Transcript 重绘移出当前视口；长参数在 Ctrl+O 展开后仍省略中段。
+
+**证据**：`docs/history/archive/day10-log.md:51`。
+
+**位置**：`src/coding_agent/cli/chat.py`、`src/coding_agent/cli/transcript.py`、`src/coding_agent/cli/render.py`（审批展示相关路径）。
+
+**影响**：用户在批准前无法完整核对命令参数与绑定信息。
+
+<a id="fix-008"></a>
+## FIX-008 重定向输出中文乱码（捕获端）
+
+- 类型：已知限制
+- 发现日期：2026-11-22
+- 状态：已知限制
+
+**现象**：输出按 UTF-8 写入，Windows 控制台按 GBK 显示，重定向或直接查看时中文呈乱码。
+
+**证据**：`docs/reports/20261122-skills-live.md:8`；`docs/reports/20261123-context-exhaustion.md` 第 5 节第 4 条。
+
+**位置**：捕获/显示端，不涉及落盘编码。
+
+**影响**：不影响会话文件与产物内容；影响人眼阅读与截图证据。
+
+<a id="fix-009"></a>
+## FIX-009 会话无保留期与归档机制
+
+- 类型：优化项
+- 发现日期：2026-11-23
+- 状态：未实现
+
+**现象**：`.agent-sessions` 只有按 ID 的读写、列表与锁，没有保留期、归档或清理策略；实测 53 个会话文件共 123.4 MB，其中 3 个文件占约 99 MB。
+
+**证据**：2026-11-23 本地统计；`docs/product/manual.md` 的会话章节未描述保留期。
+
+**位置**：`src/coding_agent/core/session.py`（`list_sessions` 等方法之外无保留策略）。
+
+**影响**：旧会话持续占用磁盘；删除需用户手工处理。
+
+<a id="fix-010"></a>
+## FIX-010 独立终端下 chat 工具块重绘错位、历史重复出现
+
+- 类型：缺陷
+- 发现日期：2026-11-25
+- 状态：已修（2026-11-26 用户真实终端复验未发现问题）
+
+**现象**：在 Windows Terminal 里的 cmd.exe 跑 chat，一次 bash 输出 200 行后按 Ctrl+O 展开，屏幕出现「你 >」提示符在上、工具块面板在下的错位；提示符上方还重复出现上一轮的「等待模型 · step=N」「运行结束 · done · 已保存」与整份工具块；面板内还有与内容无关的残留单元格（`line-178` 左侧的「6」、`line-185` 附近的「走」）。多轮对话后，历史轮次在同一屏里被再次整份画出。会话数据、工具结果与停止状态均正确。
+
+**证据**：用户终端截图 3 张（2026-11-25 21:20 前后，Windows Terminal + `cmd.exe`，窗口 1764×964～1680×965）：① 未展开时整份工具块与两轮通知被重画两次，两个「你 >」；② Ctrl+O 展开后面板画在提示符下方，首行从 `line-173` 开始、无顶部边框，夹杂「6」「走」残留；③ 多轮（step=2～5）后历史轮次在同一屏重复出现。离线对照：单帧渲染（80/100/101 列）布局正确；连续两次 `prompt_async` 时第二帧仍重复打印第一轮已显示的 transcript 行（`line-1` 等标记在第二帧出现 26 次），见 `D:\temp\li25-verify\diag-screen.py`～`diag-screen5.py`。
+
+**位置**：`src/coding_agent/cli/chat.py:148-158`（`area_height` 与把 transcript 区插入 prompt 布局）、`src/coding_agent/cli/transcript.py:100-113`（整份 transcript 的 `ansi_lines`/`formatted` 裁剪）；每轮对话由 `prompt_async` 重新渲染整份记录，旧帧留在终端回滚区；记录区高度随内容变化，Ctrl+O 触发的增量重绘会留下旧单元格。
+
+**渲染序列证据**：抓取两轮 `prompt_async` 的输出流，第二帧起始序列为 `ESC[?2004h ESC[?25l ESC[0m ESC[?7l ESC[0m ESC[J`，**不含任何绝对定位**（没有 `ESC[1;1H`/`ESC[H`），随后直接绘制整份记录——即新帧从第一帧结束处的光标位置往下画，第一帧不擦除；`ESC[J` 只清光标以下区域，清不到上方的旧帧。
+
+**影响**：长工具块（尤其展开后）与多轮对话下，屏幕出现重复历史与错位，难以按时间顺序阅读；不影响保存、恢复与工具实际结果。与 FIX-007（审批详情移出视口）同类，但触发条件是整份重画与动态高度，不是单块高度。
+
+**复现条件**（2026-11-25 确认）：Windows Terminal + cmd.exe 可复现；与 Ctrl+O 相关；重复出现的程度看历史长度与块高，间歇发生。
+
+**修复**（2026-11-25）：记录区改为按轮提交渲染——空闲/运行帧退出时擦除，提交下一条输入或退出 chat 时把最近一轮打印到正常滚动区；见决策 D21 与台账 20261125-06/07。全量 pytest 681 passed / 4 skipped；真实终端复验待 20261125-08。
+
+<a id="fix-011"></a>
+## FIX-011 Ctrl+O 展开后工具块内残留旧单元格
+
+- 类型：缺陷
+- 发现日期：2026-11-25
+- 状态：已修（随 FIX-010 修复，2026-11-26 用户复验未发现问题）
+
+**现象**：同上场景按 Ctrl+O 展开 200 行工具块后，块内随机位置出现与内容无关的残留字符：`line-178` 左侧一个「6」、`line-185` 附近一个「走」。截图同时显示面板顶部边框缺失，首行直接从 `line-173` 开始。
+
+**证据**：用户终端截图（2026-11-25，1666×960，Windows Terminal + cmd.exe）；同批截图中未展开时无此现象。
+
+**位置**：`src/coding_agent/cli/chat.py:148-158`（`area_height` 随内容变化，展开瞬间记录区高度跳变）、`src/coding_agent/cli/transcript.py:100-113`（整份 `ansi_lines` 重渲染）；高度变化与整份重画叠加时，增量重绘未覆盖旧单元格。
+
+**影响**：展开长块时画面出现噪点，影响阅读与截图取证；不影响数据与工具结果。
+
+**关联**：FIX-010 的帧叠加会放大本现象（旧帧单元格与新帧重叠）。
+
+**修复**（2026-11-25）：随 FIX-010 的按轮提交渲染落地，帧不再重叠；另补 Ctrl+O 键位用例（延后提交后空闲时仍可展开）。真实终端复验待 20261125-08。

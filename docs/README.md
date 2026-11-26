@@ -4,11 +4,12 @@
 
 ## 1. 文档规则
 
-文档分两类，规则不同：
+文档按规则分类：
 
 | 类别 | 目录/文件 | 规则 |
 | --- | --- | --- |
 | **活文档** | `product/features.md`、`product/manual.md`、`spec/`、`design/architecture.md` | 只描述当前事实；禁止日期段落，禁止“本轮/今日/待审核/暂保持”等时效词 |
+| **缺陷台账** | `fix/README.md` | 只记缺陷事实、位置、证据与状态；状态原地更新，不写解决方案，不删除条目 |
 | **追加记录** | `design/decisions.md` | 只追加，不改写旧条；可带决策日期作为标识 |
 | **快照** | `tasks/`、`history/`、`reports/` | 允许日期；写完即冻结，不回改；纠正结论写在新快照里 |
 
@@ -21,6 +22,7 @@
 | 实现契约（参数、协议、阈值、格式） | [spec/](spec/) |
 | 模块结构与设计取舍 | [design/](design/) |
 | 用户操作方式 | [product/manual.md](product/manual.md) |
+| 缺陷与待优化项的事实、位置、证据和状态 | [fix/README.md](fix/README.md) |
 | 按日过程、审核与提交登记 | [tasks/](tasks/) |
 | 阶段历史与交接快照 | [history/](history/) |
 | 一次性验收与评测报告 | [reports/](reports/) |
@@ -42,10 +44,13 @@
 | 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
 | 查设计选择及理由 | [决策记录](design/decisions.md) |
-| 查公开任务成绩和产品问题 | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
+| 查最终测评计划 | [最终测评计划](design/evaluation-plan.md) |
+| 查历史公开任务成绩和产品问题（已归档） | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
 | 查看 Bash 对齐证据 | [01-A～01-J 映射](reports/20261113-bash-alignment.md) |
 | 查看 Skills 首日证据 | [首日交付报告](reports/20261115-skills-first-day.md) |
 | 查看 Skills 边界回归、真实联验与 12 点映射 | [边界回归](reports/20261122-skills-boundary.md)、[真实联验](reports/20261122-skills-live.md)、[12 点映射](reports/20261122-skills-mapping.md) |
+| 查看上下文耗尽与自动摘要证据 | [上下文耗尽压力测试](reports/20261123-context-exhaustion.md) |
+| 查已知缺陷与待优化项 | [缺陷记录](fix/README.md) |
 | 回顾某一天做了什么 | [阶段历史](#3-阶段历史) |
 | 查看开发规则 | [项目 README](../README.md)、[全局规则](../.AGENTS.md) |
 
@@ -86,9 +91,12 @@ docs/
 ├── design/               # 活文档：结构与取舍
 │   ├── architecture.md     当前模块、依赖、入口
 │   ├── decisions.md        决策记录（只追加，可带决策日期）
+│   ├── evaluation-plan.md  最终测评方案（功能完成后执行）
 │   └── runtime-events.md   迁移存根，内容见 spec/
 ├── tasks/                # 快照：每日台账（本地记录，不入库）
 │   └── README.md
+├── fix/                  # 活文档：缺陷与待优化项
+│   └── README.md           编号、现象、位置、证据、状态（不含解决方案）
 ├── history/              # 快照：阶段记录与交接
 │   ├── log-YYYYMMDD-<topic>.md
 │   ├── handoff-YYYYMMDD-<topic>.md
