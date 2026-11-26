@@ -98,3 +98,49 @@ def test_ask_is_presented_as_pending_instead_of_failed():
     view.tool(dict(tool_call_id="ask",tool_name="bash",skipped=False,elapsed=0,
         result=ToolResult(False,"需要审批",{"requires_approval":True})),ended=True)
     assert view.blocks[0]["status"] == "待审批·未执行"
+
+
+def test_commit_keeps_only_current_turn_in_layout():
+    view=Transcript(interactive=True)
+    view.notice("第一轮")
+    view.tool(dict(tool_call_id="c",tool_name="bash",arguments="echo",skipped=False,
+        result=ToolResult(True,"out"),elapsed=0.1),ended=True)
+    assert len(view.visible_blocks())==2
+    assert "第一轮" in "\n".join(view.ansi_lines(80))
+    view.commit()
+    assert view.visible_blocks()==[]
+    assert view.ansi_lines(80)==[]
+    view.notice("第二轮")
+    rendered="\n".join(view.ansi_lines(80))
+    assert "第二轮" in rendered and "第一轮" not in rendered
+
+
+def test_committed_tool_block_is_not_toggled_in_layout():
+    view=Transcript(interactive=True)
+    view.tool(dict(tool_call_id="x",tool_name="bash",arguments="echo",skipped=False))
+    view.toggle_tool()
+    assert view.blocks[0]["expanded"] is True
+    view.commit()
+    view.toggle_tool()
+    assert view.blocks[0]["expanded"] is True
+    assert view.visible_blocks()==[]
+
+
+async def test_ctrl_o_toggles_tool_block_before_commit():
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        prompt=new_prompt()
+        view=prompt._transcript
+        view.tool(dict(tool_call_id="c",tool_name="bash",arguments="echo",skipped=False,
+            result=ToolResult(True,"\n".join(f"line-{i}" for i in range(1,40))),elapsed=0.2),ended=True)
+        task=asyncio.create_task(prompt.prompt_async())
+        await asyncio.sleep(0.2)
+        pipe.send_text("\x0f")
+        await asyncio.sleep(0.2)
+        prompt.app.exit()
+        await asyncio.wait_for(task,3)
+        assert view.visible_blocks()
+        assert view.blocks[0]["expanded"] is True
+        view.commit()
+        assert view.visible_blocks()==[]
+
+

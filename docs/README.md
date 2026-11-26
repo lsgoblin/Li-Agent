@@ -50,6 +50,7 @@
 | 查看 Skills 首日证据 | [首日交付报告](reports/20261115-skills-first-day.md) |
 | 查看 Skills 边界回归、真实联验与 12 点映射 | [边界回归](reports/20261122-skills-boundary.md)、[真实联验](reports/20261122-skills-live.md)、[12 点映射](reports/20261122-skills-mapping.md) |
 | 查看上下文耗尽与自动摘要证据 | [上下文耗尽压力测试](reports/20261123-context-exhaustion.md) |
+| 查看 UI/RUN/TOOL/MOD 四项核验结果 | [四项核验记录](reports/20261125-acceptance-ui-run-tool-model.md) |
 | 查已知缺陷与待优化项 | [缺陷记录](fix/README.md) |
 | 回顾某一天做了什么 | [阶段历史](#3-阶段历史) |
 | 查看开发规则 | [项目 README](../README.md)、[全局规则](../.AGENTS.md) |

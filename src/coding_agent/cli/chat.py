@@ -142,7 +142,7 @@ def new_prompt() -> PromptSession[str]:
     prompt = PromptSession(
         "你 > ", multiline=True, key_bindings=keys,
         completer=CommandCompleter(lambda: getattr(prompt, "_stop_running", None) is not None),
-        complete_while_typing=True,
+        complete_while_typing=True, erase_when_done=True,
     )
     prompt._transcript = view
     def area_height():
@@ -155,7 +155,8 @@ def new_prompt() -> PromptSession[str]:
 
     area = Window(TranscriptControl(), height=lambda: Dimension(min=1, preferred=area_height()),
         dont_extend_height=True, wrap_lines=False)
-    prompt.layout.container.children.insert(0, ConditionalContainer(area, Condition(lambda: bool(view.blocks))))
+    prompt.layout.container.children.insert(
+        0, ConditionalContainer(area, Condition(lambda: view.committed < len(view.blocks))))
     return prompt
 
 
@@ -250,6 +251,14 @@ async def chat(
     bind_status()
     attach_skills()
 
+    def commit_pending() -> None:
+        """把上一轮记录一次性提交到终端滚动区，布局内只留当前轮。"""
+        view = getattr(status, "transcript", None)
+        if view is None or view.committed >= len(view.blocks):
+            return
+        console.print(view.renderable(console.width))
+        view.commit()
+
     def feedback(text: str, *, error: bool = False) -> None:
         text = terminal_text(redact(text, (config.api_key, *Config.export_secrets_from_env())))
         view = getattr(status, "transcript", None)
@@ -282,6 +291,7 @@ async def chat(
         except EOFError:
             if inputs.steering or inputs.followups:
                 inputs.pending()
+            commit_pending()
             return
         except KeyboardInterrupt:
             # 空闲时 Ctrl+C 清掉当前输入。
@@ -289,6 +299,7 @@ async def chat(
         stripped = message.strip()
         if not stripped:
             continue
+        commit_pending()
         if (not stripped.startswith("/") or stripped.split()[0] in
                 ("/new", "/open", "/fork", "/import")):
             shown_approval = None
@@ -443,6 +454,7 @@ async def chat(
                             inputs.pending()
                             console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
                         if inputs.exit_requested:
+                            commit_pending()
                             return
                     continue
                 expected = 1 if command == "/open" else 0
@@ -459,6 +471,7 @@ async def chat(
                         raise ValueError("用法：" + COMMANDS[command])
                     raise ValueError(f"用法：{command}" + (" <会话 ID>" if command == "/open" else ""))
                 if command == "/exit":
+                    commit_pending()
                     return
                 if command == "/help":
                     for name, description in COMMANDS.items():
@@ -554,6 +567,9 @@ async def chat(
                 steering = False
                 queue = None
                 while True:
+                    transcript = getattr(status, "transcript", None)
+                    if transcript is not None and not resume_current:
+                        transcript.user(message)
                     if resume_current:
                         resume_current = False
                         turn = resume_task(session_id, config, store=store, on_event=observe,
@@ -599,6 +615,7 @@ async def chat(
                 if inputs.steering or inputs.followups:
                     inputs.pending()
                 if inputs.exit_requested:
+                    commit_pending()
                     return
                 continue
             session_id = state.session_id

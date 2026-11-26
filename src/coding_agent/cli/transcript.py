@@ -17,15 +17,34 @@ def safe_text(text):
 class Transcript:
     def __init__(self, *, verbose=False, interactive=False):
         self.blocks = []
+        self.committed = 0
         self.verbose = verbose
         self.interactive = interactive
         self.offset = 0
         self.version = 0
         self._cache = None
 
+    def visible_blocks(self):
+        """已提交给终端滚动区的块不再参与布局内渲染。"""
+        return self.blocks[self.committed:]
+
+    def commit(self):
+        """把当前全部块标记为已提交；调用方负责先打印它们。"""
+        if self.committed == len(self.blocks):
+            return
+        self.committed = len(self.blocks)
+        self.version += 1
+        self.offset = 0
+        self._cache = None
+
     def notice(self, text):
         self.blocks.append({"kind": "notice", "text": text})
         self.version += 1
+
+    def user(self, text):
+        self.blocks.append({"kind": "user", "text": f"你 > {text}"})
+        self.version += 1
+        self.offset = 0
 
     def delta(self, kind, text, message_index):
         if not self.blocks or self.blocks[-1].get("key") != (kind, message_index):
@@ -58,7 +77,7 @@ class Transcript:
         self.offset = 0
 
     def toggle_tool(self):
-        for block in reversed(self.blocks):
+        for block in reversed(self.visible_blocks()):
             if block["kind"] == "tool":
                 block["expanded"] = not block["expanded"]
                 self.version += 1
@@ -68,9 +87,11 @@ class Transcript:
     def renderable(self, width):
         from .render import tool_preview
         parts = []
-        for b in self.blocks:
+        for b in self.visible_blocks():
             kind = b["kind"]
-            if kind == "text_delta":
+            if kind == "user":
+                parts.append(Padding(Text(safe_text(b["text"]), style="bold"), (1, 0)))
+            elif kind == "text_delta":
                 parts.append(Padding(Markdown(safe_text(b["text"]), code_theme="monokai"), (1, 0)))
             elif kind == "reasoning_delta":
                 parts.append(Padding(Text("thinking\n" + safe_text(b["text"]), style="dim italic"), (1, 1)))
