@@ -4,18 +4,24 @@ import asyncio
 from copy import deepcopy
 from dataclasses import replace
 
+import pytest
+
 from coding_agent import app
 from coding_agent.core.context import estimate_prompt_tokens, group_messages
-from coding_agent.core.prompt import build_system_prompt
-from coding_agent.core.tools import build_default_registry
 
 
-async def test_live_app_compacts_with_a_fixed_budget(api_config, tmp_path, monkeypatch):
-    (tmp_path / "note.txt").write_text("x" * 15000, encoding="utf-8")
-    config = replace(
-        api_config, workspace=str(tmp_path), max_steps=3, no_progress_limit=10,
-        context_token_budget=32_000, max_output_tokens=4000, context_safety_margin=4000,
+@pytest.fixture
+def context_config(api_config, tmp_path, monkeypatch):
+    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    return replace(
+        api_config, workspace=str(tmp_path), no_skills=True, skill_paths=(), discovery_tools=False,
+        use_summary=True, max_steps=3, max_output_tokens=4000, context_safety_margin=4000,
     )
+
+
+async def test_live_app_compacts_with_a_fixed_budget(context_config, tmp_path, monkeypatch):
+    (tmp_path / "note.txt").write_text("x" * 15000, encoding="utf-8")
+    config = replace(context_config, no_progress_limit=10, context_token_budget=32_000)
     requests = []
     summaries = []
     reported = [0, 0]
@@ -67,20 +73,10 @@ async def test_live_app_compacts_with_a_fixed_budget(api_config, tmp_path, monke
     assert 0 < state.tokens_out <= config.max_output_tokens * (state.step + len(summaries))
 
 
-async def test_live_app_preserves_a_large_tool_result_and_stops(api_config, tmp_path):
+async def test_live_app_preserves_a_large_tool_result_and_stops(context_config, tmp_path):
     (tmp_path / "large.txt").write_text("x" * 8000, encoding="utf-8")
-    task = "Call read exactly once for large.txt. Wait for its result before answering."
-    tools = build_default_registry(str(tmp_path))
-    system, _ = build_system_prompt(tmp_path.resolve(), tools.names(), api_config.bash_path, 32000)
-    initial_size = estimate_prompt_tokens(
-        [{"role": "system", "content": system}, {"role": "user", "content": task}],
-        tools=tools.schemas(),
-    )
-    config = replace(
-        api_config, workspace=str(tmp_path), max_steps=3,
-        context_token_budget=initial_size + 8000,
-        max_output_tokens=4000, context_safety_margin=4000,
-    )
+    task = "Call read exactly once for large.txt. After its result, reply with exactly READ-RECORDED."
+    config = replace(context_config, context_token_budget=16_000)
     async with asyncio.timeout(120):
         state = await app.run_task(task, config)
     assert not state.finished
@@ -91,6 +87,12 @@ async def test_live_app_preserves_a_large_tool_result_and_stops(api_config, tmp_
     assert "x" * 100 in state.messages[-1]["content"]
     assert state.tokens_in > 0
     assert 0 < state.tokens_out <= config.max_output_tokens
+    async with asyncio.timeout(120):
+        recovered = await app.resume_task(state.session_id, config, recover_context=True)
+    assert recovered.finished and recovered.step == 2
+    assert recovered.messages[:-1] == state.messages
+    assert recovered.messages[-1]["content"].strip() == "READ-RECORDED"
+    assert recovered.tokens_in > state.tokens_in and recovered.tokens_out > state.tokens_out
 
 
 async def test_live_project_rules_reload_between_turns(api_config, tmp_path, monkeypatch):

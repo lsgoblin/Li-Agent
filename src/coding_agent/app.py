@@ -19,7 +19,7 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
 from .config import Config
-from .core.context import CompactPolicy, SummaryContext, summarize, estimate_prompt_tokens
+from .core.context import CompactPolicy, SummaryContext, summarize, estimate_prompt_tokens, shorten_latest_tool_results
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
@@ -51,7 +51,7 @@ async def switch_model(session_id: str, model: str, config: Config, *, store: Se
 async def _execute(
     task: str, config: Config, store: SessionStore, initial: AgentState, *,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
-    skill_catalog=None,
+    skill_catalog=None, recover_context: bool = False,
 ) -> AgentState:
     config = await _disk(session_config, config, store, initial.session_id)
     if skill_catalog is None:
@@ -81,6 +81,7 @@ async def _execute(
         skill_catalog=skill_catalog,
     )
     rule_files: tuple[str, ...] = ()
+    recovered_results: dict[int, dict] = {}
 
     async def prepare_messages(messages, schemas):
         nonlocal rule_files
@@ -90,7 +91,17 @@ async def _execute(
                 _shell_path(config), config.input_token_budget,
                 skill_catalog,
             )
-        return await context(messages, schemas)
+        if not recovered_results:
+            try:
+                return await context(messages, schemas)
+            except OverflowError:
+                if not recover_context or len(messages) != len(initial.messages):
+                    raise
+                recovered_results.update(shorten_latest_tool_results(messages))
+                if not recovered_results:
+                    raise
+        view = [recovered_results.get(i, message) for i, message in enumerate(messages)]
+        return await context(view, schemas)
 
     started = monotonic()
 
@@ -283,6 +294,7 @@ async def _skill_input(raw, config, catalog, history=()):
 async def resume_task(
     session_id: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+    recover_context: bool = False,
 ) -> AgentState:
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -292,6 +304,8 @@ async def resume_task(
         if await _disk(store.draft_prompt, session_id) is not None:
             raise ValueError("分支原文尚待编辑提交，请用 chat 打开后提交，不能 resume。")
         initial = await _disk(store.load, session_id)
+        if recover_context and initial.stop_reason != "context_overflow":
+            raise ValueError(f"仅可恢复 context_overflow 会话；当前状态：{initial.stop_reason or 'ready'}。")
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
@@ -301,7 +315,8 @@ async def resume_task(
             if request:
                 config = replace(config, max_steps=request["max_steps"])
         options = {"has_steering": has_steering} if has_steering is not None else {}
-        return await _execute(task, replace(config, workspace=workspace), store, initial, on_event=on_event, **options)
+        return await _execute(task, replace(config, workspace=workspace), store, initial,
+                              on_event=on_event, recover_context=recover_context, **options)
 
 
 async def submit_turn(
@@ -349,6 +364,10 @@ async def submit_turn(
                               on_event=on_event, skill_catalog=catalog, **options)
 
 
+class CompactSummaryBudgetError(ValueError):
+    """手动压缩的摘要请求超出输入预算。"""
+
+
 async def compact_session(
     session_id: str, config: Config, *, focus: str = "", store: SessionStore | None = None,
 ) -> AgentState:
@@ -383,10 +402,11 @@ async def compact_session(
         context.system_prompt, _ = await _disk(
             build_system_prompt, Path(workspace), tools.names(), _shell_path(config), config.input_token_budget,
         )
+        schemas = tools.schemas()
         try:
-            await context.manual(state.messages, tools.schemas(), focus=focus)
+            await context.manual(state.messages, schemas, focus=focus)
         except OverflowError as exc:
-            raise ValueError(str(exc)) from exc
+            raise CompactSummaryBudgetError(str(exc)) from exc
         context.flush(state)
         await _disk(store.append_step, session_id, state)
         return state

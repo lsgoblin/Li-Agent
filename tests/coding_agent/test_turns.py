@@ -35,7 +35,9 @@ def test_next_turn_roundtrip_and_legacy_snapshot(tmp_path):
     # 实际旧版磁盘记录没有新增字段，读取后仍从第 0 步计算预算。
     path = store.root / f"{first.session_id}.jsonl"
     records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    records[-1]["state"].pop("turn_start_step")
+    legacy = asdict(first)
+    legacy.pop("turn_start_step")
+    records[-1] = {"state": legacy}
     path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
     assert store.load(first.session_id) == first
     second = first.next_turn("补测试\nassert add(1, 2) == 3")

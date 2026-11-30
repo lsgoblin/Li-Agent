@@ -2,14 +2,165 @@
 
 from dataclasses import asdict
 import asyncio
+import json
+import shlex
 import threading
 
 import pytest
+from typer.testing import CliRunner
 
+from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
+from agent_core.tools import ToolRegistry
+from coding_agent import app
 from coding_agent.app import resume_task, run_task
+from coding_agent.cli.main import app as cli
 from coding_agent.config import Config
+from coding_agent.core.context import estimate_prompt_tokens, group_messages
 from coding_agent.core.session import SessionStore
+
+
+@pytest.fixture
+def recovery_session(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    for key, value in {
+        "AGENT_API_KEY": "test-key", "AGENT_MODEL": "test-model", "AGENT_BASE_URL": "http://127.0.0.1:1",
+        "AGENT_CONTEXT_TOKEN_BUDGET": "16000", "AGENT_MAX_OUTPUT_TOKENS": "4000",
+        "AGENT_CONTEXT_SAFETY_MARGIN": "4000",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setenv("AGENT_SESSION_DIR", str(tmp_path / "default sessions"))
+    store = SessionStore(tmp_path / "custom sessions")
+    sid = store.new_session("task", workspace=tmp_path)
+    state = store.load(sid)
+    state.messages.extend([
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "write-1", "type": "function", "function": {"name": "write", "arguments": "{}"}},
+            {"id": "read-1", "type": "function", "function": {"name": "read", "arguments": "{}"}},
+        ]},
+        {"role": "tool", "tool_call_id": "write-1", "content": "write succeeded"},
+        {"role": "tool", "tool_call_id": "read-1", "content": "x" * 10_000},
+    ])
+    state.step, state.tokens_in, state.tokens_out = 1, 100, 20
+    state.stop_reason = "context_overflow"
+    # 直接写入尚未保存本轮起点的旧版完整快照。
+    legacy = asdict(state)
+    del legacy["turn_start_step"]
+    log = store.root / f"{sid}.jsonl"
+    with log.open("a", encoding="utf-8") as file:
+        file.write(json.dumps({"state": legacy}, ensure_ascii=False) + "\n")
+    return store, state
+
+
+@pytest.mark.parametrize("relative", [True, False])
+def test_cli_context_recovery_preserves_pairs_and_usage(recovery_session, monkeypatch, relative):
+    store, saved = recovery_session
+    monkeypatch.setattr(ToolRegistry, "get", lambda *args: pytest.fail("saved tool was replayed"))
+    requests = []
+
+    async def stream(messages, schemas, **kwargs):
+        with pytest.raises(RuntimeError), SessionStore(store.root).claim(saved.session_id):
+            pytest.fail("session lock was released before the request")
+        requests.append(messages)
+        assert estimate_prompt_tokens(messages, tools=schemas) <= 8000
+        yield StreamEvent("text_delta", text="finished")
+        yield StreamEvent("usage", usage=Usage(30, 5))
+        yield StreamEvent("done", finish_reason="stop")
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    runner = CliRunner()
+    args = [saved.session_id, "--sessions-dir", str(store.root)]
+    directory = store.root.name if relative else str(store.root)
+    diagnosis = runner.invoke(cli, ["diagnose", saved.session_id, "--sessions-dir", directory])
+    assert diagnosis.exit_code == 0, diagnosis.output
+    hint = next(line for line in diagnosis.output.splitlines() if line.startswith("li-agent resume"))
+    assert shlex.split(hint) == [
+        "li-agent", "resume", saved.session_id, "--recover-context", "--sessions-dir", store.root.as_posix(),
+    ]
+    assert "可尝试 resume" not in diagnosis.output
+    plain = runner.invoke(cli, ["resume", *args, "--no-skills", "--no-stream"])
+    assert plain.exit_code == 1 and "context_overflow" in plain.output
+    assert not requests and store.load(saved.session_id) == saved
+    result = runner.invoke(cli, [*shlex.split(hint)[1:], "--no-skills", "--no-stream"])
+    assert result.exit_code == 0, result.output
+    assert len(requests) == 1
+    group = group_messages(requests[0])[-1]
+    assert group[:2] == saved.messages[1:3]
+    assert group[2]["tool_call_id"] == "read-1" and "省略正文" in group[2]["content"]
+    with store.claim(saved.session_id):
+        final = store.load(saved.session_id)
+    assert final.finished and final.step == 2
+    assert (final.tokens_in, final.tokens_out) == (130, 25)
+    assert final.messages[:-1] == saved.messages
+    log = store.root / f"{saved.session_id}.jsonl"
+    appended = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()[2:]]
+    assert any("base" in row and row["state"]["messages"] == final.messages[-1:] for row in appended)
+
+
+def test_diagnose_omits_recovery_hint_for_oversize_arguments(recovery_session, tmp_path, monkeypatch):
+    store, _ = recovery_session
+    requests = []
+
+    async def stream(messages, schemas, **kwargs):
+        requests.append(messages)
+        yield StreamEvent(
+            "tool_call", tool_call_id="write-1", tool_name="write",
+            tool_args_raw=json.dumps({"path": "synthetic.txt", "content": "x" * 10_000}),
+        )
+        yield StreamEvent("done", finish_reason="tool_calls")
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    runner = CliRunner()
+    result = runner.invoke(cli, ["run", "task", "--sessions-dir", str(store.root), "--no-skills", "--no-stream"])
+    assert result.exit_code == 1 and "context_overflow" in result.output
+    sid = next(line.split("=")[1] for line in result.output.splitlines() if line.startswith("session_id="))
+    saved = store.load(sid)
+    diagnosis = runner.invoke(cli, ["diagnose", sid, "--sessions-dir", str(store.root)])
+    assert diagnosis.exit_code == 0, diagnosis.output
+    assert "--recover-context" not in diagnosis.output
+    assert "当前没有可缩减的工具结果正文" in diagnosis.output
+    assert "AGENT_CONTEXT_TOKEN_BUDGET" in diagnosis.output
+    attempt = runner.invoke(cli, [
+        "resume", sid, "--sessions-dir", str(store.root), "--recover-context", "--no-skills", "--no-stream",
+    ])
+    assert attempt.exit_code == 1 and "仍超出输入预算" in attempt.output
+    assert (tmp_path / "synthetic.txt").stat().st_size == 10_000
+    assert len(requests) == 1 and store.load(sid) == saved
+
+
+def test_cli_context_recovery_can_still_overflow(recovery_session, monkeypatch):
+    store, saved = recovery_session
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "8001")
+    monkeypatch.setattr(app, "stream_chat", lambda *args, **kwargs: pytest.fail("over-budget request"))
+    result = CliRunner().invoke(cli, [
+        "resume", saved.session_id, "--sessions-dir", str(store.root),
+        "--no-skills", "--no-stream", "--recover-context",
+    ])
+    assert result.exit_code == 1 and "仍超出输入预算" in result.output
+    with store.claim(saved.session_id):
+        assert store.load(saved.session_id) == saved
+
+
+@pytest.mark.parametrize("reason", ["requires_approval", "no_progress", "interrupted_tools"])
+async def test_context_recovery_preserves_resume_guards(tmp_path, reason):
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.new_session("task", workspace=tmp_path)
+    state = store.load(sid)
+    if reason == "interrupted_tools":
+        state.step = 1
+        state.messages.append({"role": "assistant", "content": None, "tool_calls": [
+            {"id": "w", "type": "function", "function": {"name": "write", "arguments": "{}"}},
+        ]})
+        store.begin_tools(sid, state)
+    else:
+        state.stop_reason = reason
+        store.append_step(sid, state)
+    snapshot = (store.root / f"{sid}.jsonl").read_bytes()
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused")
+    with pytest.raises((ValueError, RuntimeError), match=reason if reason != "interrupted_tools" else "禁止自动重放"):
+        await resume_task(sid, config, store=store, recover_context=True)
+    assert (store.root / f"{sid}.jsonl").read_bytes() == snapshot
 
 
 async def test_initial_overflow_is_persisted_with_workspace(tmp_path):

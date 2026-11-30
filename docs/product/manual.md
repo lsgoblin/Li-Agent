@@ -204,7 +204,7 @@ uv run li-agent approval SESSION_ID --decision reject --token TOKEN
 uv run li-agent approval SESSION_ID --decision cancel --token TOKEN
 ```
 
-这些入口需要应用配置；查看和取消不调用模型，批准或拒绝后的任务继续会调用模型。取消后任务仍暂停，CLI 可返回未完成退出码 1。chat 可重新打开等待审批的会话后操作；有未决工具时仍拒绝打开执行。运行中的普通输入或模型回复不构成人工批准。
+这些入口需要应用配置。查看和取消不调用模型，批准或拒绝后的任务继续会调用模型。CLI 决定的退出码及提示见[审批契约](../spec/approval.md#用户入口)。chat 可重新打开等待审批的会话后操作；有未决工具时仍拒绝打开执行。运行中的普通输入或模型回复不构成人工批准。
 
 标识绑定会话状态、命令参数、工作区和 Bash 路径。请求或绑定变化、标识错误时操作会失败，应重新查看，不要复用其他会话的标识。DENY 命令不能批准；目前仅支持 Bash ASK 请求，缺少结构化审批标记的旧日志不能自动审批。
 
@@ -319,7 +319,7 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | --- | --- | --- |
 | `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
 | `run "任务"` | 单次任务，适合脚本调用 | `--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools`、`--temporary` |
-| `resume ID` | 受保护地恢复未完成任务 | `--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools` |
+| `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
 | `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
@@ -335,7 +335,13 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 
 普通列表、查看、命名、历史、树、分叉、导入和导出可离线使用；`fork --summary`、compact 和任务运行需要有效模型配置。chat 本身要求交互式终端及 API 配置，脚本使用 run 或 resume。
 
-run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存储或恢复错误返回 2。fork 摘要失败可返回 1，新分支 ID 已先输出。不要只凭退出 0 判断代码测试通过。
+run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存储或恢复错误返回 2。不要只凭退出 0 判断代码测试通过。
+
+| 命令 | 成功（0） | 未完成（1） | 错误（2） |
+| --- | --- | --- | --- |
+| `approval` | 成功查看请求，或审批决定后任务正常结束 | 取消后仍暂停，或批准、拒绝后任务未完成。stderr 给出提示，stdout 保留决定后的状态字段 | 配置、参数、审批校验或存储错误 |
+| `fork --summary` | 创建分支并保存摘要 | 已创建分支，摘要未完成。stdout 先给出新分支 ID，再显示原因 | 配置、分叉参数、会话校验或存储错误 |
+| `compact` | 保存压缩摘要 | 摘要未完成（含摘要请求超过输入预算），stdout 显示原因 | 配置、参数、会话校验或存储错误，例如没有新增的可压缩历史 |
 
 ### 9.2 chat 命令
 
@@ -367,6 +373,10 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 新版本在主模型调用前记录模型 ID、请求步数、输入粗估、输入预算、输出上限和发送消息数；只有记录，不保证服务端已经接收或响应。记录写入失败时不继续发起该次模型请求。旧记录缺少信息时显示 `unknown`，不会把当前配置冒充历史模型。分叉到更早位置时也只展示该历史前缀中已存在的请求信息。
 
 `input_estimate` 是最后一次主模型请求当时的发送视图粗估，包含工具和摘要；新消息或 compact 后可能已经变化。它不等于当前占用或实际模型窗口。累计 token 仅为已报告数量，不能直接当作完整计费量；未决批次的计数单独显示，不能重复相加。
+
+遇到 `context_overflow`，先运行 `uv run li-agent diagnose SESSION_ID`。最新工具组有可缩减的结果正文时，诊断会给出 `resume --recover-context` 命令。诊断命令显式指定了 `--sessions-dir` 时，建议命令会带上同一目录。恢复先尝试正常请求，仍超预算时会在本次发送视图中省略该批次部分工具结果的正文。完整结果可用 `export SESSION_ID PATH.jsonl` 导出。
+
+恢复仍溢出时，检查用户和项目规则、技能目录及 `AGENT_CONTEXT_TOKEN_BUDGET`。若结果正文对继续任务很重要，可在核对模型限制后调整预算，再运行普通 `resume`。审批、未决工具和无进展状态适用原有守卫。
 
 诊断不会请求 API、触发压缩或自动恢复任务。它过滤当前已知凭据和 `sk-` 形式字符串，默认不展开正文、摘要正文或工具参数；需要查看正文时用 show 或本地导出，分享前仍应人工核查业务内容。新请求诊断记录属于日志格式扩展，旧读取器可能拒绝含这些记录的会话；已有旧日志仍可读取。
 

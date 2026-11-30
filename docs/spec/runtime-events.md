@@ -41,7 +41,7 @@
 
 `skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从工具阶段开始通知到结果通知的耗时，包含回调时间；不是精确的子进程 CPU 时间。
 
-`persisted=True` 表示本次结束边界的 checkpoint 已成功返回；直接调用核心且没有 checkpoint 时为 False，应用装配的 checkpoint 返回意味着完整快照落盘。完成会话只读 resume 只发 `run_start/run_end`，不重复请求或保存，`persisted=False` 表示本次没有写入。
+`persisted=True` 表示本次结束边界的 checkpoint 已成功返回。应用装配的 checkpoint 返回后，已落盘日志可回放出该边界的完整状态。直接调用核心且未提供 checkpoint 时为 False。完成会话只读 resume 只发 `run_start/run_end`，不重复请求或保存，`persisted=False` 表示本次没有写入。
 
 ## 完整性与结束语义
 
@@ -55,6 +55,13 @@
 `Tool.supports_updates` 默认 false；声明支持的工具由运行时注入 `on_update`，它不进入模型 Schema，额外工具参数仍被拦截。`tool_update` 与 `tool_start/tool_end` 使用相同工具 ID，data 含有界 `ToolResult` 快照和 elapsed；不是新增历史消息，也不是已持久化结果。普通执行仍先 begin_tools，最终保存顺序不变。批准路径在 choose_approval 已落盘后生成独立 run_id 及完整开始/工具/结束事件，结果保存成功后才发布完成；之后模型续跑另有 run_id。回调异常不授予执行权限，不中止保存；取消传播，未确认结果按未决工具处理。
 
 `retry_wait` 包含 attempt、max_retries、delay、reason（错误类型，不含异常正文）；`retry_end` 包含 outcome/attempt。额外尝试不增加 step，每次尝试的指标独立。重试条件与退避见 [重试策略](retry.md)。
+
+## 会话日志与恢复边界
+
+- 会话日志是 UTF-8 JSONL。v2 日志的增量 checkpoint 包含 `base` 和 `state`。`base` 的两项依次是回放到此条之前的消息数、保留的动作签名前缀长度。`state.messages` 和 `state.recent_actions` 保存后缀，其余状态字段仅记录变化。完整消息、工具结果、累计步数和用量都可按顺序回放。新动作保存固定长度的 SHA-256 签名，无进展检测可继续比较旧的原文签名。
+- 读取器识别 v1/v2 原有全量 `state` 记录。旧 v2 日志可直接追加增量 checkpoint，原有记录保留。历史查询、分叉、HTML 和 JSONL 导出沿用原始记录顺序及消息编号。含增量记录的 JSONL 需要支持该格式的 Li-Agent 读取或导入。
+- 同一次持会话锁的追加可复用已校验的状态和文件位置。文件变化或追加失败后，后续追加重新从磁盘回放。只有缺少末尾换行的尾行可以忽略并在下次追加时截掉。带换行的损坏记录会使读取失败。
+- 工具执行前的 `pending` 刷盘后才能开始工具。只有与其匹配、工具结果齐全的有效 checkpoint 才能清除普通 `pending`。结果 checkpoint 缺失或只有残缺尾行时，恢复仍拒绝自动重放。审批结果遵循[审批契约](approval.md)。取消时等待在途磁盘操作结束再释放会话锁。
 
 ## Bash 快照数据
 

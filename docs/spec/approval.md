@@ -43,6 +43,10 @@
 
 ## 用户入口
 
-CLI：`li-agent approval SESSION_ID` 默认只查看；`--decision approve|reject|cancel --token TOKEN` 执行决定。查看和取消不调用模型；批准或拒绝后的任务继续会调用模型。取消后任务仍暂停，CLI 返回未完成退出码 1。
+CLI：`li-agent approval SESSION_ID` 默认只查看；`--decision approve|reject|cancel --token TOKEN` 执行决定。查看和取消不调用模型；批准或拒绝后的任务继续会调用模型。
+
+- 查看成功，或决定后任务正常结束，返回 0。
+- 取消后任务仍暂停，或批准、拒绝后任务未完成，返回 1。stderr 显示暂停或停止原因，stdout 保留 `session_id`、`stop_reason` 等状态字段。
+- 配置、参数、审批校验或存储错误返回 2，并显示错误原因。
 
 chat：`/approval` 展示后，可用固定短语 `/approve 同意本次执行`、`/reject 拒绝本次执行`、`/cancel-approval 取消本次审批` 省去复制标识。短语采用精确匹配，绑定本进程最近展示的会话和请求；首次未展示、重开、切换会话或请求变化后须重新展示并再次输入决定。底层仍复核快照、命令、工作区、Bash、锁和原轮预算。

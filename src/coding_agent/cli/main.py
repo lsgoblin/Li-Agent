@@ -12,13 +12,13 @@ from dataclasses import replace, asdict
 
 import typer
 
-from coding_agent.app import resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
+from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
+from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
 from .chat import chat
 
 app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
@@ -78,6 +78,7 @@ def run_command(
 def resume_command(
     session_id: str,
     max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限，恢复沿用已用步数"),
+    recover_context: bool = typer.Option(False, "--recover-context", help="溢出时允许在发送视图中省略最新工具组过大的结果正文"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
@@ -96,7 +97,8 @@ def resume_command(
         if sessions_dir is not None:
             config = replace(config, session_dir=sessions_dir)
         renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
-        state = asyncio.run(resume_task(session_id, config, on_event=_skill_events(renderer)))
+        options = {"recover_context": True} if recover_context else {}
+        state = asyncio.run(resume_task(session_id, config, on_event=_skill_events(renderer), **options))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
@@ -107,6 +109,8 @@ def resume_command(
         renderer.finish(state)
     else:
         render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
+    if recover_context and state.stop_reason == "context_overflow":
+        console.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
     raise typer.Exit(code=0 if state.finished else 1)
 
 
@@ -225,7 +229,7 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         state = store.load(session_id, allow_pending=True)
-        render_diagnostics(store.diagnostics(session_id))
+        render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
         secrets = Config.export_secrets_from_env()
         state = replace(state, **redact(asdict(state), secrets))
         details = redact(store.describe(session_id), secrets)
@@ -264,7 +268,7 @@ def diagnose_command(session_id: str, sessions_dir: str | None = typer.Option(No
     """离线显示模型、上下文预算、停止原因及安全建议，不展开正文。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        render_diagnostics(store.diagnostics(session_id))
+        render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
@@ -285,15 +289,21 @@ def approval_command(
             config = replace(config, session_dir=sessions_dir)
         details = asyncio.run(approval_details(session_id, config))
         render_approval(details, config)
-        if decision:
-            renderer = StreamRenderer(config.model)
-            state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
-            renderer.finish(state)
-            if not state.finished:
-                raise typer.Exit(code=1)
+        if decision is None:
+            return
+        renderer = StreamRenderer(config.model)
+        state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
+        renderer.finish(state)
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
+        render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc
+
+    if not state.finished:
+        reason = redact(state.stop_reason or "未知", (config.api_key,))
+        message = ("审批已取消，任务仍暂停，可重新查看审批请求。" if decision == "cancel"
+                   else f"审批后任务未完成，停止原因：{reason}。")
+        status_console.print(message, markup=False, highlight=False, emoji=False)
+        raise typer.Exit(code=1)
 
 
 @app.command("fork")
@@ -313,14 +323,16 @@ def fork_command(
         render_sessions([store.describe(new_id)])
         if message is not None:
             console.print(f"使用 chat --session {new_id} 取回原文并编辑提交。", markup=False)
-        if summary:
-            item = asyncio.run(summarize_branch(new_id, config, store=store))
-            render_branch_info(store.branch_info(new_id))
-            if item["error"]:
-                raise typer.Exit(code=1)
+        if config is None:
+            return
+        item = asyncio.run(summarize_branch(new_id, config, store=store))
+        render_branch_info(store.branch_info(new_id), secrets=(config.api_key,))
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
+        render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc
+
+    if item["error"]:
+        raise typer.Exit(code=1)
 
 
 @app.command("history")
@@ -352,13 +364,18 @@ def compact_command(
         if sessions_dir is not None:
             config = replace(config, session_dir=sessions_dir)
         state = asyncio.run(compact_session(session_id, config, focus=focus))
-        if state.summary_error:
-            console.print(f"压缩未完成：{state.summary_error}", markup=False)
-            raise typer.Exit(code=1)
-        console.print(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
+    except CompactSummaryBudgetError as exc:
+        render_error(exc, redact_credentials=True)
+        raise typer.Exit(code=1) from exc
     except (RuntimeError, ValueError, OSError, OverflowError) as exc:
-        render_error(exc)
+        render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc
+
+    if state.summary_error:
+        reason = redact(state.summary_error, (config.api_key,))
+        console.print(f"压缩未完成：{reason}", markup=False)
+        raise typer.Exit(code=1)
+    console.print(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
 
 
 @app.command("export")

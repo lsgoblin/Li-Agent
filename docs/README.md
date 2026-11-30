@@ -69,6 +69,8 @@
 | [Day 8](history/archive/day08-log.md) | 消息编辑、分叉摘要、节点导航、诊断与自主审批 |
 | [Day 9](history/archive/day09-log.md) | 模型切换、指标、通用接口、代理排障及提前排期 |
 | [Day 10](history/archive/day10-log.md) | 输出/缩略、菜单、两模型复验、审批简写与综合验收 |
+| [上下文溢出恢复](history/log-20261127-context-recovery.md) | live 夹具排查、诊断和安全恢复验证 |
+| [会话落盘](history/log-20261127-session-persistence.md) | SES-01 日志体积、保存开销与恢复边界验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

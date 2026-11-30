@@ -1,13 +1,19 @@
 """CLI 会话命令与安全停止，不伪造模型响应。"""
 
-from dataclasses import asdict
+import asyncio
+from dataclasses import asdict, replace
 
 import pytest
 from typer.testing import CliRunner
 
 from agent_core.state import AgentState
+from coding_agent import app as runtime
 from coding_agent.cli.main import app
+from coding_agent.config import Config
+from coding_agent.core.context import SummaryResult
 from coding_agent.core.session import SessionStore
+from test_approval import paused
+from test_manual_compact import session
 
 
 runner = CliRunner()
@@ -78,6 +84,154 @@ def test_cli_step_limit_is_validated_before_creating_session(monkeypatch, tmp_pa
     result = runner.invoke(app, ["run", "task", "--max-steps", "0"])
     assert result.exit_code == 2
     assert SessionStore(tmp_path / "sessions").list_sessions() == []
+
+
+@pytest.mark.parametrize(("decision", "reason", "code"), [
+    ("approve", "done", 0),
+    ("reject", "done", 0),
+    ("reject", "max_steps", 1),
+    ("cancel", "requires_approval", 1),
+    ("approve", "requires_approval", 2),
+])
+def test_approval_decision_exit(monkeypatch, tmp_path, decision, reason, code):
+    environment(monkeypatch, tmp_path)
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path)
+    before = store.load(sid)
+    details = asyncio.run(runtime.approval_details(sid, Config.from_env()))
+    token = "wrong" if code == 2 else details["token"]
+    continued = []
+
+    async def continue_locally(task, config, store, initial, **kwargs):
+        if decision == "reject":
+            assert "用户拒绝" in initial.messages[-1]["content"]
+        continued.append(initial)
+        return replace(initial, stop_reason=reason, finished=reason == "done")
+
+    monkeypatch.setattr(runtime, "_execute", continue_locally)
+    result = runner.invoke(app, ["approval", sid, "--decision", decision, "--token", token])
+    target = tmp_path / "approved.txt"
+    if decision == "approve" and code == 0:
+        assert target.read_text(encoding="utf-8") == "approved"
+    else:
+        assert not target.exists()
+    assert len(continued) == (decision != "cancel" and code != 2)
+    if decision == "cancel" or code == 2:
+        assert store.load(sid) == before
+    assert result.exit_code == code, result.output
+    if code == 2:
+        assert "标识" in result.output
+    else:
+        assert f"session_id={sid}" in result.stdout
+        assert f"stop_reason={reason}" in result.stdout
+        if code == 1:
+            assert ("审批已取消" if decision == "cancel" else "审批后任务未完成") in result.stderr
+
+
+@pytest.mark.parametrize("command", ["fork", "compact"])
+@pytest.mark.parametrize("error", ["", "empty_summary"])
+def test_summary_command_exit(monkeypatch, tmp_path, command, error):
+    environment(monkeypatch, tmp_path)
+    key = "text" if command == "fork" else "fake-provider-credential"
+    monkeypatch.setenv("AGENT_API_KEY", key)
+    store = SessionStore(tmp_path / "sessions")
+    sid = session(store, tmp_path)
+    before = store.load(sid)
+
+    async def summarize_locally(*args, **kwargs):
+        if error:
+            return SummaryResult(error=f"{error} {key} sk-fake-summary-key")
+        return SummaryResult(text="本地摘要")
+
+    if command == "fork":
+        monkeypatch.setattr(runtime, "summarize", summarize_locally)
+        result = runner.invoke(app, ["fork", sid, "--turn", "1", "--summary"])
+        [child] = [item for item in store.list_sessions() if item != sid]
+        assert result.stdout.split()[:2] == [f"session_id={child}", f"parent_session_id={sid}"]
+        assert store.load(sid) == before
+        saved = store.branch_info(child)["result"]
+        assert bool(saved["error"]) == bool(error)
+        assert saved["text"] == ("" if error else "本地摘要")
+        expected = "分支摘要未完成：" if error else "本地摘要"
+    else:
+        monkeypatch.setattr("coding_agent.core.context.summarize", summarize_locally)
+        result = runner.invoke(app, ["compact", sid])
+        saved = store.load(sid)
+        assert saved.messages == before.messages
+        assert saved.summary == (before.summary if error else "本地摘要")
+        expected = "压缩未完成：" if error else "压缩已保存"
+    assert result.exit_code == (1 if error else 0), result.output
+    assert expected in result.stdout
+    if error:
+        assert error in result.stdout
+    assert key not in result.output and "sk-fake-summary-key" not in result.output
+
+
+@pytest.mark.parametrize("args", [
+    ["approval", "--decision", "cancel", "--token", "unused"],
+    ["fork", "--summary"],
+    ["compact"],
+])
+def test_session_commands_report_config_error_without_key(monkeypatch, tmp_path, args):
+    environment(monkeypatch, tmp_path)
+    key = "fake-provider-credential"
+    monkeypatch.setenv("AGENT_API_KEY", f"  {key}  ")
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", f"{key} sk-fake-config-key")
+    result = runner.invoke(app, [args[0], "0" * 32, *args[1:]])
+    assert result.exit_code == 2
+    assert "invalid literal" in result.output
+    assert key not in result.output and "sk-fake-config-key" not in result.output
+    assert "session_id=" not in result.stdout
+
+
+def test_compact_request_over_budget_preserves_saved_session(monkeypatch, tmp_path):
+    environment(monkeypatch, tmp_path)
+    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "9000")
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
+    store = SessionStore(tmp_path / "sessions")
+    sid = session(store, tmp_path)
+    log = store.root / f"{sid}.jsonl"
+    before = log.read_bytes()
+
+    def no_model(*args, **kwargs):
+        pytest.fail("摘要超过输入预算时不应调用模型")
+
+    monkeypatch.setattr(runtime, "stream_chat", no_model)
+    result = runner.invoke(app, ["compact", sid])
+    assert log.read_bytes() == before
+    assert "摘要请求超过输入预算" in result.stdout
+    assert result.exit_code == 1
+
+
+def test_compact_save_failure_returns_error(monkeypatch, tmp_path):
+    environment(monkeypatch, tmp_path)
+    store = SessionStore(tmp_path / "sessions")
+    sid = session(store, tmp_path)
+
+    async def summarize_locally(*args, **kwargs):
+        return SummaryResult(text="本地摘要")
+
+    def fail(*args, **kwargs):
+        raise OSError("摘要保存失败")
+
+    monkeypatch.setattr("coding_agent.core.context.summarize", summarize_locally)
+    monkeypatch.setattr(SessionStore, "append_step", fail)
+    result = runner.invoke(app, ["compact", sid])
+    assert result.exit_code == 2 and "摘要保存失败" in result.stdout
+
+
+@pytest.mark.parametrize(("args", "reason"), [
+    (["approval", "--decision", "cancel"], "同时提供 --token"),
+    (["fork", "--summary", "--turn", "0"], "--turn"),
+    (["compact", "--focus", "x" * 4001], "最多 4000 个字符"),
+], ids=["approval-token", "fork-turn", "compact-focus"])
+def test_session_commands_reject_invalid_arguments(monkeypatch, tmp_path, args, reason):
+    environment(monkeypatch, tmp_path)
+    result = runner.invoke(app, [args[0], "0" * 32, *args[1:]])
+    assert result.exit_code == 2 and reason in result.output
+    assert "session_id=" not in result.stdout
 
 
 def test_live_cli_run_pause_resume_and_show(api_config, tmp_path, monkeypatch):

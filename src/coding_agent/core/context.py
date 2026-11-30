@@ -105,6 +105,22 @@ def group_messages(
 
     return groups
 
+
+def shorten_latest_tool_results(messages: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """为已验证完整配对的历史生成尾部工具结果替换项。"""
+    omitted = "上下文恢复：原始工具结果已保存。为适应输入预算，此处省略正文。请勿仅因省略而重做已记录的操作。"
+    marker_size = len(omitted.encode("utf-8"))
+    results = {}
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if message["role"] != "tool":
+            break
+        content = message.get("content")
+        if isinstance(content, str) and len(content.encode("utf-8")) > marker_size:
+            results[index] = {**message, "content": omitted}
+    return results
+
+
 def compact(
     messages: list[dict[str, Any]],
     policy: CompactPolicy,

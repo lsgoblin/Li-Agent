@@ -1,7 +1,10 @@
 """Rich 终端展示，供 CLI 消费运行结果与后续流式事件。"""
 
 import json
+import os
+import shlex
 from collections import defaultdict
+from pathlib import Path
 
 from rich.console import Console
 from rich.text import Text
@@ -73,7 +76,9 @@ def render_approval(request: dict, config: Config) -> None:
     console.print(terminal_text(approval_text(request, config)), markup=False, highlight=False, emoji=False)
 
 
-def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
+def render_diagnostics(
+    info: dict, *, config: Config | None = None, sessions_dir: Path | None = None,
+) -> None:
     secrets = (*Config.export_secrets_from_env(), *((config.api_key,) if config else ()))
     info = redact(info, secrets)
     status = info["status"]
@@ -88,7 +93,7 @@ def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
         "navigation": "历史节点等待新的继续要求；用 chat 打开，不能 resume。",
         "steered": "任务暂停在安全方向调整边界，尚未完成。",
         "max_steps": "本轮达到步数上限；核对进展后可提高 --max-steps。",
-        "context_overflow": "固定内容或发送视图超出输入预算；检查规则、摘要及预算。",
+        "context_overflow": "发送视图超出输入预算。",
         "model_length": "单次模型响应达到输出上限；检查输出上限与剩余输入预算。",
         "invalid_response": "模型响应格式或结束标记无效。",
     }
@@ -118,6 +123,13 @@ def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
         lines.append("未决批次（与完整快照分开，不重复相加）：" + json.dumps(info["pending"], ensure_ascii=False))
     if not info["workspace_exists"]:
         lines.append("工作区不存在或未绑定，不能自动恢复。")
+    if status == "context_overflow" and info["workspace_exists"] and info["version"] == 2:
+        lines.append("可精简用户和项目规则，检查 AGENT_SKILL_PATHS，用 resume --no-skills 关闭自动技能发现。")
+        lines.append("核对模型限制后可调整 AGENT_CONTEXT_TOKEN_BUDGET，再运行普通 resume。")
+        if not info["can_recover_context"]:
+            lines.append("当前没有可缩减的工具结果正文。")
+    if info["can_recover_context"]:
+        lines.append("最新一组是已保存的工具结果，可尝试缩减发送视图中的结果正文。完整结果可用 export 导出。")
     if info["can_try_resume"]:
         lines.append("可尝试 resume，仍需通过运行时的工作区、锁和预算校验。")
     if config:
@@ -125,6 +137,19 @@ def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
                             f"max_steps={config.max_steps}（与历史请求记录分别显示）", secrets))
     for line in lines:
         console.print(line, markup=False, highlight=False, emoji=False)
+    if info["can_recover_context"]:
+        command = f"li-agent resume {info['session_id']} --recover-context"
+        if sessions_dir is not None:
+            directory = sessions_dir.as_posix()
+            if os.name == "nt":
+                # 与 PowerShell EscapeSingleQuotedStringContent 的字符集合一致。
+                for quote in "'\u2018\u2019\u201a\u201b":
+                    directory = directory.replace(quote, quote * 2)
+                quoted = f"'{directory}'"
+            else:
+                quoted = shlex.quote(directory)
+            command += f" --sessions-dir {quoted}"
+        console.print(command, markup=False, highlight=False, emoji=False, soft_wrap=True)
     console.print(metrics_text(info.get("request_metrics", [])), markup=False)
     if info.get("request_metrics"):
         latest = info["request_metrics"][-1]
@@ -137,15 +162,19 @@ def render_diagnostics(info: dict, *, config: Config | None = None) -> None:
         console.print(f"最近执行片段 {elapsed:.1f}s 已报告 out={item['tokens_out']} 平均TPS={tps} tok/s（含工具等待；恢复片段单列）", markup=False)
 
 
-def render_branch_info(info: dict) -> None:
+def render_branch_info(info: dict, *, secrets: tuple[str, ...] = ()) -> None:
     for item in info["summaries"]:
         source = item["source"]
+        model, text = item["model"], item["text"]
+        if secrets:
+            model, text = redact(model, secrets), redact(text, secrets)
         console.print(f"跨分支摘要 source={source['session_id']} messages=[{source['start']},{source['end']}) "
-                      f"model={item['model']} tokens in={item['tokens_in']} out={item['tokens_out']} "
-                      f"usage_known={item['usage_known']}\n{item['text']}", markup=False, highlight=False, emoji=False)
+                      f"model={model} tokens in={item['tokens_in']} out={item['tokens_out']} "
+                      f"usage_known={item['usage_known']}\n{text}", markup=False, highlight=False, emoji=False)
     result = info["result"]
     if result and result["error"]:
-        console.print(f"分支摘要未完成：{result['error']}；已报告 tokens in={result['tokens_in']} "
+        reason = redact(result["error"], secrets) if secrets else result["error"]
+        console.print(f"分支摘要未完成：{reason}；已报告 tokens in={result['tokens_in']} "
                       f"out={result['tokens_out']} usage_known={result['usage_known']}。", markup=False)
     elif info["source"] and not result:
         console.print("分支摘要尚未生成，可用 /branch-summary 重试。")
@@ -444,5 +473,13 @@ def render_not_implemented(exc: NotImplementedError) -> None:
     console.print("先实现 src/agent_core/loop.py 的最小闭环，见 README 的实现顺序。")
 
 
-def render_error(exc: Exception) -> None:
-    console.print(str(exc), style="red", markup=False, highlight=False, emoji=False)
+def render_error(exc: Exception, *, redact_credentials: bool = False) -> None:
+    message = str(exc)
+    if redact_credentials:
+        try:
+            secrets = Config.export_secrets_from_env()
+        except (ValueError, OSError):
+            secrets = ()
+        stripped_secrets = tuple(secret.strip() for secret in secrets)
+        message = redact(message, (*secrets, *stripped_secrets))
+    console.print(message, style="red", markup=False, highlight=False, emoji=False)

@@ -84,6 +84,53 @@ def test_torn_utf8_tail_is_ignored_and_repaired_before_append(tmp_path):
         json.loads(line.decode("utf-8"))
 
 
+def test_legacy_snapshot_and_delta_share_history_and_export(tmp_path):
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.new_session("检查文件", workspace=tmp_path)
+    path = store.root / f"{sid}.jsonl"
+    old = replace(snapshot(), finished=True, stop_reason="done", session_id=sid)
+    with path.open("ab") as file:
+        file.write((json.dumps({"state": asdict(old)}, ensure_ascii=False) + "\n").encode("utf-8"))
+    prefix = path.read_bytes()
+
+    with store.claim(sid):
+        state = store.load(sid).next_turn("继续验证")
+        store.append_step(sid, state)
+        state.messages.append({"role": "assistant", "content": "验证完成"})
+        state.step += 1
+        state.tokens_in += 20
+        state.finished, state.stop_reason = True, "done"
+        store.append_step(sid, state)
+
+    tail = path.read_bytes()[len(prefix):]
+    assert path.read_bytes().startswith(prefix)
+    opened, done = (json.loads(line) for line in tail.splitlines())
+    assert opened["base"] == [len(old.messages), 0]
+    assert done["state"]["messages"] == state.messages[-1:]
+    assert "summary" not in done["state"]
+    assert [turn["task"] for turn in store.history(sid)] == ["检查文件", "继续验证"]
+    assert [point["message"] for point in store.user_history(sid)] == [1, 4]
+    child = store.fork(sid, turn=1)
+    assert store.load(child) == replace(old, session_id=child)
+    destination = SessionStore(tmp_path / "imported")
+    imported = destination.import_session(store.export(sid, tmp_path / "mixed.jsonl"))
+    assert destination.load(imported) == replace(state, session_id=imported)
+
+
+def test_corrupt_delta_base_cannot_extend_a_session(tmp_path):
+    store = SessionStore(tmp_path)
+    sid = store.new_session("检查文件")
+    store.append_step(sid, snapshot())
+    path = store.root / f"{sid}.jsonl"
+    header, record = (json.loads(line) for line in path.read_bytes().splitlines())
+    record["base"][0] += 1
+    content = "".join(json.dumps(item) + "\n" for item in (header, record)).encode("utf-8")
+    path.write_bytes(content)
+    with store.claim(sid), pytest.raises(ValueError, match="前缀"):
+        store.append_step(sid, snapshot())
+    assert path.read_bytes() == content
+
+
 def test_corrupt_complete_record_is_rejected_without_repair(tmp_path):
     store = SessionStore(tmp_path)
     session_id = store.new_session("检查文件")

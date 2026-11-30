@@ -13,11 +13,11 @@
 
 | 编号 | 类型 | 标题 | 发现日期 | 状态 |
 | --- | --- | --- | --- | --- |
-| [FIX-001](#fix-001) | 缺陷 | 会话日志体积随步数平方增长 | 2026-11-23 | 未修 |
-| [FIX-002](#fix-002) | 优化项 | 快照内 `recent_actions` 重复保存工具参数 | 2026-11-24 | 未修 |
-| [FIX-003](#fix-003) | 缺陷 | CLI 未完成退出码为 2 且无说明 | 2026-11-22 | 未修 |
-| [FIX-004](#fix-004) | 缺陷 | `context_overflow` 后无可用恢复路径 | 2026-11-23 | 未修 |
-| [FIX-005](#fix-005) | 缺陷 | `diagnose` 对 `context_overflow` 的恢复提示与实际不符 | 2026-11-23 | 未修 |
+| [FIX-001](#fix-001) | 缺陷 | 会话日志体积随步数平方增长 | 2026-11-23 | 已修 |
+| [FIX-002](#fix-002) | 优化项 | 快照内 `recent_actions` 重复保存工具参数 | 2026-11-24 | 已修 |
+| [FIX-003](#fix-003) | 缺陷 | CLI 未完成误报退出码 2，审批决定提示不清 | 2026-11-22 | 已修 |
+| [FIX-004](#fix-004) | 缺陷 | `context_overflow` 后无可用恢复路径 | 2026-11-23 | 已修 |
+| [FIX-005](#fix-005) | 缺陷 | `diagnose` 对 `context_overflow` 的恢复提示与实际不符 | 2026-11-23 | 已修待验证 |
 | [FIX-006](#fix-006) | 已知限制 | 输入预算按字节估算，与模型 token 窗口不对应 | 2026-11-23 | 已知限制 |
 | [FIX-007](#fix-007) | 缺陷 | 审批详情移出视口、长参数展开仍省略中段 | 2026-11-11 | 待修 |
 | [FIX-008](#fix-008) | 已知限制 | 重定向输出中文乱码（捕获端） | 2026-11-22 | 已知限制 |
@@ -32,13 +32,13 @@
 
 - 类型：缺陷
 - 发现日期：2026-11-23（`ee68792d`），2026-11-24 复现（`06619334`）
-- 状态：未修
+- 状态：已修，见[合成负载与恢复验证](../history/log-20261127-session-persistence.md)
 
 **现象**：单个会话 JSONL 文件随步数近似平方增长。实测 `.agent-sessions/ee68792da3944791a11ee62e483052e8.jsonl` 为 49.28 MB（80 步 / 168 条消息），`.agent-sessions/06619334431347b693cc4c9f328165d4.jsonl` 为 92.26 MB（136 步 / 289 条消息）。
 
 **证据**：两份文件的 `state` 记录分别占 99.6% 和 99.7%；末快照只有 0.51 MB 和 0.59 MB；按记录字节统计，重复的历史内容约占全文件 99%。
 
-**位置**：`src/coding_agent/core/session.py:359-371`（`append_step` 写入 `asdict(state)` 全量快照）；`src/coding_agent/app.py:116-120`（每步 checkpoint 调用）。
+**位置**：基线 `98be4cf` 的 `src/coding_agent/core/session.py`（`append_step` 及其他追加路径）和 `src/coding_agent/app.py`（每步 checkpoint 调用）。
 
 **影响**：磁盘占用随会话变长快速上升；每次 `append_step` 先 `_read` 整个文件再追加，落盘路径耗时随文件增大而增加（上述 92 MB 会话累计读取量约 GB 级）。
 
@@ -47,41 +47,43 @@
 
 - 类型：优化项
 - 发现日期：2026-11-24
-- 状态：未修
+- 状态：已修，见[签名与旧日志兼容验证](../history/log-20261127-session-persistence.md)
 
 **现象**：每份快照的 `recent_actions` 保存完整工具参数（bash 命令全文、write 文件内容），同一份内容在 `messages` 与 `recent_actions` 中各存一遍。
 
 **证据**：`06619334` 末快照中 `recent_actions` 164.1 KB，占该快照 28%；其中 bash 125 条 104.9 KB、write 5 条 47.4 KB、edit 4 条 2.4 KB。
 
-**位置**：`src/agent_core/state.py:17`（`recent_actions` 字段）；`src/agent_core/loop.py` 中 `record_action` 的调用处。
+**位置**：基线 `98be4cf` 的 `src/agent_core/state.py`（`recent_actions` 字段和 `record_action`）；`src/agent_core/loop.py` 中 `record_action` 的调用处。
 
 **影响**：与 FIX-001 叠加，进一步放大每份快照体积。
 
 <a id="fix-003"></a>
-## FIX-003 CLI 未完成退出码为 2 且无说明
+## FIX-003 CLI 未完成误报退出码 2，审批决定提示不清
 
 - 类型：缺陷
 - 发现日期：2026-11-22
-- 状态：未修
+- 状态：已修
 
-**现象**：`approval`、`fork --summary`、`compact` 在“未完成”路径返回退出码 2，且不打印任何错误说明；说明书与审批契约写的是未完成退出码 1。
+**现象**：基线 `98be4cf`（Typer 0.27.3）复验，审批取消或审批后任务暂停、分支摘要失败、手动压缩摘要失败均返回 2。审批已有 `stop_reason` 字段，取消缺少明确提示。分支摘要与压缩均已有未完成提示，分支 ID 先于摘要结果输出。
 
-**证据**：`docs/reports/20261122-skills-live.md` 第 4 节；`docs/reports/20261122-skills-mapping.md:49`；`docs/product/manual.md:207`；`docs/spec/approval.md:46`。
+**证据**：首次发现见 [Skills 实测报告第 4 节](../reports/20261122-skills-live.md)。修复后的 [会话 CLI 离线回归](../../tests/coding_agent/test_session_cli.py) 验证三条命令正常成功返回 0、未完成返回 1、配置或参数错误返回 2，并覆盖原因、输出顺序、模拟凭据脱敏和审批暂停状态。
 
-**位置**：`src/coding_agent/cli/main.py` 三个命令函数中 `try` 块内的 `raise typer.Exit(code=1)`，与同函数末尾 `except (RuntimeError, ValueError, OSError)` 的捕获关系。
+独立审核复现两项缺口：三条命令回显了去除首尾空格后的合成凭据；合法配置下 `compact` 的摘要请求超预算返回 2。返修后的离线回归覆盖带空格的合成凭据、超预算返回 1 且保留原会话记录、存储错误返回 2。
 
-**影响**：脚本无法用退出码区分“未完成（1）”与“配置/参数错误（2）”，且失败无提示。
+**位置**：基线 `src/coding_agent/cli/main.py` 三个命令在捕获 `RuntimeError` 的 `try` 块内触发 `typer.Exit(code=1)`。锁定版本的 `typer.Exit` 继承 `RuntimeError`。
+
+**影响**：脚本将业务未完成识别为配置或参数错误。审批取消后，操作者只能从状态字段判断会话仍暂停。
 
 <a id="fix-004"></a>
 ## FIX-004 `context_overflow` 后无可用恢复路径
 
 - 类型：缺陷
 - 发现日期：2026-11-23
-- 状态：未修
+- 状态：已修
 
 **现象**：当最新一组工具结果单独超出输入预算时，会话停在 `context_overflow`：`resume` 立即复现溢出；`compact` 报“没有新增的可压缩历史”；`fork` 报“会话尚未完成”；提交新消息被 `next_turn` 守卫拒绝。
 
-**证据**：`docs/reports/20261123-context-exhaustion.md` 场景 A 与 A2～A5。
+**证据**：`docs/reports/20261123-context-exhaustion.md` 场景 A 与 A2～A5。复验见 [阶段记录](../history/log-20261127-context-recovery.md)。
 
 **位置**：`src/coding_agent/core/context.py`（`compact` 在最新组超预算时抛 `OverflowError`）；`src/agent_core/loop.py:141`（映射为 `context_overflow`）。
 
@@ -92,11 +94,11 @@
 
 - 类型：缺陷
 - 发现日期：2026-11-23
-- 状态：未修
+- 状态：已修待验证
 
 **现象**：`diagnose` 在 `context_overflow` 状态下输出“可尝试 resume”，但 `resume` 只会立即复现同一溢出。
 
-**证据**：`docs/reports/20261123-context-exhaustion.md` 第 5 节第 2 条。
+**证据**：`docs/reports/20261123-context-exhaustion.md` 第 5 节第 2 条。独立审核另复现了两种失效建议，即超预算来源为调用参数且工具结果正文很短，以及诊断时指定自定义会话目录。复验见 [阶段记录](../history/log-20261127-context-recovery.md#2026-11-28-审核返修)。
 
 **位置**：`src/coding_agent/cli/render.py:91`（`context_overflow` 原因文案）、`src/coding_agent/cli/render.py:121-122`（`can_try_resume` 提示）。
 

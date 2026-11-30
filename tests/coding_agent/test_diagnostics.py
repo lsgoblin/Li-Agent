@@ -1,11 +1,14 @@
 import asyncio
+import shlex
 from dataclasses import replace
 from copy import deepcopy
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
 from coding_agent import app
+from coding_agent.cli import render
 from coding_agent.cli.main import app as cli_app
 from coding_agent.cli.render import render_diagnostics
 from coding_agent.config import Config
@@ -109,8 +112,35 @@ def test_stop_recommendation_never_bypasses_state(tmp_path, reason):
     state = store.load(sid)
     state.stop_reason = reason
     store.append_step(sid, state)
-    assert store.diagnostics(sid)["can_try_resume"] == (reason not in ("requires_approval", "no_progress"))
+    info = store.diagnostics(sid)
+    assert info["can_try_resume"] == (reason in ("cancelled", "max_steps"))
+    assert not info["can_recover_context"]
     assert store.load(sid) == state
+
+
+@pytest.mark.parametrize("platform", ["nt", "posix"])
+@pytest.mark.parametrize(("quotes", "escaped"), [
+    ("'", "''"),
+    ("\u2018", "\u2018\u2018"),
+    ("\u2019", "\u2019\u2019"),
+    ("\u201a", "\u201a\u201a"),
+    ("\u201b", "\u201b\u201b"),
+    ("'\u2018\u2019\u201a\u201b", "''\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b"),
+])
+def test_recovery_hint_quotes_sessions_dir(tmp_path, monkeypatch, capsys, platform, quotes, escaped):
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.new_session("task", workspace=tmp_path)
+    info = {**store.diagnostics(sid), "status": "context_overflow", "can_recover_context": True}
+    directory = tmp_path / f"custom folder {quotes}tag $archive"
+    monkeypatch.setattr(render, "os", SimpleNamespace(name=platform))
+    render_diagnostics(info, sessions_dir=directory)
+    hint = next(line for line in capsys.readouterr().out.splitlines() if line.startswith("li-agent resume"))
+    prefix = f"li-agent resume {sid} --recover-context --sessions-dir "
+    if platform == "nt":
+        expected = tmp_path.as_posix() + f"/custom folder {escaped}tag $archive"
+        assert hint == prefix + f"'{expected}'"
+    else:
+        assert shlex.split(hint) == [*prefix.split(), directory.as_posix()]
 
 
 def test_diagnose_is_offline_redacts_secrets_and_distinguishes_configuration(tmp_path, monkeypatch, capsys):
