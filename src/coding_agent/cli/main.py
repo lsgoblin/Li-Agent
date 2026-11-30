@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import sys
 from dataclasses import replace, asdict
+from pathlib import Path
 
 import typer
 
@@ -29,9 +30,44 @@ def commands() -> None:
     """执行编程任务。"""
 
 
+def _run_input(task: str | None, task_file: Path | None, stdin: bool) -> str:
+    if sum((task is not None, task_file is not None, stdin)) > 1:
+        raise ValueError("TASK、--file 和 --stdin 只能选择一种。")
+
+    if task is None:
+        if task_file is not None:
+            source = "任务文件"
+            try:
+                content = task_file.read_bytes()
+            except OSError as exc:
+                raise ValueError(f"无法读取任务文件：{exc}") from exc
+        else:
+            source = "stdin"
+            if sys.stdin is None or sys.stdin.isatty():
+                if stdin:
+                    raise ValueError("--stdin 需要管道或重定向输入。")
+                raise ValueError("缺少任务。请提供 TASK、--file PATH 或管道输入。")
+            try:
+                content = sys.stdin.buffer.read()
+            except OSError as exc:
+                raise ValueError(f"无法读取 stdin：{exc}") from exc
+        try:
+            task = content.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{source}包含无效的 UTF-8（字节位置 {exc.start}）。") from exc
+    else:
+        source = "TASK"
+
+    if not task.strip():
+        raise ValueError(f"{source}为空或仅含空白。")
+    return task
+
+
 @app.command("run")
 def run_command(
-    task: str = typer.Argument(..., help="要 agent 完成的任务"),
+    task: str | None = typer.Argument(None, help="要 agent 完成的任务"),
+    task_file: Path | None = typer.Option(None, "--file", help="从 UTF-8 文本文件读取任务"),
+    stdin: bool = typer.Option(False, "--stdin", help="显式从管道或重定向读取 UTF-8 任务"),
     workspace: str = typer.Option(".", "--workspace", "-w", help="agent 的工作目录"),
     max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
@@ -43,7 +79,13 @@ def run_command(
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
 ) -> None:
-    """执行一个任务。"""
+    """执行一个任务。未指定输入时，从管道或重定向读取 stdin。"""
+    try:
+        task = _run_input(task, task_file, stdin)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+
     renderer = None
     try:
         config = Config.from_env()
@@ -171,7 +213,6 @@ def trust_skills_command(
     allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目技能信任决定"),
 ) -> None:
     """在可信用户配置中保存决定，不请求模型。"""
-    from pathlib import Path
     from coding_agent.core.skill_settings import remember_project_trust
     try:
         root = remember_project_trust(Path(workspace), allow)

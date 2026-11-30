@@ -24,6 +24,7 @@ from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import redact
+from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .run_input import RunInput
@@ -63,12 +64,21 @@ COMMANDS = {
 
 
 class CommandCompleter(Completer):
-    def __init__(self, running=lambda: False, skills=None):
+    def __init__(self, running=lambda: False, skills=None, workspace=None):
         self.running = running
         self.skills = skills or (lambda: ())
+        self.workspace = workspace
 
     def get_completions(self, document, complete_event):
         text = document.text
+        before = document.current_line_before_cursor
+        after = document.current_line_after_cursor
+        command, *_ = text.lstrip().split(maxsplit=1) or [""]
+        if (self.workspace is not None and (not after or after[0].isspace())
+                and (not command.startswith("/") or command.startswith("/skill:")
+                     or (self.running() and command in ("/steer", "/follow")))):
+            for value, replaced, label in complete_workspace_files(before, self.workspace()):
+                yield Completion(value, start_position=-replaced, display=label)
         if document.cursor_position != len(text):
             return
         if text.startswith("/skill:"):
@@ -235,10 +245,11 @@ async def chat(
             # 补全不能把磁盘错误抛进输入循环；错误在 /skills 中如实展示。
             return ()
 
-    def attach_skills() -> None:
+    def attach_completions() -> None:
         completer = getattr(prompt, "completer", None)
         if isinstance(completer, CommandCompleter):
             completer.skills = completion_rows
+            completer.workspace = lambda: status.workspace or config.workspace
 
     def bind_status():
         if isinstance(prompt, PromptSession):
@@ -249,7 +260,7 @@ async def chat(
             prompt.refresh_interval = 0.3
 
     bind_status()
-    attach_skills()
+    attach_completions()
 
     def commit_pending() -> None:
         """把上一轮记录一次性提交到终端滚动区，布局内只留当前轮。"""
@@ -508,7 +519,7 @@ async def chat(
                     session_id = None
                     prompt = new_prompt()
                     bind_status()
-                    attach_skills()
+                    attach_completions()
                     console.print("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
@@ -527,7 +538,7 @@ async def chat(
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
                     prompt = new_prompt()
                     bind_status()
-                    attach_skills()
+                    attach_completions()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
@@ -549,7 +560,7 @@ async def chat(
                     session_id = selected
                     prompt = new_prompt()
                     bind_status()
-                    attach_skills()
+                    attach_completions()
                     console.print(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
@@ -576,14 +587,19 @@ async def chat(
                                            has_steering=inputs.has_steering)
                     elif session_id is None:
                         turn = run_task(message, config, store=store, on_event=observe,
-                                        has_steering=inputs.has_steering)
+                                        has_steering=inputs.has_steering, workspace_references=True)
                     else:
                         options = {}
                         if queue is not None:
                             options = {"steering": steering, "on_user_saved": queue.popleft}
                         turn = submit_turn(session_id, message, config, store=store, on_event=observe,
-                                           has_steering=inputs.has_steering, **options)
-                    state = await inputs.run(turn, prompt)
+                                           has_steering=inputs.has_steering, workspace_references=True, **options)
+                    try:
+                        state = await inputs.run(turn, prompt)
+                    except FileReferenceError:
+                        if queue is None and not inputs.draft:
+                            inputs.draft = message
+                        raise
                     if state is None:
                         return None
                     session_id = state.session_id

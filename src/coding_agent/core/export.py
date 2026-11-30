@@ -4,7 +4,7 @@ import json
 import re
 from html import escape
 
-from .skill_message import display_meta, parse_skill_message
+from .skill_message import display_meta, display_text, parse_skill_message
 
 
 def redact(value, secrets: tuple[str, ...]):
@@ -23,8 +23,7 @@ def redact(value, secrets: tuple[str, ...]):
 def _session_title(header: dict) -> str:
     if header.get("name"):
         return header["name"]
-    expansion = parse_skill_message(header["task"])
-    text = expansion.original_input if expansion is not None else header["task"]
+    text = display_text(header["task"], workspace_files=header.get("workspace_files") is True)
     lines = text.splitlines()
     return lines[0][:80] if lines else ""
 
@@ -59,11 +58,18 @@ def render_html(header: dict, state: dict, pending: dict | None) -> str:
         content = message.get("content") or ""
         if not isinstance(content, str):
             content = json.dumps(content, ensure_ascii=False, indent=2)
-        expansion = parse_skill_message(content) if message["role"] == "user" else None
+        workspace_files = message.get("workspace_files") is True
+        expansion = parse_skill_message(content, workspace_files=workspace_files) if message["role"] == "user" else None
         if expansion is not None:
             sections.append("<section><h2>user</h2><pre>" + escape(expansion.original_input) + "</pre>"
                             + "<p>" + escape(display_meta(expansion)) + "；展开正文保存在 JSONL 导出。</p></section>")
             continue
+        if message["role"] == "user":
+            original = display_text(content, workspace_files=workspace_files)
+            if original != content:
+                sections.append("<section><h2>user</h2><pre>" + escape(original) + "</pre>"
+                                + "<p>引用正文保存在 JSONL 导出。</p></section>")
+                continue
         sections.append("<section><h2>" + escape(message["role"]) + "</h2><pre>" + escape(content) + "</pre>")
         if message.get("tool_calls"):
             sections.append("<pre>" + escape(json.dumps(message["tool_calls"], ensure_ascii=False, indent=2)) + "</pre>")

@@ -21,7 +21,7 @@ from .context import group_messages, shorten_latest_tool_results
 from .disk import staged_write
 from .export import redact, render_html
 from .approval import approval_request, approved_messages
-from .skill_message import display_text
+from .skill_message import display_text, display_user_message
 
 
 class UncertainSessionError(RuntimeError):
@@ -43,6 +43,15 @@ class SessionStore:
         if not path.resolve().is_relative_to(self.root):
             raise ValueError("会话路径超出存储目录。")
         return path
+
+    @staticmethod
+    def _logged_user_message(content: str, record: dict) -> dict:
+        message = {"role": "user", "content": content}
+        if "workspace_files" in record:
+            if record["workspace_files"] is not True:
+                raise ValueError("无效的工作区文件引用标记。")
+            message["workspace_files"] = True
+        return message
 
     @staticmethod
     def _state(data: dict[str, Any], task: str, session_id: str) -> AgentState:
@@ -87,6 +96,9 @@ class SessionStore:
                 or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3))
                for m in state.messages):
             raise ValueError("无效的审批参数契约。")
+        if any("workspace_files" in m and (m["role"] != "user" or m["workspace_files"] is not True)
+               for m in state.messages):
+            raise ValueError("工作区文件引用标记只能位于用户消息中且必须为 true。")
         initial_task = next(
             (m.get("content") for m in state.messages if m.get("role") == "user"), None,
         )
@@ -151,6 +163,7 @@ class SessionStore:
                 if old.stop_reason == "steered"
                 else old.next_turn(added[0]["content"])
             )
+            expected.messages[-1] = SessionStore._logged_user_message(added[0]["content"], added[0])
             if new != expected:
                 raise ValueError("追加用户消息时状态转换无效。")
         elif (
@@ -252,7 +265,7 @@ class SessionStore:
             raise ValueError("会话工作区必须是绝对路径。")
 
         state = AgentState(
-            messages=[{"role": "user", "content": header["task"]}], session_id=session_id,
+            messages=[self._logged_user_message(header["task"], header)], session_id=session_id,
         )
         pending = None
         return self._apply_records(session_id, (state, valid_end, header, pending), lines)
@@ -354,15 +367,20 @@ class SessionStore:
                     or state.messages[-1].get("role") != "user"
                 ):
                     raise ValueError("分支待编辑记录必须位于未执行的用户消息之后。")
-                header["draft_prompt"] = display_text(state.messages[-1]["content"])
-            elif set(record) == {"fork_prompt"}:
+                header["draft_prompt"] = display_user_message(state.messages[-1])
+            elif set(record) in ({"fork_prompt"}, {"fork_prompt", "workspace_files"}):
                 prompt = record["fork_prompt"]
                 if "draft_prompt" not in header or not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("分支提交记录无效。")
                 state = deepcopy(state)
-                state.messages[-1] = {"role": "user", "content": prompt}
-                task = next(m["content"] for m in state.messages if m["role"] == "user")
+                state.messages[-1] = self._logged_user_message(prompt, record)
+                first = next(m for m in state.messages if m["role"] == "user")
+                task = first["content"]
                 header["task"] = task
+                if first.get("workspace_files"):
+                    header["workspace_files"] = True
+                else:
+                    header.pop("workspace_files", None)
                 header.pop("draft_prompt")
                 self._state(asdict(state), task, session_id)
             elif set(record) == {"branch_summary_source"}:
@@ -392,12 +410,14 @@ class SessionStore:
                 raise ValueError("无效的会话记录。")
         return state, valid_end, header, pending
 
-    def new_session(self, task: str, *, workspace: str | Path | None = None) -> str:
+    def new_session(self, task: str, *, workspace: str | Path | None = None, workspace_files: bool = False) -> str:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         self.root.mkdir(parents=True, exist_ok=True)
         session_id = uuid4().hex
         header = {"version": 2, "session_id": session_id, "task": task}
+        if workspace_files:
+            header["workspace_files"] = True
         if workspace is not None:
             header["workspace"] = str(Path(workspace).resolve())
         data = (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8")
@@ -475,10 +495,10 @@ class SessionStore:
             finished = next_finished
             if not finished:
                 continue
-            task = next(m["content"] for m in reversed(messages[:length]) if m["role"] == "user")
+            task = next(m for m in reversed(messages[:length]) if m["role"] == "user")
             turns[number] = {
                 "turn": number, "step": step, "record_index": index,
-                "task": " ".join(display_text(task).split())[:120],
+                "task": " ".join(display_user_message(task).split())[:120],
             }
         return list(turns.values())
 
@@ -489,7 +509,9 @@ class SessionStore:
 
     @staticmethod
     def _user_points(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        points = [{"message": 1, "text": records[0]["task"], "display": display_text(records[0]["task"]),
+        header = records[0]
+        points = [{"message": 1, "text": header["task"],
+                   "display": display_text(header["task"], workspace_files=header.get("workspace_files") is True),
                    "record_index": 0}]
         for index, record, start, end in SessionStore._record_spans(records):
             if "state" in record:
@@ -498,10 +520,12 @@ class SessionStore:
                 for position, message in enumerate(added, start=start + 1):
                     if message["role"] == "user":
                         content = message["content"]
-                        points.append({"message": position, "text": content, "display": display_text(content),
+                        points.append({"message": position, "text": content, "display": display_user_message(message),
                                        "record_index": index})
             elif "fork_prompt" in record:
-                points[-1].update(text=record["fork_prompt"], display=record["fork_prompt"], record_index=index)
+                content = record["fork_prompt"]
+                points[-1].update(text=content, record_index=index,
+                                  display=display_text(content, workspace_files=record.get("workspace_files") is True))
         return points
 
     def user_history(self, session_id: str) -> list[dict[str, Any]]:
@@ -537,7 +561,7 @@ class SessionStore:
             if "navigation" in record:
                 reason = "steered"
         return [{"node": i, "role": m["role"],
-                 "text": display_text(m.get("content") or "") if m["role"] == "user"
+                 "text": display_user_message(m) if m["role"] == "user"
                          else m.get("content") or json.dumps(m.get("tool_calls", []), ensure_ascii=False),
                  "mode": "edit" if i in users else "continue" if i in boundaries else "blocked",
                  "record_index": users.get(i, boundaries.get(i))}
@@ -554,14 +578,17 @@ class SessionStore:
     def draft_prompt(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("draft_prompt")
 
-    def submit_draft(self, session_id: str, prompt: str) -> AgentState:
+    def submit_draft(self, session_id: str, prompt: str, *, workspace_files: bool = False) -> AgentState:
         """调用方持有会话锁；编辑只替换尚未执行的分支原文。"""
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("prompt 必须是非空字符串。")
         _, valid_end, header, _ = self._read(session_id)
         if "draft_prompt" not in header:
             raise ValueError("当前会话没有待提交的分支原文。")
-        self._append_record(session_id, valid_end, {"fork_prompt": prompt})
+        record = {"fork_prompt": prompt}
+        if workspace_files:
+            record["workspace_files"] = True
+        self._append_record(session_id, valid_end, record)
         return self.load(session_id)
 
     @staticmethod

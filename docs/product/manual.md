@@ -107,8 +107,8 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 | --- | --- |
 | Enter | 有补全菜单时确认选中项（未选中时取首项）；菜单关闭后提交当前输入 |
 | Ctrl+J | 在输入区换行 |
-| 上/下键 | 菜单打开时选择命令；否则沿用输入历史和多行光标操作 |
-| Tab | 填入当前候选；无菜单时请求命令补全 |
+| 上/下键 | 菜单打开时选择候选；否则沿用输入历史和多行光标操作 |
+| Tab | 填入当前候选；无菜单时请求补全 |
 | Esc | 关闭补全菜单，保留原输入 |
 | 空闲时 Ctrl+C | 清除当前输入 |
 | 运行时 Ctrl+C | 停止当前任务，等待模型流、子进程和写入清理后返回输入 |
@@ -116,7 +116,13 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 
 连续 Ctrl+C 不会跳过清理过程。一次中止后是否可继续原会话，取决于保存状态；参见 [停止状态与排障](#10-停止状态与排障)。
 
-输入 `/` 自动列出现有命令及说明，`/mo` 等前缀筛选；仅单行命令名且光标在末尾时触发。普通文本、多行或参数区不弹菜单，运行中只列 `/steer`、`/follow`、`/pending`、`/exit`。精确命令名不重复提供自身候选。
+输入 `/` 自动列出现有命令及说明，`/mo` 等前缀筛选；仅单行命令名且光标在末尾时触发命令补全，运行中只列 `/steer`、`/follow`、`/pending`、`/exit`。精确命令名不重复提供自身候选。
+
+在 chat 消息里输入独立的 `@` 和路径前缀可补全当前工作区路径。选中目录后可以继续补全下一段，选中文件后回到输入区继续编辑。相对路径、中文和多条引用可以混用，例如 `比较 @src/config.py 和 @"文档/部署 说明.txt"`。带空格和无扩展名的裸文件名用双引号，例如 `@"README"`。未加引号的路径写到空白为止，路径中需包含点号、目录分隔符或盘符前缀。邮箱、普通 `@` 和独立 `@同事` 保持原文。若路径形状的普通文本需要避免解析，可以写 `@@`，两个字符都会保留。
+
+提交时读取工作区内的普通 UTF-8 文本文件（允许 BOM），同一真实路径每条消息只读一次。正文与每个文件的标记合计上限为 50 KiB，并计入现有上下文预算。路径须相对于当前会话的工作区，指向区外的链接会被拒绝。引用缺失、无法读取、格式无效或超限时会提示原因并保留原输入。引用可以与显式技能、运行中的方向调整和后续任务一起使用，排队消息在实际消费时才读取，失败项可用 `/take` 取回修正。
+
+正文快照进入本轮模型请求，并随该条消息保存在会话和 JSONL 导出中。输入历史、消息历史和 HTML 导出显示原输入。恢复会话沿用保存的快照，历史消息分支取回原输入供编辑，显式重新提交时才按当时的磁盘内容读取。引用入口用于 chat 的工作区文本。
 
 支持 ANSI 的终端中，正文实际渲染 Markdown：标题、强调、段落、列表、引用、表格、链接与高亮代码块。接口实际返回的 thinking 使用独立弱化斜体区域。chat 的消息区在同一区域流式更新并定稿，与输入/菜单/底栏共用刷新；PageUp/PageDown 浏览当前轮消息。工具采用独立背景块，运行中、完成、失败同时用背景和文字说明状态。终端控制码转为可见转义。`run/resume --no-stream` 在终端渲染最终 Markdown；重定向输出保留文本，NO_COLOR 保留无色显示，非 ANSI 环境沿文本回退。未完成输出仍有提示；显示样式不修改会话保存的 Markdown 源文。
 
@@ -318,7 +324,7 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | 命令 | 用途 | 常用参数 |
 | --- | --- | --- |
 | `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
-| `run "任务"` | 单次任务，适合脚本调用 | `--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools`、`--temporary` |
+| `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools`、`--temporary` |
 | `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
@@ -335,13 +341,34 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 
 普通列表、查看、命名、历史、树、分叉、导入和导出可离线使用；`fork --summary`、compact 和任务运行需要有效模型配置。chat 本身要求交互式终端及 API 配置，脚本使用 run 或 resume。
 
-run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存储或恢复错误返回 2。不要只凭退出 0 判断代码测试通过。
+run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存储或恢复错误返回 2。run 的输入错误也返回 2。不要只凭退出 0 判断代码测试通过。
 
 | 命令 | 成功（0） | 未完成（1） | 错误（2） |
 | --- | --- | --- | --- |
 | `approval` | 成功查看请求，或审批决定后任务正常结束 | 取消后仍暂停，或批准、拒绝后任务未完成。stderr 给出提示，stdout 保留决定后的状态字段 | 配置、参数、审批校验或存储错误 |
 | `fork --summary` | 创建分支并保存摘要 | 已创建分支，摘要未完成。stdout 先给出新分支 ID，再显示原因 | 配置、分叉参数、会话校验或存储错误 |
 | `compact` | 保存压缩摘要 | 摘要未完成（含摘要请求超过输入预算），stdout 显示原因 | 配置、参数、会话校验或存储错误，例如没有新增的可压缩历史 |
+
+#### 为 run 提供任务
+
+一次只指定一种来源：位置参数 `TASK`、`--file PATH` 或 `--stdin`。指定 `TASK` 或 `--file` 时，run 不读取 stdin。省略这三种来源时，run 自动读取已重定向的 stdin。隐式和显式 stdin 都读到 EOF，连接交互终端时直接报错。文件路径相对于启动目录解析，`--workspace` 指定工具工作区。
+
+文件和 stdin 必须使用 UTF-8，允许开头带 UTF-8 BOM。正文的中文、换行和首尾空白会保留。来源冲突、文件缺失或不可读、stdin 读取失败、UTF-8 解码失败、空任务或全空白任务会在启动 App 前写入 stderr。各输入方式共用原有 stdout 文本格式，可继续用 `--no-stream` 获取结束时的输出。
+
+PowerShell 读取文件或传入文本时，可使用以下命令。Windows PowerShell 5.1 默认通过 ASCII 向外部程序发送管道文本，示例为当前终端设置 UTF-8。
+
+```powershell
+uv run li-agent run --file ".\任务 说明.txt"
+$OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+"检查 README`n列出运行步骤" | uv run li-agent run --stdin
+```
+
+以下用法可在 Bash 和 PowerShell 中使用。第二条通过 Python 直接把文件字节送入 stdin，可保留原始换行和空白并传回退出码。
+
+```text
+uv run li-agent run --file "task.txt"
+uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'coding_agent', 'run'], input=Path('task.txt').read_bytes()).returncode)"
+```
 
 ### 9.2 chat 命令
 

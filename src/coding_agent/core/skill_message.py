@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from html import unescape
 
+from .file_references import without_workspace_files
+
 _HEADER = re.compile(
     r'^<skill name="([^"]*)" location="([^"]*)" source="([^"]*)" sha256="([0-9a-f]{64})">\n'
     r"相对资源路径基准：([^\n]*)\n"
@@ -27,10 +29,12 @@ class SkillExpansion:
     arguments: str
 
 
-def parse_skill_message(content) -> SkillExpansion | None:
+def parse_skill_message(content, *, workspace_files=False) -> SkillExpansion | None:
     """解析显式调用保存的展开消息；不是该格式时返回 None。"""
     if not isinstance(content, str):
         return None
+    if workspace_files:
+        content = without_workspace_files(content)
     match = _HEADER.match(content)
     if match is None:
         return None
@@ -57,10 +61,16 @@ def parse_skill_message(content) -> SkillExpansion | None:
     )
 
 
-def display_text(content) -> str:
-    """普通显示与编辑使用原始输入；非技能消息保持原样。"""
+def display_text(content, *, workspace_files=False) -> str:
+    """普通显示与编辑使用原始输入。"""
+    if workspace_files and isinstance(content, str):
+        content = without_workspace_files(content)
     expansion = parse_skill_message(content)
     return expansion.original_input if expansion is not None else content
+
+
+def display_user_message(message) -> str:
+    return display_text(message["content"], workspace_files=message.get("workspace_files") is True)
 
 
 def display_meta(expansion: SkillExpansion) -> str:

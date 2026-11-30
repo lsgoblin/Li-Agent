@@ -28,11 +28,13 @@ class MemorySessionStore(SessionStore):
             self._logs[session_id] = records
             self._times[session_id] = time_ns()
 
-    def new_session(self, task, *, workspace=None):
+    def new_session(self, task, *, workspace=None, workspace_files=False):
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         session_id = uuid4().hex
         header = {"version": 2, "session_id": session_id, "task": task}
+        if workspace_files:
+            header["workspace_files"] = True
         if workspace is not None:
             header["workspace"] = str(Path(workspace).resolve())
         self._publish(session_id, (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8"))

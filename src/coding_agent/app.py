@@ -19,11 +19,12 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
 from .config import Config
-from .core.context import CompactPolicy, SummaryContext, summarize, estimate_prompt_tokens, shorten_latest_tool_results
+from .core.context import CompactPolicy, SummaryContext, summarize, estimate_prompt_tokens, shorten_latest_tool_results, request_view
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
 from .core.skills import discover_skills, expand_skill_input, format_diagnostic
+from .core.file_references import FileReferenceError, attach_workspace_files
 from .core.session import SessionStore
 from .core.metrics import measured_stream
 from .core.tools import build_default_registry
@@ -259,6 +260,7 @@ async def decide_approval(
 async def run_task(
     task: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
+    workspace_references: bool = False,
 ) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
@@ -266,9 +268,10 @@ async def run_task(
         raise ValueError("工作区不存在或不是目录。")
     config = replace(config, workspace=str(workspace))
     catalog = await _disk(discover_skills, config)
-    task = await _skill_input(task, config, catalog)
+    task, workspace_files = await _expand_user_input(task, config, catalog, workspace_references=workspace_references)
     store = store or SessionStore(config.session_dir)
-    session_id = await _disk(store.new_session, task, workspace=workspace)
+    metadata = {"workspace_files": True} if workspace_files else {}
+    session_id = await _disk(store.new_session, task, workspace=workspace, **metadata)
     with store.claim(session_id):
         initial = await _disk(store.load, session_id)
         options = {"has_steering": has_steering} if has_steering is not None else {}
@@ -276,19 +279,25 @@ async def run_task(
                               on_event=on_event, skill_catalog=catalog, **options)
 
 
-async def _skill_input(raw, config, catalog, history=()):
+async def _expand_user_input(raw, config, catalog, history=(), *, workspace_references=False, branch_info=None):
     expanded = await _disk(expand_skill_input, raw, catalog)
-    if expanded != raw:
+    with_files = await _disk(attach_workspace_files, raw, expanded, config.workspace) if workspace_references else expanded
+    workspace_files = with_files != expanded
+    if with_files != raw:
         tools = build_default_registry(config.workspace, bash_path=_shell_path(config),
             bash_options=config.bash_options, discovery_tools=config.discovery_tools, skill_catalog=catalog)
         system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
                                _shell_path(config), config.input_token_budget, catalog)
         first = next((m for m in history if m["role"] == "user"), None)
-        fixed = [{"role": "system", "content": system}, *([first] if first else []),
-                 {"role": "user", "content": expanded}]
-        if estimate_prompt_tokens(fixed, tools=tools.schemas()) > config.input_token_budget:
+        fixed = [m for m in history if m is first or m["role"] == "system"]
+        fixed.append({"role": "user", "content": with_files})
+        branches = (await _disk(branch_info))["summaries"] if workspace_files and branch_info is not None else ()
+        view = request_view(fixed, system_prompt=system, branch_summaries=branches)
+        if estimate_prompt_tokens(view, tools=tools.schemas()) > config.input_token_budget:
+            if workspace_files:
+                raise FileReferenceError("含文件引用的输入超过上下文预算；原始输入未提交，请减少引用内容。")
             raise ValueError("技能展开及目录超过输入预算；原始输入未提交，请缩小技能或增加预算。")
-    return expanded
+    return with_files, workspace_files
 
 
 async def resume_task(
@@ -323,6 +332,7 @@ async def submit_turn(
     session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     steering: bool = False, on_user_saved: Callable[[], None] | None = None,
+    workspace_references: bool = False,
 ) -> AgentState:
     """保存正常追问或待编辑分支的原文修改后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -334,17 +344,23 @@ async def submit_turn(
         config = replace(config, workspace=workspace)
         catalog = await _disk(discover_skills, config)
         draft = await _disk(store.draft_prompt, session_id) is not None
-        prompt = await _skill_input(prompt, config, catalog, initial.messages[:-1] if draft else initial.messages)
+        history = initial.messages[:-1] if draft else initial.messages
+        prompt, workspace_files = await _expand_user_input(
+            prompt, config, catalog, history, workspace_references=workspace_references,
+            branch_info=partial(store.branch_info, session_id),
+        )
+        metadata = {"workspace_files": True} if workspace_files else {}
         if draft:
             if steering or not isinstance(prompt, str) or not prompt.strip():
                 raise ValueError("分支原文需要非空的普通提交。")
-            initial = replace(initial, messages=[*initial.messages[:-1], {"role": "user", "content": prompt}])
+            initial = replace(initial, messages=[*history, {"role": "user", "content": prompt, **metadata}])
         else:
             navigation = await _disk(store.navigation_pending, session_id)
             initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
+            initial.messages[-1].update(metadata)
         try:
             if draft:
-                await _disk(store.submit_draft, session_id, prompt)
+                await _disk(store.submit_draft, session_id, prompt, **metadata)
             else:
                 await _disk(store.append_step, session_id, initial)
         except BaseException:

@@ -1,5 +1,7 @@
 """验证迁移后的 run 子命令、参数传递和退出码。"""
 
+from types import SimpleNamespace
+
 import pytest
 from typer.testing import CliRunner
 
@@ -28,10 +30,85 @@ def test_run_command_passes_workspace_and_reports_result(
         )
 
     monkeypatch.setattr(cli, "run_task", fake_run_task)
-    result = runner.invoke(cli.app, ["run", "修复测试", "--workspace", "repo", *stream_option])
+    monkeypatch.setattr(cli, "sys", SimpleNamespace())
+    result = runner.invoke(
+        cli.app, ["run", "修复测试", "--workspace", "repo", *stream_option], input=b"\xff"
+    )
     assert result.exit_code == exit_code
     assert "stop_reason=test steps=2" in result.output
     assert "tokens in=10 out=5" in result.output
+
+
+@pytest.mark.parametrize("args", [["--file", "任务 说明.txt"], ["--stdin"], []])
+def test_run_command_preserves_utf8_input(monkeypatch, tmp_path, args):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENT_API_KEY", "test-key")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
+    task = " \t检查文件\r\n第二行\n结尾  \n"
+    encoded = task.encode("utf-8-sig")
+    (tmp_path / "任务 说明.txt").write_bytes(encoded)
+
+    async def fake_run_task(received, config, *, on_event):
+        assert received == task
+        assert config.workspace == "repo"
+        return AgentState(finished=True, stop_reason="done", step=1)
+
+    monkeypatch.setattr(cli, "run_task", fake_run_task)
+    if "--file" in args:
+        # Neither probing nor reading stdin is needed when the file was selected.
+        monkeypatch.setattr(cli, "sys", SimpleNamespace())
+    result = runner.invoke(cli.app, ["run", *args, "-w", "repo", "--no-stream"], input=encoded)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "stop_reason=done steps=1" in result.stdout
+    assert not result.stderr
+
+
+@pytest.mark.parametrize(
+    "args,data,message",
+    [
+        (["任务", "--file", "missing.txt"], None, "只能选择一种"),
+        (["任务", "--stdin"], b"text", "只能选择一种"),
+        (["--file", "missing.txt", "--stdin"], b"text", "只能选择一种"),
+        (["--file", "missing.txt"], None, "无法读取任务文件"),
+        (["--file", "."], None, "无法读取任务文件"),
+        (["--file", "bad.txt"], None, "任务文件包含无效的 UTF-8"),
+        (["--file", "empty.txt"], None, "任务文件为空或仅含空白"),
+        ([""], b"ignored", "TASK为空或仅含空白"),
+        (["--stdin"], b"\xff", "stdin包含无效的 UTF-8"),
+        (["--stdin"], b" \t\r\n", "stdin为空或仅含空白"),
+        ([], b"", "stdin为空或仅含空白"),
+    ],
+)
+def test_run_command_rejects_invalid_input_before_loading_config(
+    monkeypatch, tmp_path, args, data, message
+):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bad.txt").write_bytes(b"\xff")
+    (tmp_path / "empty.txt").write_bytes(b"")
+    monkeypatch.setattr(cli.Config, "from_env", lambda: pytest.fail("输入错误时不应读取配置"))
+
+    result = runner.invoke(cli.app, ["run", *args], input=data)
+
+    assert result.exit_code == 2
+    assert message in result.stderr
+    assert not result.stdout
+
+
+@pytest.mark.parametrize(
+    "args,message",
+    [([], "缺少任务"), (["--stdin"], "--stdin 需要管道或重定向输入")],
+)
+def test_run_command_does_not_read_from_tty(monkeypatch, args, message):
+    stdin = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(stdin=stdin))
+    monkeypatch.setattr(cli.Config, "from_env", lambda: pytest.fail("输入错误时不应读取配置"))
+
+    result = runner.invoke(cli.app, ["run", *args])
+
+    assert result.exit_code == 2
+    assert message in result.stderr
+    assert not result.stdout
 
 
 def test_run_command_executes_real_task(api_config, tmp_path) -> None:
