@@ -14,7 +14,7 @@ from pathlib import Path
 import typer
 
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
-from coding_agent.config import Config
+from coding_agent.config import Config, StartupEnv
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
@@ -68,7 +68,7 @@ def run_command(
     task: str | None = typer.Argument(None, help="要 agent 完成的任务"),
     task_file: Path | None = typer.Option(None, "--file", help="从 UTF-8 文本文件读取任务"),
     stdin: bool = typer.Option(False, "--stdin", help="显式从管道或重定向读取 UTF-8 任务"),
-    workspace: str = typer.Option(".", "--workspace", "-w", help="agent 的工作目录"),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="agent 的工作目录"),
     max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
@@ -88,14 +88,8 @@ def run_command(
 
     renderer = None
     try:
-        config = Config.from_env()
+        config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        if workspace != ".":
-            config = replace(config, workspace=workspace)
-        if max_steps is not None:
-            config = replace(config, max_steps=max_steps)
-        if sessions_dir is not None:
-            config = replace(config, session_dir=sessions_dir)
         renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
         options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
         state = asyncio.run(run_task(task, config, on_event=_skill_events(renderer), **options))
@@ -103,7 +97,7 @@ def run_command(
         render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
+        render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc
     finally:
         if renderer is not None:
@@ -132,17 +126,14 @@ def resume_command(
     """使用会话保存的任务和工作区继续执行。"""
     renderer = None
     try:
-        config = Config.from_env()
+        config = Config.from_env(session_dir=sessions_dir, max_steps=max_steps,
+                                 session_scope=_session_scope(session_id, resume=True))
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        if max_steps is not None:
-            config = replace(config, max_steps=max_steps)
-        if sessions_dir is not None:
-            config = replace(config, session_dir=sessions_dir)
         renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
         options = {"recover_context": True} if recover_context else {}
         state = asyncio.run(resume_task(session_id, config, on_event=_skill_events(renderer), **options))
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
+        render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc
     finally:
         if renderer is not None:
@@ -174,20 +165,37 @@ def chat_command(
     try:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise ValueError("chat 需要交互式终端；脚本请使用 run 或 resume。")
-        config = Config.from_env()
-        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        config = replace(config, **{
-            name: value for name, value in (
-                ("workspace", workspace), ("session_dir", sessions_dir), ("max_steps", max_steps),
-            ) if value is not None
-        })
+        env = StartupEnv()
+
+        def configure(selected: str | None, store: SessionStore | None = None) -> Config:
+            config = Config.from_env(
+                workspace=workspace, session_dir=sessions_dir, max_steps=max_steps, env=env,
+                session_scope=_session_scope(selected, store=store) if selected is not None else None,
+            )
+            return _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+
+        config = configure(session_id)
         asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools,
-                         continue_recent=continue_recent, temporary=temporary))
+                         continue_recent=continue_recent, temporary=temporary, configure=configure))
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
+        render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc
+
+
+def _session_scope(session_id: str, *, store: SessionStore | None = None, resume: bool = False):
+    def lookup(directory: str) -> tuple[str | None, int | None]:
+        try:
+            sessions = store if store is not None else SessionStore(directory)
+            workspace = sessions.workspace(session_id)
+            # 应用层在会话锁内再次决定选模恢复的上限。
+            request = sessions.last_request(session_id) if resume and sessions.selected_model(session_id) else None
+            return workspace, request["max_steps"] if request else None
+        except FileNotFoundError:
+            # 没有项目可加载，由命令沿用自己的参数校验与会话错误。
+            return None, None
+    return lookup
 
 
 def _skill_options(config, paths, disabled, commands, trusted):
@@ -325,14 +333,18 @@ def approval_command(
     try:
         if (decision is None) != (token is None) or decision not in (None, "approve", "reject", "cancel"):
             raise ValueError("决定必须为 approve/reject/cancel，并同时提供 --token。")
-        config = Config.from_env()
-        if sessions_dir is not None:
-            config = replace(config, session_dir=sessions_dir)
+        env = StartupEnv()
+        config = Config.for_approval(env, sessions_dir)
         details = asyncio.run(approval_details(session_id, config))
         render_approval(details, config)
         if decision is None:
             return
-        renderer = StreamRenderer(config.model)
+        if decision != "cancel":
+            config = Config.from_env(
+                session_dir=config.session_dir, env=env,
+                session_scope=lambda _: (details["workspace"], details["max_steps"]),
+            )
+        renderer = StreamRenderer(config.model if isinstance(config, Config) else "审批")
         state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
         renderer.finish(state)
     except (RuntimeError, ValueError, OSError) as exc:
@@ -357,8 +369,11 @@ def fork_command(
 ) -> None:
     """从已完成会话创建独立分支；--summary 显式请求模型生成摘要。"""
     try:
+        config = None
+        if summary:
+            config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id))
+            sessions_dir = config.session_dir
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        config = Config.from_env() if summary else None
         new_id = store.fork(session_id, turn=turn, message=message, summary=summary, node=node)
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
@@ -401,9 +416,7 @@ def compact_command(
 ) -> None:
     """主动生成历史摘要，需要模型 API。"""
     try:
-        config = Config.from_env()
-        if sessions_dir is not None:
-            config = replace(config, session_dir=sessions_dir)
+        config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id))
         state = asyncio.run(compact_session(session_id, config, focus=focus))
     except CompactSummaryBudgetError as exc:
         render_error(exc, redact_credentials=True)

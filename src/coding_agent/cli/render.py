@@ -15,7 +15,7 @@ from .transcript import Transcript
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
-from coding_agent.config import Config
+from coding_agent.config import ApprovalConfig, Config
 from coding_agent.core.export import redact
 from .status import metrics_text
 
@@ -63,7 +63,7 @@ def bash_output(meta, width, *, expanded=False):
     return output, "\n".join(warnings)
 
 
-def approval_text(request: dict, config: Config) -> str:
+def approval_text(request: dict, config: Config | ApprovalConfig) -> str:
     safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
     return ("待审批请求（仅此命令；不授权同批其他工具或后续命令）\n"
             + ("历史 token 仅供核对；请重新核对此处实际执行上下文，使用当前 approval_token。\n" if safe.get("legacy_review_required") else "")
@@ -72,7 +72,7 @@ def approval_text(request: dict, config: Config) -> str:
             + f"\napproval_token={safe['token']} call_id={safe['call']['id']}")
 
 
-def render_approval(request: dict, config: Config) -> None:
+def render_approval(request: dict, config: Config | ApprovalConfig) -> None:
     console.print(terminal_text(approval_text(request, config)), markup=False, highlight=False, emoji=False)
 
 
@@ -114,7 +114,7 @@ def render_diagnostics(
                      f"input_estimate={request['input_estimate']} input_budget={request['input_budget']} "
                      f"max_output_tokens={request['max_output_tokens']} max_steps={request['max_steps']} "
                      f"messages_sent={request['message_count']}")
-        lines.append("input_estimate 是当时发送视图（含工具与摘要）的粗估量，不是模型窗口；新消息或压缩后可能已变化。")
+        lines.append("input_estimate 是当时发送视图（含工具与摘要）的预算估算；新消息或压缩后会重新估算。")
     else:
         lines.append("最后主模型请求：unknown（旧日志未记录，或请求尚未形成完整快照）")
     if info["uncheckpointed_request"]:

@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from agent_ai.types import StreamEvent, Usage
 from coding_agent import app
 from coding_agent.cli import render
 from coding_agent.cli.main import app as cli_app
 from coding_agent.cli.render import render_diagnostics
 from coding_agent.config import Config
+from coding_agent.core.context import estimate_prompt_tokens
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 
@@ -198,6 +200,45 @@ async def test_failed_diagnostic_write_prevents_model_request(tmp_path, monkeypa
     monkeypatch.setattr(app, "stream_chat", forbidden_stream)
     state = await app.run_task("task", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path)), store=store)
     assert state.stop_reason == "model_error:OSError" and not requested
+
+
+async def test_main_budget_records_prefix_usage_and_reverts_after_missing_usage(tmp_path, monkeypatch):
+    config = Config(api_key="unused", base_url="http://127.0.0.1:1", model="first",
+                    workspace=str(tmp_path), use_summary=False, no_skills=True, max_steps=3)
+    store = SessionStore(tmp_path / "sessions")
+    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "empty-home")
+    (tmp_path / "note.txt").write_text("synthetic text", encoding="utf-8")
+    records, requests = [], []
+    record_request = store.record_request
+
+    def record(session_id, item):
+        records.append(item)
+        record_request(session_id, item)
+
+    async def stream(messages, schemas, **kwargs):
+        requests.append((deepcopy(messages), schemas))
+        if len(requests) == 1:
+            yield StreamEvent("usage", usage=Usage(500, 2, 300))
+        if len(requests) <= 2:
+            yield StreamEvent("tool_call", tool_call_id=f"read_{len(requests)}", tool_name="read",
+                              tool_args_raw='{"path":"note.txt"}')
+            yield StreamEvent("done", finish_reason="tool_calls")
+        else:
+            yield StreamEvent("text_delta", text="OK")
+            yield StreamEvent("done", finish_reason="stop")
+
+    monkeypatch.setattr(store, "record_request", record)
+    monkeypatch.setattr(app, "stream_chat", stream)
+    state = await app.run_task("read note", config, store=store)
+    assert state.finished and state.tokens_in == 500
+    next_config = replace(config, model="second", base_url="http://127.0.0.1:2")
+    continued = await app.submit_turn(state.session_id, "continue", next_config, store=store)
+    assert continued.finished and continued.tokens_in == 500
+    estimates = [estimate_prompt_tokens(view, tools=tools) for view, tools in requests]
+    assert [item["input_estimate"] for item in records] == [
+        estimates[0], 500 + estimates[1] - estimates[0], estimates[2], estimates[3],
+    ]
+    assert [item["model"] for item in records] == ["first"] * 3 + ["second"]
 
 
 async def test_live_diagnostics_match_real_model_and_saved_context(api_config, tmp_path):

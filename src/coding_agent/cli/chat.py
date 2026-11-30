@@ -4,7 +4,7 @@ import asyncio
 import signal
 import re
 from dataclasses import replace
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -214,6 +214,7 @@ async def chat(
     config: Config, *, session_id: str | None = None, verbose_tools: bool = False,
     continue_recent: bool = False,
     temporary: bool = False,
+    configure: Callable[[str | None, SessionStore], Config] | None = None,
 ) -> None:
     if temporary and (session_id is not None or continue_recent):
         raise ValueError("--temporary 需要新建临时会话。")
@@ -234,6 +235,12 @@ async def chat(
     shown_approval: tuple[str, str] | None = None
     status = ChatStatus(config)
     skills = SkillCache(config)
+
+    async def select_config(selected: str | None) -> None:
+        nonlocal config
+        if configure is not None:
+            updated = await run_disk(configure, selected, store)
+            config = replace(updated, model=config.model, fallback_models=config.fallback_models)
 
     def skill_workspace() -> str:
         return (store.workspace(session_id) if session_id is not None else None) or config.workspace
@@ -516,6 +523,7 @@ async def chat(
                         await run_interruptibly(summarize_branch(session_id, config, store=store))
                     render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/new":
+                    await select_config(None)
                     session_id = None
                     prompt = new_prompt()
                     bind_status()
@@ -557,6 +565,7 @@ async def chat(
                             raise ValueError("当前工作区暂无会话。")
                         selected = entries[0]["session_id"]
                     check_open(store, selected)
+                    await select_config(selected)
                     session_id = selected
                     prompt = new_prompt()
                     bind_status()

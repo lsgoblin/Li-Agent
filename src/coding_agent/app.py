@@ -19,13 +19,14 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
 from .config import Config
-from .core.context import CompactPolicy, SummaryContext, summarize, estimate_prompt_tokens, shorten_latest_tool_results, request_view
+from .core.context import CompactPolicy, SummaryContext, summarize, should_compact, shorten_latest_tool_results, request_view
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
 from .core.skills import discover_skills, expand_skill_input, format_diagnostic
 from .core.file_references import FileReferenceError, attach_workspace_files
 from .core.session import SessionStore
+from .config import ApprovalConfig
 from .core.metrics import measured_stream
 from .core.tools import build_default_registry
 from .core.tools.bash import execute as execute_bash, resolve_bash
@@ -83,26 +84,32 @@ async def _execute(
     )
     rule_files: tuple[str, ...] = ()
     recovered_results: dict[int, dict] = {}
+    input_estimate = 0
 
     async def prepare_messages(messages, schemas):
-        nonlocal rule_files
+        nonlocal rule_files, input_estimate
         if not context.system_prompt:
             context.system_prompt, rule_files = await _disk(
                 build_system_prompt, Path(config.workspace), tools.names(),
                 _shell_path(config), config.input_token_budget,
                 skill_catalog,
             )
+        view = None
         if not recovered_results:
             try:
-                return await context(messages, schemas)
+                view = await context(messages, schemas)
             except OverflowError:
                 if not recover_context or len(messages) != len(initial.messages):
                     raise
                 recovered_results.update(shorten_latest_tool_results(messages))
                 if not recovered_results:
                     raise
-        view = [recovered_results.get(i, message) for i, message in enumerate(messages)]
-        return await context(view, schemas)
+        if view is None:
+            view = await context(
+                [recovered_results.get(i, message) for i, message in enumerate(messages)], schemas,
+            )
+        input_estimate = context.main_policy.estimate(view, schemas)
+        return view
 
     started = monotonic()
 
@@ -139,17 +146,29 @@ async def _execute(
     async def task_stream(messages, schemas):
         await _disk(store.record_request, initial.session_id, {
             "step": request_step, "model": redact(config.model, (config.api_key,)),
-            "input_estimate": estimate_prompt_tokens(messages, tools=schemas),
+            "input_estimate": input_estimate,
             "input_budget": config.input_token_budget, "max_output_tokens": config.max_output_tokens,
             "max_steps": config.max_steps, "message_count": len(messages),
         })
         response = measured_stream(raw_stream, messages, schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")
+        prompt_tokens = None
+        usage_events = 0
+        finish_reason = None
         try:
             async for event in response:
+                if event.kind == "usage":
+                    usage_events += 1
+                    if event.usage is not None:
+                        prompt_tokens = event.usage.prompt_tokens
+                elif event.kind == "done":
+                    finish_reason = event.finish_reason
                 yield event
         finally:
             await response.aclose()
+        if usage_events != 1 or finish_reason not in ("stop", "tool_calls"):
+            prompt_tokens = None
+        context.observe_request(messages, schemas, prompt_tokens)
 
     options = {"has_steering": has_steering} if has_steering is not None else {}
     state = await run(
@@ -181,7 +200,7 @@ async def _approval_plan(store, session_id, shell, config):
     return request, context, binding
 
 
-async def approval_details(session_id: str, config: Config, *, store: SessionStore | None = None) -> dict:
+async def approval_details(session_id: str, config: Config | ApprovalConfig, *, store: SessionStore | None = None) -> dict:
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
         shell = str(await _disk(resolve_bash, _shell_path(config)))
@@ -199,10 +218,12 @@ async def approval_details(session_id: str, config: Config, *, store: SessionSto
 
 
 async def decide_approval(
-    session_id: str, token: str, choice: str, config: Config, *, store: SessionStore | None = None,
+    session_id: str, token: str, choice: str, config: Config | ApprovalConfig, *, store: SessionStore | None = None,
     on_event: EventHook | None = None,
 ) -> AgentState:
     """只由显式用户入口调用；不放宽普通 resume，也不恢复未决工具。"""
+    if choice != "cancel" and isinstance(config, ApprovalConfig):
+        raise ValueError("继续执行需要完整运行配置。")
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
         shell = str(await _disk(resolve_bash, _shell_path(config)))
@@ -293,7 +314,7 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
         fixed.append({"role": "user", "content": with_files})
         branches = (await _disk(branch_info))["summaries"] if workspace_files and branch_info is not None else ()
         view = request_view(fixed, system_prompt=system, branch_summaries=branches)
-        if estimate_prompt_tokens(view, tools=tools.schemas()) > config.input_token_budget:
+        if should_compact(view, CompactPolicy(config.input_token_budget), tools=tools.schemas()):
             if workspace_files:
                 raise FileReferenceError("含文件引用的输入超过上下文预算；原始输入未提交，请减少引用内容。")
             raise ValueError("技能展开及目录超过输入预算；原始输入未提交，请缩小技能或增加预算。")

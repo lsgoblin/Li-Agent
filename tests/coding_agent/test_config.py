@@ -1,8 +1,20 @@
 """配置只由编程助手应用读取。"""
 
-import pytest
+import json
+import os
+import subprocess
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
-from coding_agent.config import Config
+import pytest
+from typer.testing import CliRunner
+
+from agent_core.state import AgentState
+from coding_agent.cli import chat as chat_cli, main as cli
+from coding_agent.config import Config, StartupEnv
+from coding_agent.core.session import SessionStore
+from coding_agent.core.skill_settings import resolve_skill_settings
 
 
 def test_config_explicit_connection_and_runtime_defaults() -> None:
@@ -118,3 +130,247 @@ def test_config_rejects_invalid_summary_switch(monkeypatch, tmp_path):
         Config.from_env()
     with pytest.raises(ValueError, match="use_summary"):
         Config(base_url="http://127.0.0.1:1", model="test-model", api_key="test-key", use_summary=1)
+
+
+@pytest.fixture
+def settings_environment(monkeypatch, tmp_path):
+    home, launch, a, b = (tmp_path / name for name in ("home", "launch", "a", "b"))
+    for directory in (home, launch, a, b):
+        directory.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.chdir(launch)
+    for key in tuple(os.environ):
+        if key.startswith("AGENT_"):
+            monkeypatch.delenv(key)
+    for key, value in (
+        ("AGENT_API_KEY", "synthetic-key"),
+        ("AGENT_BASE_URL", "http://127.0.0.1:1"),
+        ("AGENT_MODEL", "synthetic-model"),
+    ):
+        monkeypatch.setenv(key, value)
+    return home, launch, a, b
+
+
+def settings(root, **runtime):
+    path = root / ".coding-agent/settings.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps({"runtime": runtime}), encoding="utf-8")
+    return path
+
+
+def test_file_precedence_preserves_false_zero_and_workspace_scope(settings_environment, monkeypatch):
+    home, launch, a, b = settings_environment
+    settings(home, maxSteps=12, useSummary=True, contextSafetyMargin=50)
+    settings(launch, maxSteps=98)
+    settings(a, maxSteps=8, useSummary=False, contextSafetyMargin=0)
+    settings(b, maxSteps=9)
+    (a / ".env").write_text("AGENT_MODEL=other-model", encoding="utf-8")
+    subdir = a / "subdir"
+    subdir.mkdir()
+    monkeypatch.setenv("AGENT_WORKSPACE", str(a))
+
+    chosen = Config.from_env()
+    assert (chosen.max_steps, chosen.use_summary, chosen.context_safety_margin) == (8, False, 0)
+    assert chosen.model == "synthetic-model"
+    chosen = Config.from_env(workspace=str(b))
+    assert (chosen.max_steps, chosen.use_summary, chosen.context_safety_margin) == (9, True, 50)
+    assert Config.from_env(workspace=str(subdir)).max_steps == 12
+    assert Config.from_env(workspace=".").max_steps == 98
+
+    # Register cleanup for .env side effects even when the names started absent.
+    for key in ("AGENT_USE_SUMMARY", "AGENT_CONTEXT_SAFETY_MARGIN", "NO_PROXY"):
+        monkeypatch.setenv(key, "")
+        monkeypatch.delenv(key)
+    (launch / ".env").write_text(
+        "AGENT_USE_SUMMARY=true\nAGENT_CONTEXT_SAFETY_MARGIN=100\nNO_PROXY=example.invalid\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "0")
+    chosen = Config.from_env(max_steps=4)
+    assert (chosen.max_steps, chosen.use_summary, chosen.context_safety_margin) == (4, True, 0)
+    assert os.environ["NO_PROXY"] == "example.invalid"
+
+
+def test_winning_value_and_combined_budget_errors_name_sources(settings_environment, monkeypatch):
+    home, launch, a, _ = settings_environment
+    settings(home, maxSteps="invalid")
+    project = settings(a, maxSteps=2, useSummary="synthetic-key", contextSafetyMargin=9000)
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(project) in str(error.value) and "runtime.useSummary" in str(error.value)
+    assert "synthetic-key" not in str(error.value)
+    monkeypatch.setenv("AGENT_USE_SUMMARY", "false")
+    assert Config.from_env(workspace=str(a)).max_steps == 2
+    assert Config.from_env(workspace=str(a), max_steps=3).max_steps == 3
+
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "12000")
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert all(label in str(error.value) for label in (
+        str(project), "runtime.contextSafetyMargin", "进程环境 [AGENT_CONTEXT_TOKEN_BUDGET]",
+        "默认值 [max_output_tokens]",
+    ))
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "")
+    monkeypatch.delenv("AGENT_CONTEXT_SAFETY_MARGIN")
+    (launch / ".env").write_text("AGENT_CONTEXT_SAFETY_MARGIN=synthetic-key", encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(launch / ".env") in str(error.value) and "AGENT_CONTEXT_SAFETY_MARGIN" in str(error.value)
+    assert "synthetic-key" not in str(error.value)
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "")
+    with pytest.raises(ValueError, match=r"进程环境 \[AGENT_CONTEXT_SAFETY_MARGIN\]"):
+        Config.from_env(workspace=str(a))
+
+
+@pytest.mark.parametrize(("content", "key"), [
+    ('{"runtime": [}', "JSON"),
+    ('{"runtime": null}', "runtime"),
+    ('{"runtime": {"apiKey": "synthetic-key"}}', "runtime.apiKey"),
+    ('{"runtime": {"maxSteps": true}}', "runtime.maxSteps"),
+    ('{"runtime": {"contextSafetyMargin": -1}}', "runtime.contextSafetyMargin"),
+])
+def test_settings_reject_invalid_files_and_forbidden_keys(settings_environment, content, key):
+    _, _, a, _ = settings_environment
+    path = settings(a)
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(path) in str(error.value) and key in str(error.value)
+    assert "synthetic-key" not in str(error.value)
+
+
+def test_run_and_resume_load_only_the_effective_project(settings_environment, monkeypatch):
+    _, launch, a, b = settings_environment
+    settings(launch, maxSteps=False)
+    settings(a, maxSteps=False)
+    settings(b, maxSteps=9, contextSafetyMargin=0)
+    monkeypatch.setenv("AGENT_WORKSPACE", str(a))
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "4001")
+    monkeypatch.setenv("AGENT_SESSION_DIR", " ")
+    runner = CliRunner()
+
+    # One-token input budget reaches the local guard before any model request.
+    result = runner.invoke(cli.app, ["run", "task", "-w", str(b), "--sessions-dir", "local", "--no-stream"])
+    store = SessionStore("local")
+    assert result.exit_code == 1 and "context_overflow" in result.output
+    [sid] = store.list_sessions()
+    assert store.workspace(sid) == str(b.resolve())
+    state = store.load(sid)
+    state.finished, state.stop_reason = True, "done"
+    state.messages.append({"role": "assistant", "content": "saved answer"})
+    store.append_step(sid, state)
+
+    args = ["resume", sid, "--sessions-dir", "local", "--no-stream"]
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 0 and "saved answer" in result.output
+    settings(b, maxSteps=False, contextSafetyMargin=0)
+    result = runner.invoke(cli.app, args)
+    assert result.exit_code == 2 and str(b) in result.output and "runtime.maxSteps" in result.output
+    assert runner.invoke(cli.app, [*args, "--max-steps", "3"]).exit_code == 0
+
+
+def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monkeypatch):
+    _, _, a, b = settings_environment
+    settings(a, maxSteps=8)
+    settings(b, maxSteps=9)
+    store = SessionStore("sessions")
+    sid = store.new_session("task", workspace=b)
+    state = AgentState(session_id=sid, step=1, finished=True, stop_reason="done",
+                       messages=[{"role": "user", "content": "task"}, {"role": "assistant", "content": "done"}])
+    store.append_step(sid, state)
+    seen = []
+    inputs = iter(["/new", "first", f"/open {sid}", "second", "/exit"])
+
+    class Prompt:
+        async def prompt_async(self):
+            return next(inputs)
+
+    async def run(task, config, **options):
+        seen.append((task, config.max_steps))
+        return state
+
+    async def submit(session_id, task, config, **options):
+        assert session_id == sid
+        return await run(task, config)
+
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    monkeypatch.setattr(chat_cli, "new_prompt", Prompt)
+    monkeypatch.setattr(chat_cli, "run_task", run)
+    monkeypatch.setattr(chat_cli, "submit_turn", submit)
+    result = CliRunner().invoke(cli.app, ["chat", "-w", str(a), "--session", sid, "--sessions-dir", "sessions"])
+    assert result.exit_code == 0, result.exception
+    assert seen == [("first", 8), ("second", 9)]
+
+
+def test_selected_model_resume_uses_saved_limit(settings_environment, monkeypatch):
+    _, _, a, b = settings_environment
+    settings(b, maxSteps=False)
+    monkeypatch.setenv("AGENT_WORKSPACE", str(a))
+    monkeypatch.setenv("AGENT_FALLBACK_MODELS", "alternate")
+    store = SessionStore("sessions")
+    sid = store.new_session("task", workspace=b)
+    store.record_request(sid, {"step": 1, "model": "synthetic-model", "input_estimate": 100,
+                               "input_budget": 32000, "max_output_tokens": 4000, "max_steps": 6, "message_count": 1})
+    state = AgentState(session_id=sid, step=1, finished=True, stop_reason="done",
+                       messages=[{"role": "user", "content": "task"}, {"role": "assistant", "content": "done"}])
+    store.append_step(sid, state)
+    with store.claim(sid):
+        store.select_model(sid, "alternate")
+    result = CliRunner().invoke(cli.app, ["resume", sid, "--sessions-dir", "sessions", "--no-stream"])
+    assert result.exit_code == 0, result.output
+    assert store.last_request(sid)["max_steps"] == 6
+
+
+def test_startup_env_tracks_dotenv_and_new_process_values(settings_environment, monkeypatch):
+    _, launch, a, b = settings_environment
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "")
+    monkeypatch.delenv("AGENT_MAX_OUTPUT_TOKENS")
+    (launch / ".env").write_text("AGENT_MAX_OUTPUT_TOKENS=9000\n", encoding="utf-8")
+    settings(b, contextSafetyMargin=32000)
+    env = StartupEnv()
+    assert Config.from_env(workspace=str(a), env=env).max_output_tokens == 9000
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(b), env=env)
+    assert f"{launch / '.env'} [AGENT_MAX_OUTPUT_TOKENS]" in str(error.value)
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "8500")
+    with pytest.raises(ValueError, match=r"进程环境 \[AGENT_MAX_OUTPUT_TOKENS\]"):
+        Config.from_env(workspace=str(b), env=env)
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "9000")
+    with pytest.raises(ValueError, match=r"进程环境 \[AGENT_MAX_OUTPUT_TOKENS\]"):
+        Config.from_env(workspace=str(b), env=env)
+
+
+def test_same_repo_settings_link_only_allows_skills(settings_environment):
+    _, _, repo, outside = settings_environment
+    (repo / ".git").mkdir()
+    subdir, shared = repo / "sub", repo / "shared"
+    subdir.mkdir()
+    shared.mkdir()
+    path = shared / "settings.json"
+    path.write_text('{"skills":["custom-skills"]}', encoding="utf-8")
+
+    def link(directory, target):
+        if os.name == "nt":
+            subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(directory), str(target)],
+                           check=True, capture_output=True)
+        else:
+            directory.symlink_to(target, target_is_directory=True)
+
+    link(subdir / ".coding-agent", shared)
+    config = Config.from_env(workspace=str(subdir))
+    assert config.max_steps == Config.max_steps
+    assert not resolve_skill_settings(config).trusted
+    trusted = resolve_skill_settings(replace(config, trust_project_skills=True))
+    assert any(root.path.resolve() == shared / "custom-skills" for root in trusted.roots)
+
+    path.write_text('{"skills":["custom-skills"],"runtime":{"maxSteps":1}}', encoding="utf-8")
+    with pytest.raises(ValueError, match=r"\[runtime\].*超出工作区"):
+        Config.from_env(workspace=str(subdir))
+
+    alternate = repo / "alternate"
+    alternate.mkdir()
+    (outside / "settings.json").write_text('{"skills":["custom-skills"]}', encoding="utf-8")
+    link(alternate / ".coding-agent", outside)
+    with pytest.raises(ValueError, match="超出工作区"):
+        Config.from_env(workspace=str(alternate))

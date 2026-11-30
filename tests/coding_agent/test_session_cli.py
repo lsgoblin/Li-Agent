@@ -1,6 +1,7 @@
 """CLI 会话命令与安全停止，不伪造模型响应。"""
 
 import asyncio
+import re
 from dataclasses import asdict, replace
 
 import pytest
@@ -99,10 +100,14 @@ def test_approval_decision_exit(monkeypatch, tmp_path, decision, reason, code):
     sid = paused(store, tmp_path)
     before = store.load(sid)
     details = asyncio.run(runtime.approval_details(sid, Config.from_env()))
+    settings = tmp_path / ".coding-agent/settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"runtime":{"maxSteps":false}}', encoding="utf-8")
     token = "wrong" if code == 2 else details["token"]
     continued = []
 
     async def continue_locally(task, config, store, initial, **kwargs):
+        assert config.max_steps == 6
         if decision == "reject":
             assert "用户拒绝" in initial.messages[-1]["content"]
         continued.append(initial)
@@ -167,8 +172,32 @@ def test_summary_command_exit(monkeypatch, tmp_path, command, error):
     assert key not in result.output and "sk-fake-summary-key" not in result.output
 
 
+def test_view_and_cancel_approval_ignore_model_and_runtime_settings(monkeypatch, tmp_path):
+    environment(monkeypatch, tmp_path)
+    monkeypatch.delenv("AGENT_API_KEY")
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "invalid")
+    settings = tmp_path / ".coding-agent/settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"runtime":null}', encoding="utf-8")
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path)
+    before = store.load(sid)
+    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **kw: pytest.fail("offline approval must not request a model"))
+
+    viewed = runner.invoke(app, ["approval", sid])
+    assert viewed.exit_code == 0, viewed.output
+    token = re.search(r"approval_token=([0-9a-f]+)", viewed.output).group(1)
+    with store.claim(sid):
+        locked = runner.invoke(app, ["approval", sid, "--decision", "cancel", "--token", token])
+    assert locked.exit_code == 2 and "另一个进程" in locked.output
+    invalid = runner.invoke(app, ["approval", sid, "--decision", "cancel", "--token", "wrong"])
+    assert invalid.exit_code == 2 and "标识" in invalid.output
+    cancelled = runner.invoke(app, ["approval", sid, "--decision", "cancel", "--token", token])
+    assert cancelled.exit_code == 1 and "审批已取消" in cancelled.output
+    assert store.load(sid) == before and not (tmp_path / "approved.txt").exists()
+
+
 @pytest.mark.parametrize("args", [
-    ["approval", "--decision", "cancel", "--token", "unused"],
     ["fork", "--summary"],
     ["compact"],
 ])
@@ -179,7 +208,7 @@ def test_session_commands_report_config_error_without_key(monkeypatch, tmp_path,
     monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", f"{key} sk-fake-config-key")
     result = runner.invoke(app, [args[0], "0" * 32, *args[1:]])
     assert result.exit_code == 2
-    assert "invalid literal" in result.output
+    assert "进程环境 [AGENT_MAX_OUTPUT_TOKENS]" in result.output
     assert key not in result.output and "sk-fake-config-key" not in result.output
     assert "session_id=" not in result.stdout
 

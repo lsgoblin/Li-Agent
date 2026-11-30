@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from typing import Any
 from collections.abc import Callable
 
@@ -13,9 +14,17 @@ from agent_core.state import AgentState
 
 
 @dataclass(frozen=True)
+class PromptSample:
+    message_count: int
+    digest: bytes
+    prompt_tokens: int
+
+
+@dataclass(frozen=True)
 class CompactPolicy:
     # 应用自设的估算输入阈值，不代表模型窗口大小。
     input_token_budget: int = 32_000
+    sample: PromptSample | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -24,6 +33,28 @@ class CompactPolicy:
         ):
             raise ValueError("input_token_budget 必须是正整数。")
 
+    def estimate(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
+        if self.sample is not None:
+            count = self.sample.message_count
+            if len(messages) >= count and _prompt_digest(messages[:count], tools) == self.sample.digest:
+                suffix = messages[count:]
+                # JSON 列表增量计入首个逗号，去掉重复的空请求封装。
+                extra = estimate_prompt_tokens(suffix) - estimate_prompt_tokens([]) + 1 if suffix else 0
+                return self.sample.prompt_tokens + extra
+        return estimate_prompt_tokens(messages, tools=tools)
+
+
+def _prompt_bytes(messages, tools) -> bytes:
+    return json.dumps(
+        {"messages": messages, "tools": tools or []},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    ).encode("utf-8")
+
+
+def _prompt_digest(messages, tools) -> bytes:
+    return sha256(_prompt_bytes(messages, tools)).digest()
+
 
 def estimate_prompt_tokens(
     messages: list[dict[str, Any]],
@@ -31,14 +62,8 @@ def estimate_prompt_tokens(
     tools: list[dict[str, Any]] | None = None,
 ) -> int:
     """估算当前请求输入，包含 reasoning 和工具 Schema。"""
-    payload = json.dumps(
-        {"messages": messages, "tools": tools or []},
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    # ponytail: 用 UTF-8 字节数加封装余量粗估；
-    # 需要提高预算利用率时，再接入经过验证的 tokenizer。
-    return len(payload.encode("utf-8")) + 16 * len(messages) + 64
+    # 缺少可复用用量时，沿用 UTF-8 字节数加封装余量。
+    return len(_prompt_bytes(messages, tools)) + 16 * len(messages) + 64
 
 
 def should_compact(
@@ -48,10 +73,7 @@ def should_compact(
     tools: list[dict[str, Any]] | None = None,
 ) -> bool:
     """估算输入严格超过预算时触发截断。"""
-    return (
-        estimate_prompt_tokens(messages, tools=tools)
-        > policy.input_token_budget
-    )
+    return policy.estimate(messages, tools) > policy.input_token_budget
 
 def request_view(messages, *, system_prompt, branch_summaries):
     """组装发送内容，附加固定的分支摘要并去掉本地消息标记。"""
@@ -296,6 +318,7 @@ class SummaryContext:
 
     def __init__(self, policy: CompactPolicy, stream: StreamFn, *, enabled: bool = True) -> None:
         self.policy = policy
+        self.main_policy = policy
         self.stream = stream
         self.enabled = enabled
         self.system_prompt = ""
@@ -305,6 +328,13 @@ class SummaryContext:
         self.error = ""
         self.usage = Usage()
         self._attempted_until = 0
+
+    def observe_request(self, messages, tools, prompt_tokens: int | None) -> None:
+        """替换本次执行的最近主请求样本，缺失用量时丢弃旧样本。"""
+        sample = None
+        if type(prompt_tokens) is int and prompt_tokens > 0:
+            sample = PromptSample(len(messages), _prompt_digest(messages, tools), prompt_tokens)
+        self.main_policy = replace(self.policy, sample=sample)
 
     @staticmethod
     def _insert(messages: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
@@ -335,11 +365,11 @@ class SummaryContext:
         raw = self._request(originals)
         base = self._insert(raw, self.summary)
         if not self.enabled:
-            return compact(base, self.policy, tools=tools)
-        if not should_compact(base, self.policy, tools=tools):
+            return compact(base, self.main_policy, tools=tools)
+        if not should_compact(base, self.main_policy, tools=tools):
             return base
 
-        fallback = compact(base, self.policy, tools=tools)
+        fallback = compact(base, self.main_policy, tools=tools)
         reserve = min(4000, self.policy.input_token_budget // 4)
         reduced = CompactPolicy(input_token_budget=self.policy.input_token_budget - reserve)
         try:
@@ -380,6 +410,7 @@ class SummaryContext:
         self.summary = result.text
         self.summary_until = target
         self.error = ""
+        self.main_policy = self.policy
         return candidate
 
     async def manual(
@@ -421,6 +452,7 @@ class SummaryContext:
         self.summary_until = target
         self.error = ""
         self._attempted_until = target
+        self.main_policy = self.policy
 
     def _request(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return request_view(messages, system_prompt=self.system_prompt, branch_summaries=self.branch_summaries)
@@ -441,3 +473,4 @@ class SummaryContext:
         self.error = state.summary_error
         self._attempted_until = state.summary_until
         self.usage = Usage()
+        self.main_policy = self.policy

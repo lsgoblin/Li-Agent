@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 import os
 
-from coding_agent.config import Config
+from coding_agent.config import Config, project_root, read_settings
 from .disk import staged_write
 from .skills import SkillDiagnostic
 
@@ -27,23 +27,9 @@ class SkillSettings:
     diagnostics: tuple[SkillDiagnostic, ...]
 
 
-def project_root(workspace: Path) -> Path:
-    # 无 Git 仓库时只允许 cwd，不向文件系统根扫描其他项目。
-    return next((p for p in (workspace, *workspace.parents) if (p / ".git").exists()), workspace)
-
-
 def _settings(path: Path) -> dict:
     try:
-        with path.open("rb") as stream:
-            data = stream.read(65537)
-    except FileNotFoundError:
-        return {}
-    if len(data) > 65536:
-        raise ValueError(f"Skills 配置超过 64 KiB：{path}")
-    try:
-        value = json.loads(data.decode("utf-8-sig"))
-        if not isinstance(value, dict):
-            raise ValueError("必须是 JSON 对象")
+        value = read_settings(path)
         for key in ("noSkills", "enableSkillCommands"):
             if key in value and type(value[key]) is not bool:
                 raise ValueError(f"{key} 必须是布尔值")
@@ -55,7 +41,7 @@ def _settings(path: Path) -> dict:
                        for p, v in value["trustedProjects"].items())):
             raise ValueError("trustedProjects 必须是绝对项目根到布尔值的映射")
         return value
-    except (UnicodeError, ValueError) as exc:
+    except ValueError as exc:
         raise ValueError(f"Skills 配置错误：{path}：{exc}") from exc
 
 

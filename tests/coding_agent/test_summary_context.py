@@ -34,6 +34,74 @@ async def test_disabled_summary_uses_plain_compaction():
     assert manager.summary == ""
 
 
+async def test_prompt_usage_applies_only_to_the_same_sent_prefix_and_tools():
+    messages = history()
+    schemas = [{"type": "function", "function": {"name": "read"}}]
+    manager = context.SummaryContext(context.CompactPolicy(20000), None, enabled=False)
+    manager.system_prompt = "workspace rules"
+    prefix = await manager(messages[:2], schemas)
+    current = await manager(messages, schemas)
+    rough = context.estimate_prompt_tokens(current, tools=schemas)
+    delta = rough - context.estimate_prompt_tokens(prefix, tools=schemas)
+
+    manager.observe_request(prefix, schemas, 1000)
+    estimate = manager.main_policy.estimate
+    assert estimate(prefix, schemas) == 1000
+    assert estimate(current, schemas) == 1000 + delta
+    changes = [
+        (current[:1] + current[2:], schemas),  # 截断、恢复或分支修改
+        ([{**current[0], "content": "new rules"}, *current[1:]], schemas),
+        (current, [{"type": "function", "function": {"name": "find"}}]),
+        (manager._insert(current, "new summary"), schemas),
+    ]
+    for view, tools in changes:
+        assert estimate(view, tools) == context.estimate_prompt_tokens(view, tools=tools)
+
+    for invalid_usage in (None, 0, -1, True):
+        manager.observe_request(prefix, schemas, 1000)
+        manager.observe_request(current, schemas, invalid_usage)
+        assert manager.main_policy.estimate(current, schemas) == rough
+    manager.observe_request(prefix, schemas, 1000)
+    manager.restore(AgentState(messages=messages, tokens_in=1000))
+    assert manager.main_policy.estimate(current, schemas) == rough
+
+
+async def test_calibrated_budget_equality_and_overflow_use_compaction():
+    messages = history()
+    policy = context.CompactPolicy(input_token_budget=12000)
+    manager = context.SummaryContext(policy, None, enabled=False)
+    rough = context.estimate_prompt_tokens(messages)
+    delta = rough - context.estimate_prompt_tokens(messages[:2])
+    assert rough > policy.input_token_budget
+    manager.observe_request(messages[:2], [], policy.input_token_budget - delta)
+    assert await manager(messages, []) == messages
+
+    manager.observe_request(messages[:2], [], policy.input_token_budget - delta + 1)
+    assert await manager(messages, []) == [messages[0], messages[-1]]
+
+
+async def test_auto_summary_uses_its_own_budget_after_calibrated_overflow():
+    messages = history()
+    policy = context.CompactPolicy(input_token_budget=12000)
+    summary_attempts = []
+
+    async def incomplete_summary(request, tools):
+        assert tools == []
+        assert context.estimate_prompt_tokens(request) < policy.input_token_budget
+        summary_attempts.append(request)
+        for event in ():
+            yield event
+
+    manager = context.SummaryContext(policy, incomplete_summary)
+    delta = context.estimate_prompt_tokens(messages) - context.estimate_prompt_tokens(messages[:2])
+    manager.observe_request(messages[:2], [], policy.input_token_budget - delta)
+    assert await manager(messages, []) == messages
+    assert not summary_attempts
+    manager.observe_request(messages[:2], [], policy.input_token_budget - delta + 1)
+    assert await manager(messages, []) == [messages[0], messages[-1]]
+    assert len(summary_attempts) == 1 and manager.error == "invalid_response"
+
+
 async def test_fixed_content_overflow_stops_before_any_summary_request():
     manager = context.SummaryContext(
         context.CompactPolicy(input_token_budget=1),

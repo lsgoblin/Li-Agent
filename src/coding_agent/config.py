@@ -5,8 +5,9 @@
 
 from __future__ import annotations
 
-import os
 import json
+import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,8 +27,115 @@ def _dotenv_entries(path: str | Path):
 
 def load_dotenv(path: str | Path = ".env") -> None:
     """把 .env 读进环境变量，已存在的变量不覆盖。"""
-    for key, value in _dotenv_entries(path):
-        os.environ.setdefault(key, value)
+    StartupEnv(path).load()
+
+
+class StartupEnv:
+    """在同一启动流程内保留 .env 注入的来源，优先使用当前进程值。"""
+
+    def __init__(self, path: str | Path = ".env") -> None:
+        self.path = Path(path).absolute()
+        self._entries = tuple(_dotenv_entries(self.path))
+        self._applied: dict[str, str] = {}
+
+    def load(self) -> None:
+        for key, value in self._entries:
+            key = key.upper() if os.name == "nt" else key
+            if key not in os.environ:
+                os.environ.setdefault(key, value)
+                self._applied[key] = value
+            elif os.environ[key] != self._applied.get(key):
+                self._applied.pop(key, None)
+
+    def source(self, key: str) -> str:
+        origin = self.path if key in self._applied else "进程环境"
+        return f"{origin} [{key}]"
+
+
+def project_root(workspace: Path) -> Path:
+    return next((p for p in (workspace, *workspace.parents) if (p / ".git").exists()), workspace)
+
+
+def read_settings(path: Path) -> dict:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(65537)
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise ValueError(f"{path}：无法读取设置文件。") from None
+    if len(data) > 65536:
+        raise ValueError(f"{path}：设置文件超过 64 KiB。")
+    try:
+        value = json.loads(data.decode("utf-8-sig"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"{path}：JSON 格式错误（第 {exc.lineno} 行，第 {exc.colno} 列）。") from None
+    except (ValueError, RecursionError):
+        raise ValueError(f"{path}：设置必须是有效的 UTF-8 JSON。") from None
+    if not isinstance(value, dict):
+        raise ValueError(f"{path}：设置顶层必须是 JSON 对象。")
+    return value
+
+
+_RUNTIME_FIELDS = {
+    "maxSteps": "max_steps",
+    "useSummary": "use_summary",
+    "contextSafetyMargin": "context_safety_margin",
+}
+
+
+def _runtime_settings(path: Path, workspace: Path | None = None) -> dict:
+    outside_workspace = False
+    if workspace is not None:
+        target = path.resolve()
+        outside_workspace = not target.is_relative_to(workspace)
+        if outside_workspace and not target.is_relative_to(project_root(workspace)):
+            raise ValueError(f"{path}：项目设置路径超出工作区。")
+    settings = read_settings(path)
+    if outside_workspace and "runtime" in settings:
+        raise ValueError(f"{path} [runtime]：项目设置路径超出工作区。")
+    runtime = settings.get("runtime", {})
+    if not isinstance(runtime, dict):
+        raise ValueError(f"{path} [runtime] 必须是 JSON 对象。")
+    for key in runtime:
+        if key not in _RUNTIME_FIELDS:
+            # JSON 属性名也来自不可信文件，只显示形如配置键的名称。
+            secret = os.environ.get("AGENT_API_KEY", "").strip()
+            name = "runtime"
+            if key.isascii() and key.isidentifier() and len(key) <= 64 and not (secret and secret in key):
+                name = f"runtime.{key}"
+            raise ValueError(f"{path} [{name}] 不支持此设置。")
+    return runtime
+
+
+def _boolean(value: str) -> bool:
+    value = value.lower()
+    if value not in ("true", "false"):
+        raise ValueError
+    return value == "true"
+
+
+def _paths(value: str) -> tuple:
+    paths = json.loads(value)
+    if not isinstance(paths, list):
+        raise ValueError
+    return tuple(paths)
+
+
+class _ConfigError(ValueError):
+    def __init__(self, message: str, *fields: str):
+        super().__init__(message)
+        self.fields = fields
+
+
+@dataclass(frozen=True)
+class ApprovalConfig:
+    """离线查看或取消审批所需的启动配置。"""
+
+    api_key: str = field(repr=False)
+    session_dir: str
+    bash_path: str | None
+    bash_options: object | None = None
 
 
 @dataclass(frozen=True)
@@ -59,31 +167,32 @@ class Config:
     def __post_init__(self) -> None:
         if (not isinstance(self.skill_paths, tuple)
                 or any(not isinstance(p, str) or not p.strip() for p in self.skill_paths)):
-            raise ValueError("skill_paths 必须是非空路径字符串的元组。")
+            raise _ConfigError("skill_paths 必须是非空路径字符串的元组。", "skill_paths")
         for name in ("no_skills", "enable_skill_commands", "trust_project_skills"):
             if getattr(self, name) is not None and type(getattr(self, name)) is not bool:
-                raise ValueError(f"{name} 必须是布尔值或 None。")
+                raise _ConfigError(f"{name} 必须是布尔值或 None。", name)
         for name in ("base_url", "model"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
-                raise ValueError(f"{name} 必须是非空字符串。")
+                raise _ConfigError(f"{name} 必须是非空字符串。", name)
         if (not isinstance(self.fallback_models, tuple)
             or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
                    for m in self.fallback_models)):
-            raise ValueError("fallback_models 必须是非空模型名称的元组。")
+            raise _ConfigError("fallback_models 必须是非空模型名称的元组。", "fallback_models")
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
-            raise ValueError("session_dir 必须是非空路径。")
+            raise _ConfigError("session_dir 必须是非空路径。", "session_dir")
         if type(self.use_summary) is not bool:
-            raise ValueError("use_summary 必须是布尔值。")
+            raise _ConfigError("use_summary 必须是布尔值。", "use_summary")
         if type(self.discovery_tools) is not bool:
-            raise ValueError("discovery_tools 必须是布尔值。")
+            raise _ConfigError("discovery_tools 必须是布尔值。", "discovery_tools")
         if self.bash_fallback_encoding is not None:
             try:
                 b"\x00".decode(self.bash_fallback_encoding, errors="replace")
-            except LookupError as exc:
-                raise ValueError("AGENT_BASH_FALLBACK_ENCODING 必须是有效的文本编码。") from exc
+            except LookupError:
+                raise _ConfigError("AGENT_BASH_FALLBACK_ENCODING 必须是有效的文本编码。",
+                                   "bash_fallback_encoding") from None
         if type(self.model_max_retries) is not int or not 0 <= self.model_max_retries <= 10:
-            raise ValueError("model_max_retries 必须在 0～10 之间。")
+            raise _ConfigError("model_max_retries 必须在 0～10 之间。", "model_max_retries")
         for name in (
             "max_steps",
             "no_progress_limit",
@@ -94,13 +203,12 @@ class Config:
             value = getattr(self, name)
             minimum = 0 if name == "context_safety_margin" else 1
             if type(value) is not int or value < minimum:
-                raise ValueError(
-                    f"{name} 必须是大于等于 {minimum} 的整数。"
-                )
+                raise _ConfigError(f"{name} 必须是大于等于 {minimum} 的整数。", name)
 
         if self.input_token_budget < 1:
-            raise ValueError(
-                "context_token_budget 必须大于输出上限与安全余量之和。"
+            raise _ConfigError(
+                "context_token_budget 必须大于输出上限与安全余量之和。",
+                "context_token_budget", "max_output_tokens", "context_safety_margin",
             )
 
     @property
@@ -119,62 +227,105 @@ class Config:
 
     @classmethod
     def session_dir_from_env(cls) -> str:
-        load_dotenv()
-        directory = os.environ.get("AGENT_SESSION_DIR", ".agent-sessions").strip()
-        if not directory:
-            raise ValueError("AGENT_SESSION_DIR 必须是非空路径。")
-        return directory
+        env = StartupEnv()
+        env.load()
+        return cls._session_dir(env, None)
+
+    @staticmethod
+    def _session_dir(env: StartupEnv, directory: str | None) -> str:
+        if directory is not None:
+            if not directory.strip():
+                raise ValueError("命令行 [--sessions-dir] 必须是非空路径。")
+            return directory
+        value = os.environ.get("AGENT_SESSION_DIR", ".agent-sessions").strip()
+        if not value:
+            raise ValueError(f"{env.source('AGENT_SESSION_DIR')} 必须是非空路径。")
+        return value
 
     @classmethod
-    def from_env(cls) -> "Config":
-        load_dotenv()
+    def for_approval(cls, env: StartupEnv, session_dir: str | None) -> ApprovalConfig:
+        env.load()
+        return ApprovalConfig(os.environ.get("AGENT_API_KEY", "").strip(),
+                              cls._session_dir(env, session_dir),
+                              os.environ.get("AGENT_BASH_PATH", "").strip() or None)
+
+    @classmethod
+    def from_env(
+        cls, *, workspace: str | None = None, session_dir: str | None = None,
+        max_steps: int | None = None, env: StartupEnv | None = None,
+        session_scope: Callable[[str], tuple[str | None, int | None]] | None = None,
+    ) -> "Config":
+        """读取启动目录环境，并为新工作区或绑定会话解析运行设置。"""
+        env = env if env is not None else StartupEnv()
+        env.load()
+
         connection = {name: os.environ.get(name, "").strip()
                       for name in ("AGENT_API_KEY", "AGENT_BASE_URL", "AGENT_MODEL")}
         missing = [name for name, value in connection.items() if not value]
         if missing:
-            raise RuntimeError("缺少 " + ", ".join(missing) + "。请在 .env 或环境变量中填写。")
+            blanks = [env.source(name) for name in missing if name in os.environ]
+            details = f"空白设置：{'、'.join(blanks)}。" if blanks else ""
+            raise RuntimeError(f"缺少 {', '.join(missing)}。{details}请在 .env 或环境变量中填写。")
 
-        summary_switch = os.environ.get(
-            "AGENT_USE_SUMMARY", "true"
-        ).strip().lower()
-        if summary_switch not in ("true", "false"):
-            raise ValueError("AGENT_USE_SUMMARY 必须是 true 或 false。")
-        discovery_switch = os.environ.get("AGENT_DISCOVERY_TOOLS", "false").strip().lower()
-        if discovery_switch not in ("true", "false"):
-            raise ValueError("AGENT_DISCOVERY_TOOLS 必须是 true 或 false。")
+        session_dir = cls._session_dir(env, session_dir)
+        if workspace is None:
+            workspace = os.environ.get("AGENT_WORKSPACE", ".").strip()
+        project, saved_max_steps = session_scope(session_dir) if session_scope else (workspace, None)
 
-        skill_switches = {}
-        for env, name in (("AGENT_NO_SKILLS", "no_skills"),
-                          ("AGENT_ENABLE_SKILL_COMMANDS", "enable_skill_commands")):
-            value = os.environ.get(env)
-            if value is not None:
-                if value.strip().lower() not in ("true", "false"):
-                    raise ValueError(f"{env} 必须是 true 或 false。")
-                skill_switches[name] = value.strip().lower() == "true"
-        paths = json.loads(os.environ.get("AGENT_SKILL_PATHS", "[]"))
-        if not isinstance(paths, list):
-            raise ValueError("AGENT_SKILL_PATHS 必须是 JSON 路径数组。")
-        return cls(
-            skill_paths=tuple(paths), **skill_switches,
-            api_key=connection["AGENT_API_KEY"],
-            model_max_retries=int(os.environ.get("AGENT_MODEL_MAX_RETRIES", "2")),
-            base_url=connection["AGENT_BASE_URL"],
-            model=connection["AGENT_MODEL"],
-            workspace=os.environ.get("AGENT_WORKSPACE", ".").strip(),
-            session_dir=cls.session_dir_from_env(),
-            context_token_budget=int(
-                os.environ.get("AGENT_CONTEXT_TOKEN_BUDGET", "40000")
-            ),
-            max_output_tokens=int(
-                os.environ.get("AGENT_MAX_OUTPUT_TOKENS", "4000")
-            ),
-            context_safety_margin=int(
-                os.environ.get("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
-            ),
-            use_summary=summary_switch == "true",
-            bash_path=os.environ.get("AGENT_BASH_PATH", "").strip() or None,
-            bash_fallback_encoding=os.environ.get("AGENT_BASH_FALLBACK_ENCODING", "").strip() or None,
-            discovery_tools=discovery_switch == "true",
-            fallback_models=tuple(dict.fromkeys(m.strip() for m in os.environ.get(
-                "AGENT_FALLBACK_MODELS", "").split(",") if m.strip())),
-        )
+        values = {}
+        sources = {}
+
+        def set_value(field: str, value, source: str) -> None:
+            values[field] = value
+            sources[field] = source
+
+        def apply_file(path: Path, workspace: Path | None = None) -> None:
+            for key, value in _runtime_settings(path, workspace).items():
+                set_value(_RUNTIME_FIELDS[key], value, f"{path} [runtime.{key}]")
+
+        apply_file(Path.home() / ".coding-agent/settings.json")
+        if project is not None:
+            root = Path(project).resolve()
+            apply_file(root / ".coding-agent/settings.json", root)
+
+        for name, parse, expected in (
+            ("context_token_budget", int, "整数"),
+            ("max_output_tokens", int, "整数"),
+            ("context_safety_margin", int, "整数"),
+            ("model_max_retries", int, "整数"),
+            ("use_summary", _boolean, "true 或 false"),
+            ("discovery_tools", _boolean, "true 或 false"),
+            ("no_skills", _boolean, "true 或 false"),
+            ("enable_skill_commands", _boolean, "true 或 false"),
+            ("skill_paths", _paths, "JSON 路径数组"),
+        ):
+            key = f"AGENT_{name.upper()}"
+            if key in os.environ:
+                source = env.source(key)
+                try:
+                    value = parse(os.environ[key].strip())
+                except (ValueError, RecursionError):
+                    raise ValueError(f"{source} 必须是{expected}。") from None
+                set_value(name, value, source)
+        for name in ("bash_path", "bash_fallback_encoding"):
+            key = f"AGENT_{name.upper()}"
+            if key in os.environ:
+                set_value(name, os.environ[key].strip() or None, env.source(key))
+        if "AGENT_FALLBACK_MODELS" in os.environ:
+            models = (m.strip() for m in os.environ["AGENT_FALLBACK_MODELS"].split(","))
+            set_value("fallback_models", tuple(dict.fromkeys(m for m in models if m)),
+                      env.source("AGENT_FALLBACK_MODELS"))
+        if saved_max_steps is not None:
+            set_value("max_steps", saved_max_steps, "已保存的请求 [max_steps]")
+        if max_steps is not None:
+            set_value("max_steps", max_steps, "命令行 [--max-steps]")
+
+        try:
+            return cls(
+                api_key=connection["AGENT_API_KEY"], base_url=connection["AGENT_BASE_URL"],
+                model=connection["AGENT_MODEL"], workspace=project if project is not None else workspace,
+                session_dir=session_dir, **values,
+            )
+        except _ConfigError as exc:
+            origins = "、".join(sources.get(name, f"默认值 [{name}]") for name in exc.fields)
+            raise ValueError(f"{origins}：{exc}") from None

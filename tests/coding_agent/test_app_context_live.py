@@ -8,6 +8,7 @@ import pytest
 
 from coding_agent import app
 from coding_agent.core.context import estimate_prompt_tokens, group_messages
+from coding_agent.core.session import SessionStore
 
 
 @pytest.fixture
@@ -19,18 +20,18 @@ def context_config(api_config, tmp_path, monkeypatch):
     )
 
 
-async def test_live_app_compacts_with_a_fixed_budget(context_config, tmp_path, monkeypatch):
+async def test_live_app_uses_reported_usage_before_compacting(context_config, tmp_path, monkeypatch):
     (tmp_path / "note.txt").write_text("x" * 15000, encoding="utf-8")
     config = replace(context_config, no_progress_limit=10, context_token_budget=32_000)
     requests = []
     summaries = []
     reported = [0, 0]
+    main_prompt_tokens = []
     real_stream = app.stream_chat
 
     async def observed_stream(messages, schemas, **kwargs):
-        (requests if schemas else summaries).append(deepcopy(messages))
         assert kwargs["max_tokens"] == config.max_output_tokens
-        assert estimate_prompt_tokens(messages, tools=schemas) <= config.input_token_budget
+        (requests if schemas else summaries).append((deepcopy(messages), deepcopy(schemas)))
         group_messages(messages)
         response = real_stream(messages, schemas, **kwargs)
         try:
@@ -38,6 +39,8 @@ async def test_live_app_compacts_with_a_fixed_budget(context_config, tmp_path, m
                 if event.kind == "usage" and event.usage is not None:
                     reported[0] += event.usage.prompt_tokens
                     reported[1] += event.usage.completion_tokens
+                    if schemas:
+                        main_prompt_tokens.append(event.usage.prompt_tokens)
                 yield event
         finally:
             await response.aclose()
@@ -57,17 +60,16 @@ async def test_live_app_compacts_with_a_fixed_budget(context_config, tmp_path, m
     assert state.step == len(requests) == 3
     groups = group_messages(state.messages)
     assert len(groups) == 4
-    assert len(summaries) == 1
-    assert state.summary and state.summary_until == 3
-    assert state.summary_error == ""
-    assert requests[0][0] == requests[1][0] == requests[2][0]
-    assert requests[2][0]["role"] == "system"
-    assert requests[2][1] == state.messages[0]
-    assert requests[2][2]["role"] == "user"
-    assert state.summary in requests[2][2]["content"]
-    assert requests[2][3:] == groups[2]
-    assert len(requests[2][1:]) < len(state.messages[:-2])
-    assert state.messages[:len(requests[1][1:])] == requests[1][1:]
+    assert not summaries and not state.summary and not state.summary_error
+    previous, previous_tools = requests[1]
+    sent, schemas = requests[2]
+    assert previous_tools == schemas and sent[:len(previous)] == previous
+    assert sent[0]["role"] == "system" and sent[1:] == state.messages[:-2]
+    rough = estimate_prompt_tokens(sent, tools=schemas)
+    expected = main_prompt_tokens[1] + rough - estimate_prompt_tokens(previous, tools=schemas)
+    store = SessionStore(config.session_dir)
+    request = store.diagnostics(state.session_id)["request"]
+    assert request["input_estimate"] == expected <= config.input_token_budget < rough
     assert groups[-1][0]["tool_calls"][0]["function"]["name"] == "read"
     assert (state.tokens_in, state.tokens_out) == tuple(reported)
     assert 0 < state.tokens_out <= config.max_output_tokens * (state.step + len(summaries))
