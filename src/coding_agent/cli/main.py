@@ -15,6 +15,7 @@ import typer
 
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
 from coding_agent.config import Config, StartupEnv, project_root
+from coding_agent.core.images import load_images
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
@@ -82,6 +83,7 @@ def run_command(
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
     trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project", help="仅本次决定项目资源信任"),
+    image: list[str] | None = typer.Option(None, "--image", help="附加图片文件，可重复；仅限已确认支持图片的模型"),
 ) -> None:
     """执行一个任务。未指定输入时，从管道或重定向读取 stdin。"""
     try:
@@ -95,11 +97,22 @@ def run_command(
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
                                  trust_project_resources=trust_project)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+        attachments = None
+        if image:
+            if not config.image_input_supported:
+                typer.echo(
+                    f"当前模型 {config.model} 未确认支持图片输入；"
+                    "请设置 AGENT_IMAGE_MODELS 或改用支持图片的模型。", err=True)
+                raise typer.Exit(code=2)
+            attachments = load_images(image)
         events = JsonEvents(config.api_key) if json_events else None
         if stream and not json_events:
             renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
         options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
-        state = asyncio.run(run_task(task, config, on_event=events or _skill_events(renderer), **options))
+        if attachments:
+            options["images"] = attachments
+        state = asyncio.run(run_task(task, config,
+                                     on_event=events or _skill_events(renderer), **options))
         if events is not None:
             events.check_output()
     except NotImplementedError as exc:

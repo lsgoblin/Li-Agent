@@ -75,6 +75,7 @@
 | [会话落盘](history/log-20261127-session-persistence.md) | SES-01 日志体积、保存开销与恢复边界验收 |
 | [chat 文本引用](history/log-20261128-chat-file-references.md) | UI-06.1 工作区文本引用、路径补全与会话快照 |
 | [项目资源信任](history/log-20261201-project-resource-trust.md) | CTX-04.1 项目设置和 Skills 的授权、拒绝与续接验证 |
+| [图片文件输入](history/log-20261202-image-input.md) | MOD-05.1 `run --image`、能力白名单、图片预算返修与能力复查 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

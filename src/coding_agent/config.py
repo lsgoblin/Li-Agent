@@ -188,6 +188,7 @@ class Config:
     enable_skill_commands: bool | None = None
     trust_project_skills: bool | None = None
     trust_project_resources: bool | None = None
+    image_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (not isinstance(self.skill_paths, tuple)
@@ -204,6 +205,10 @@ class Config:
             or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
                    for m in self.fallback_models)):
             raise _ConfigError("fallback_models 必须是非空模型名称的元组。", "fallback_models")
+        if (not isinstance(self.image_models, tuple)
+            or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
+                   for m in self.image_models)):
+            raise _ConfigError("image_models 必须是非空模型名称的元组。", "image_models")
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
             raise _ConfigError("session_dir 必须是非空路径。", "session_dir")
         if type(self.use_summary) is not bool:
@@ -243,6 +248,11 @@ class Config:
             - self.max_output_tokens
             - self.context_safety_margin
         )
+
+    @property
+    def image_input_supported(self) -> bool:
+        """仅当当前模型在已确认的图片模型白名单中才启用图片输入。"""
+        return self.model in self.image_models
 
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
@@ -349,6 +359,10 @@ class Config:
             models = (m.strip() for m in os.environ["AGENT_FALLBACK_MODELS"].split(","))
             set_value("fallback_models", tuple(dict.fromkeys(m for m in models if m)),
                       env.source("AGENT_FALLBACK_MODELS"))
+        if "AGENT_IMAGE_MODELS" in os.environ:
+            models = (m.strip() for m in os.environ["AGENT_IMAGE_MODELS"].split(","))
+            set_value("image_models", tuple(dict.fromkeys(m for m in models if m)),
+                      env.source("AGENT_IMAGE_MODELS"))
         if saved_max_steps is not None:
             set_value("max_steps", saved_max_steps, "已保存的请求 [max_steps]")
         if max_steps is not None:

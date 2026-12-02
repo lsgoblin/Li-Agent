@@ -75,6 +75,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_BASE_URL` | 必填，无默认值 | OpenAI Chat Completions 兼容接口地址，按服务实际要求填写 |
 | `AGENT_MODEL` | 必填，无默认值 | 模型 ID，需核对账号可用名称 |
 | `AGENT_FALLBACK_MODELS` | 空 | 同一端点/凭据下允许切换的模型，逗号分隔；不会自动回退 |
+| `AGENT_IMAGE_MODELS` | 空 | 已确认支持图片输入的模型白名单，逗号分隔；只有列出的模型可发送图片 |
 | `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
 | `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
 | `AGENT_CONTEXT_TOKEN_BUDGET` | `40000` | 应用上下文总预算 |
@@ -85,7 +86,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_BASH_FALLBACK_ENCODING` | 不设置（UTF-8） | 显式指定整个输出流的兼容编码，如 gbk；不自动猜码 |
 | `AGENT_DISCOVERY_TOOLS` | `false` | 是否启用 grep、find、ls |
 
-布尔配置仅接受 `true` 或 `false`。有效输入预算为总预算减去输出上限和安全余量，默认得到 32000。该数值是应用阈值。一次执行内，如果上一主请求成功报告输入用量，且本次保留完全相同的发送前缀和工具定义，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、追问、恢复、换模型，以及没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。
+布尔配置仅接受 `true` 或 `false`。有效输入预算为总预算减去输出上限和安全余量，默认得到 32000。该数值是应用阈值。一次执行内，如果上一主请求成功报告输入用量，且本次保留完全相同的发送前缀和工具定义，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、追问、恢复、换模型，以及没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。图片不计入文本字节估算，而是按张数乘以本地保守常量加入同一有效输入预算；该常量不模拟任何提供方 tokenizer，实际图片计费仍以所用服务为准。
 
 默认每轮最多 200 次主循环模型请求，可通过 `--max-steps` 调整。该参数限制请求步数，不等于工具调用次数，也不限制费用金额。
 
@@ -362,7 +363,7 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | 命令 | 用途 | 常用参数 |
 | --- | --- | --- |
 | `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
-| `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools`、`--temporary` |
+| `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--image PATH`（可重复）、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools`、`--temporary` |
 | `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools` |
 | `rpc` | stdin/stdout 本地持久 RPC（JSONL 请求、响应与运行事件） | `--workspace`、`--max-steps`、`--sessions-dir`、`--skill`、`--no-skills`、`--trust-project` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
@@ -410,6 +411,18 @@ uv run li-agent run --file "task.txt"
 uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'coding_agent', 'run'], input=Path('task.txt').read_bytes()).returncode)"
 ```
 
+#### 为 run 附加图片
+
+`run` 可用 `--image PATH` 附加图片，参数可重复。图片只能附加到新任务，chat 暂不支持粘贴或附加图片。每次最多 10 张，单张上限 5 MiB；支持 PNG、JPEG、GIF、WebP，按文件内容识别类型，不只看扩展名。路径相对于启动目录解析。
+
+```powershell
+uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张图的区别"
+```
+
+图片只发送给**已确认支持图片输入**的模型。默认白名单为空，需在启动目录的 `.env` 或进程环境中用 `AGENT_IMAGE_MODELS` 列出确认可用的模型 ID，例如 `AGENT_IMAGE_MODELS=GLM-4.6V`（示例，需核对账号与服务）。只有当前请求模型在白名单中才会发送；否则 `run` 直接以退出码 2 拒绝，不创建会话、不请求模型，并在 stderr 说明原因。白名单是显式声明，不是能力探测；列错模型可能得到服务端错误。
+
+图片保存在用户消息的侧车字段中，正文仍为文本，会话、JSONL 导出和重新打开都保留图片，旧文本会话不受影响。图片的发送预算按张数乘以本地保守常量估算，与文件大小、张数上限分开；5 MiB 是本地文件校验上限，不代表任何模型的实际窗口或计费。默认 32000 的有效输入预算下，普通单图和数张图片通常可发送，但真实可接受张数取决于所用服务。超出预算时会给出含图片张数的提示，可减少张数、改用更小图片或提高 `AGENT_CONTEXT_TOKEN_BUDGET`。
+
 #### 本地 RPC（stdin/stdout）
 
 `rpc` 在 stdin/stdout 上提供单连接的本地持久协议，供脚本或外部程序跨进程提交、停止、查询和订阅运行事件。协议是一行一个 UTF-8 JSON 对象（LF 分隔，接受行尾 `\r`），stdout 只写协议记录，诊断走 stderr。请求用 `type` 指定命令：`submit`（`message`）、`new`（`message`）、`stop`、`status`、`subscribe`/`unsubscribe`、`shutdown`；可选 `id` 会在响应中回显，用于配对。响应是 `type:"response"` 记录，运行事件是 `type:"event"` 记录并沿用 `run --json` 的字段与脱敏。一条连接同时最多一个活动运行，运行中再提交返回忙碌错误；首个 `submit` 创建会话，后续提交在同一连接内续接该会话（被取消等未完成状态下普通 `submit` 被既有守卫拒绝，不自动重放旧轮）。要在同一连接上开始一个与旧会话无关的新任务，用 `new`：空闲时创建全新会话并返回新的 `session_id` 与 `run_id`，旧会话保留可查。`stop` 取消当前运行，`shutdown` 停止并退出（0），仅 stdin EOF（无写失败）也正常退出（0），stdout 断开（可观察写失败）时收尾并保存后稳定以 2 退出（不会因解释器刷新变成 120）。示例请求：
@@ -456,6 +469,8 @@ uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(sub
 
 遇到 `context_overflow`，先运行 `uv run li-agent diagnose SESSION_ID`。最新工具组有可缩减的结果正文时，诊断会给出 `resume --recover-context` 命令。诊断命令显式指定了 `--sessions-dir` 时，建议命令会带上同一目录。恢复先尝试正常请求，仍超预算时会在本次发送视图中省略该批次部分工具结果的正文。完整结果可用 `export SESSION_ID PATH.jsonl` 导出。
 
+会话含图片时，诊断与运行结束会显示图片张数和本地每张估算常量。图片超出输入预算时，可减少张数、改用更小的图片，或在核对模型限制后提高 `AGENT_CONTEXT_TOKEN_BUDGET`。本地 5 MiB 是文件校验上限，不是模型可接受的保证。
+
 恢复仍溢出时，检查用户和项目规则、技能目录及 `AGENT_CONTEXT_TOKEN_BUDGET`。若结果正文对继续任务很重要，可在核对模型限制后调整预算，再运行普通 `resume`。审批、未决工具和无进展状态适用原有守卫。
 
 诊断不会请求 API、触发压缩或自动恢复任务。它过滤当前已知凭据和 `sk-` 形式字符串，默认不展开正文、摘要正文或工具参数；需要查看正文时用 show 或本地导出，分享前仍应人工核查业务内容。新请求诊断记录属于日志格式扩展，旧读取器可能拒绝含这些记录的会话；已有旧日志仍可读取。
@@ -469,7 +484,8 @@ uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(sub
 | 中文乱码 | 核对命令的输出编码，必要时配置回退编码 |
 | `max_steps` | 原轮请求次数达到上限，检查进展后可提高上限恢复适用会话 |
 | `model_length` | 单次响应达到输出限制；检查输出上限及剩余输入预算，不保证原输出可续接 |
-| `context_overflow` | 固定规则、历史或摘要放不进输入预算；检查规则大小及配置，不把预算值当成真实模型窗口 |
+| `context_overflow` | 固定规则、历史、图片或摘要放不进输入预算；检查规则大小、图片张数及配置，不把预算值当成真实模型窗口 |
+| 图片模型未确认支持 | 会话含图片但当前请求模型不在 `AGENT_IMAGE_MODELS` 白名单；切回已确认模型或新建不含图片的会话，不请求模型、不改动已保存会话 |
 | `requires_approval` | 命令尚未执行；用 /approval 或 approval ID 查看并明确决定，不能强行 resume |
 | `no_progress` | 检测到重复动作，停止自动继续；核对原因后另开任务并说明已有进展 |
 | `interrupted_tools` 或未决工具 | 工具可能已执行但结果未保存；先检查工作区，禁止自动重放；需要时另开会话说明实际状态 |
@@ -510,7 +526,7 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 
 需要审批的命令不会因模型说“同意”而执行。批准来自明确的用户入口，审批参数不在模型工具 Schema 中。程序不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要再批准旧工具请求。
 
-目前还没有完整的多提供商逐一验收、图片输入、用户/项目设置系统、Skills 的完整忽略/列表/刷新、可执行扩展加载、外部分享和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
+图片输入目前只支持 `run --image` 的文件入口，chat 的粘贴和附加尚未实现；图片能力依赖显式配置的模型白名单，不是自动探测，5 MiB 是本地文件校验上限而非模型接受保证。目前还没有完整的多提供商逐一验收、用户/项目设置系统、Skills 的完整忽略/列表/刷新、可执行扩展加载、外部分享和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
 
 若要进行编程能力评测，请阅读 [评测任务说明](../../evals/tasks/README.md)。固定五题结果只代表选定子集，不是完整基准成绩，也不能替代真实项目使用验收。
 相关文档：[文档导航](../README.md)、[功能清单](features.md)、[实现契约](../spec/runtime-events.md)、[阶段记录](../history/archive/day08-log.md)。
@@ -520,6 +536,8 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 在启动目录的 `.env` 或启动进程的环境中设置 `AGENT_FALLBACK_MODELS=GLM-5.3-Flash`（示例 ID，需核对账号权限），然后启动 chat。输入 `/model` 查看当前模型及已配置候选；403 后执行 `/model GLM-5.3-Flash`，再输入 `/resume` 继续原轮。选择本身不请求 API，不自动尝试其他候选。中转站整体拒绝访问时，同站其他模型也可能失败；每次失败均停止，工具不会重放，步数照常计入上限。
 
 模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择；启动配置必须仍包含这个模型。历史请求的模型记录不被覆盖。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换来绕过保护。已选择模型的原轮 resume 沿用最后主请求记录的步数上限；新追问使用新的轮次预算。跨端点、跨凭据、自动回退、完整模型目录和推理参数尚未交付。
+
+含图片的会话在发送前会按实际请求模型复查图片能力：切到不在 `AGENT_IMAGE_MODELS` 白名单的模型时，`resume` 和 chat 追问都会明确报错，不请求模型，也不改动已保存会话或消费待提交输入；切回已确认模型后继续沿用原轮与图片。纯查看、取消和无需模型的恢复不受影响。
 
 交互底栏显示运行状态、模型、工作区、会话和已记录请求的指标；窄屏优先显示状态及模型，其余查看 `/session`。`TERM=dumb` 使用终端简化输入，不显示动态底栏；正常支持 ANSI 的终端可设置 `TERM=xterm-256color`。一轮执行后显示本次耗时与平均 TPS（输出 token / 执行时间，包含工具、摘要与等待）。恢复原轮时只统计本次执行片段，不拼造中断期间的耗时；`/session` 可查看保存的最近片段。已完成会话 resume 不新增指标或日志。
 

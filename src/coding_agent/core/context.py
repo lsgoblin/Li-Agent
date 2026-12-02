@@ -12,6 +12,8 @@ from agent_ai.types import Usage
 from agent_core.loop import StreamFn
 from agent_core.state import AgentState
 
+from .images import IMAGE_TOKEN_ESTIMATE, image_count, image_token_estimate, strip_image_payloads
+
 
 @dataclass(frozen=True)
 class PromptSample:
@@ -46,7 +48,7 @@ class CompactPolicy:
 
 def _prompt_bytes(messages, tools) -> bytes:
     return json.dumps(
-        {"messages": messages, "tools": tools or []},
+        {"messages": strip_image_payloads(messages), "tools": tools or []},
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")
@@ -61,9 +63,11 @@ def estimate_prompt_tokens(
     *,
     tools: list[dict[str, Any]] | None = None,
 ) -> int:
-    """估算当前请求输入，包含 reasoning 和工具 Schema。"""
-    # 缺少可复用用量时，沿用 UTF-8 字节数加封装余量。
-    return len(_prompt_bytes(messages, tools)) + 16 * len(messages) + 64
+    """估算当前请求输入，包含 reasoning、工具 Schema 与图片的本地保守预算。"""
+    # 缺少可复用用量时，沿用 UTF-8 字节数加封装余量；图片按张数单独计入，
+    # 不把 base64 传输编码当作文本 token。
+    return (len(_prompt_bytes(messages, tools)) + 16 * len(messages) + 64
+            + image_token_estimate(messages))
 
 
 def should_compact(
@@ -212,6 +216,12 @@ def compact(
         ]
 
     if should_compact(remaining, policy, tools=tools):
+        count = image_count(remaining)
+        if count:
+            raise OverflowError(
+                f"发送视图超出输入预算：含 {count} 张图片，本地按每张 {IMAGE_TOKEN_ESTIMATE} token 估算。"
+                "请减少图片张数或改用更小的图片，或提高 AGENT_CONTEXT_TOKEN_BUDGET。"
+            )
         raise OverflowError("固定消息与最新消息组超过输入预算。")
 
     return remaining
@@ -243,7 +253,7 @@ async def summarize(
             for key, value in message.items()
             if key not in {"reasoning_content", "workspace_files"}
         }
-        for message in messages
+        for message in strip_image_payloads(messages)
     ]
     request = [
         {

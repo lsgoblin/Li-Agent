@@ -26,6 +26,7 @@ from .core.prompt import build_system_prompt
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
 from .core.skills import discover_skills, expand_skill_input, format_diagnostic
 from .core.file_references import FileReferenceError, attach_workspace_files
+from .core.images import ImageAttachment, ImageCapabilityError, require_image_support, to_wire_messages
 from .core.session import SessionStore
 from .config import ApprovalConfig
 from .core.metrics import measured_stream
@@ -57,6 +58,7 @@ async def _execute(
     skill_catalog=None, recover_context: bool = False,
 ) -> AgentState:
     config = await _disk(session_config, config, store, initial.session_id)
+    require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
     if skill_catalog is None:
         skill_catalog = await _disk(discover_skills, config)
     raw_stream = partial(
@@ -151,7 +153,7 @@ async def _execute(
             "input_budget": config.input_token_budget, "max_output_tokens": config.max_output_tokens,
             "max_steps": config.max_steps, "message_count": len(messages),
         })
-        response = measured_stream(raw_stream, messages, schemas, store=store,
+        response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")
         prompt_tokens = None
         usage_events = 0
@@ -282,7 +284,7 @@ async def decide_approval(
 async def run_task(
     task: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
-    workspace_references: bool = False,
+    workspace_references: bool = False, images: list[ImageAttachment] | None = None,
 ) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
@@ -293,7 +295,13 @@ async def run_task(
     task, workspace_files = await _expand_user_input(task, config, catalog, workspace_references=workspace_references)
     store = store or SessionStore(config.session_dir)
     metadata = {"workspace_files": True} if workspace_files else {}
-    session_id = await _disk(store.new_session, task, workspace=workspace, **metadata)
+    image_records = [item.to_record() for item in images] if images else None
+    if image_records and not config.image_input_supported:
+        raise ImageCapabilityError(
+            f"当前模型 {config.model} 未确认支持图片输入；"
+            "请设置 AGENT_IMAGE_MODELS 或改用支持图片的模型。"
+        )
+    session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
     with store.claim(session_id):
         initial = await _disk(store.load, session_id)
         options = {"has_steering": has_steering} if has_steering is not None else {}
@@ -384,6 +392,10 @@ async def submit_turn(
             navigation = await _disk(store.navigation_pending, session_id)
             initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
             initial.messages[-1].update(metadata)
+        # 在写入新轮之前复查实际请求模型；无能力时不落盘、不消费待处理输入。
+        effective = await _disk(session_config, config, store, session_id)
+        require_image_support(initial.messages, model=effective.model,
+                              supported=effective.image_input_supported)
         try:
             if draft:
                 await _disk(store.submit_draft, session_id, prompt, **metadata)

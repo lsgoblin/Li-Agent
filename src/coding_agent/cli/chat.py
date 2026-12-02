@@ -25,6 +25,7 @@ from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import redact
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
+from coding_agent.core.images import ImageCapabilityError
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
@@ -683,6 +684,10 @@ async def chat(
         except (RuntimeError, ValueError, OSError) as exc:
             feedback(str(exc), error=True)
             if message.strip().startswith(("/skill:", PROMPT_PREFIX)) and not (inputs.steering or inputs.followups):
+                inputs.draft = message
+            if (isinstance(exc, ImageCapabilityError) and not message.strip().startswith("/")
+                    and not (inputs.steering or inputs.followups)):
+                # 图片能力不足时保留用户刚输入的内容，避免未发送轮次丢失。
                 inputs.draft = message
             if inputs.steering or inputs.followups:
                 inputs.pending()

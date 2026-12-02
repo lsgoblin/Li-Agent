@@ -21,6 +21,7 @@ from .context import group_messages, shorten_latest_tool_results
 from .disk import exclusive_file_lock, staged_write
 from .export import redact, render_html
 from .approval import approval_request, approved_messages
+from .images import validate_image_records
 from .skill_message import display_text, display_user_message
 
 
@@ -51,6 +52,9 @@ class SessionStore:
             if record["workspace_files"] is not True:
                 raise ValueError("无效的工作区文件引用标记。")
             message["workspace_files"] = True
+        if "images" in record:
+            validate_image_records(record["images"])
+            message["images"] = record["images"]
         return message
 
     @staticmethod
@@ -99,6 +103,11 @@ class SessionStore:
         if any("workspace_files" in m and (m["role"] != "user" or m["workspace_files"] is not True)
                for m in state.messages):
             raise ValueError("工作区文件引用标记只能位于用户消息中且必须为 true。")
+        if any("images" in m and m.get("role") != "user" for m in state.messages):
+            raise ValueError("图片记录只能位于用户消息中。")
+        for m in state.messages:
+            if "images" in m:
+                validate_image_records(m["images"])
         initial_task = next(
             (m.get("content") for m in state.messages if m.get("role") == "user"), None,
         )
@@ -410,7 +419,10 @@ class SessionStore:
                 raise ValueError("无效的会话记录。")
         return state, valid_end, header, pending
 
-    def new_session(self, task: str, *, workspace: str | Path | None = None, workspace_files: bool = False) -> str:
+    def new_session(
+        self, task: str, *, workspace: str | Path | None = None,
+        workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
+    ) -> str:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         self.root.mkdir(parents=True, exist_ok=True)
@@ -418,6 +430,9 @@ class SessionStore:
         header = {"version": 2, "session_id": session_id, "task": task}
         if workspace_files:
             header["workspace_files"] = True
+        if images:
+            validate_image_records(images)
+            header["images"] = images
         if workspace is not None:
             header["workspace"] = str(Path(workspace).resolve())
         data = (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8")
@@ -1001,6 +1016,7 @@ class SessionStore:
             valid_workspace = workspace is not None and Path(workspace).is_dir()
             messages = state.messages
             counts = {role: sum(m["role"] == role for m in messages) for role in ("user", "assistant", "tool")}
+            image_total = sum(len(m.get("images") or ()) for m in messages)
             calls = sum(len(m.get("tool_calls") or []) for m in messages if m["role"] == "assistant")
             call_names = {c["id"]: c["function"]["name"] for m in messages for c in (m.get("tool_calls") or [])}
             failures = [{"node": i, "tool_call_id": m["tool_call_id"], "tool": call_names.get(m["tool_call_id"], "unknown")}
@@ -1017,6 +1033,7 @@ class SessionStore:
                     "selected_model": header.get("selected_model"), "request_metrics": header["request_metrics"],
                     "execution_metrics": header["execution_metrics"],
                     "messages": counts, "tool_calls": calls,
+                    "image_count": image_total,
                     "tool_failure_markers": failures,
                     "request": request, "uncheckpointed_request": known_request if request is None else None,
                     "summary_until": state.summary_until, "has_summary": bool(state.summary),

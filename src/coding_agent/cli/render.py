@@ -17,6 +17,7 @@ from agent_core.state import AgentState
 from agent_core.events import RunEvent
 from coding_agent.config import ApprovalConfig, Config
 from coding_agent.core.export import redact
+from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE
 from .status import metrics_text
 
 console = Console()
@@ -105,6 +106,8 @@ def render_diagnostics(
              f"原因与建议：{reason}",
              f"tokens in={info['tokens_in']} out={info['tokens_out']}（完整快照中的已报告累计量；不保证完整计费量）",
              f"messages={info['messages']} tool_calls={info['tool_calls']}",
+             *([f"images={info['image_count']}（本地按每张 {IMAGE_TOKEN_ESTIMATE} token 估算输入；文件大小上限与 token 预算分别处理）"]
+               if info.get("image_count") else []),
              f"工具失败文本标记={len(info['tool_failure_markers'])}，最近位置=" + json.dumps(info['tool_failure_markers'][-5:], ensure_ascii=False),
              f"compact_summary={info['has_summary']} summary_until={info['summary_until']} "
              f"summary_error={info['summary_error'] or 'none'} branch_summaries={info['branch_summary_count']} "
@@ -124,6 +127,9 @@ def render_diagnostics(
     if not info["workspace_exists"]:
         lines.append("工作区不存在或未绑定，不能自动恢复。")
     if status == "context_overflow" and info["workspace_exists"] and info["version"] == 2:
+        if info.get("image_count"):
+            lines.append(f"当前会话含 {info['image_count']} 张图片；本地按每张 {IMAGE_TOKEN_ESTIMATE} token 估算输入。"
+                         "可减少图片张数或改用更小的图片，或提高 AGENT_CONTEXT_TOKEN_BUDGET。")
         lines.append("可精简用户和项目规则，检查 AGENT_SKILL_PATHS，用 resume --no-skills 关闭自动技能发现。")
         lines.append("核对模型限制后可调整 AGENT_CONTEXT_TOKEN_BUDGET，再运行普通 resume。")
         if not info["can_recover_context"]:
@@ -277,6 +283,13 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
+    if state.stop_reason == "context_overflow" and any(m.get("images") for m in state.messages):
+        count = sum(len(m.get("images") or ()) for m in state.messages)
+        console.print(
+            f"当前会话含 {count} 张图片；本地按每张 {IMAGE_TOKEN_ESTIMATE} token 估算输入。"
+            "可减少图片张数或改用更小的图片，或提高 AGENT_CONTEXT_TOKEN_BUDGET。",
+            markup=False, highlight=False, emoji=False,
+        )
     console.print(f"tokens in={state.tokens_in} out={state.tokens_out}")
     if show_bash_results:
         calls = {c["id"]: c["function"] for m in state.messages for c in m.get("tool_calls", [])}
