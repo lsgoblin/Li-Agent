@@ -67,7 +67,7 @@ uv run li-agent chat --session SESSION_ID
 
 ## 3. 配置参考
 
-同一设置按 **显式 CLI > 进程环境 > 启动目录 `.env` > 项目设置 > 用户设置 > 默认值** 取值，以每个设置实际支持的来源为准。模型连接只读取 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，三项均必填。缺失或空白时会列出配置项并停止启动。`.env` 只向进程补入尚未设置的变量，空白的进程变量也会阻止同名 `.env` 值回退。这也保留了 `NO_PROXY` 等变量的现有用法。
+同一设置按 **显式 CLI > 进程环境 > 启动目录 `.env` > 可信项目设置 > 用户设置 > 默认值** 取值，以每个设置实际支持的来源为准。模型连接只读取 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，三项均必填。缺失或空白时会列出配置项并停止启动。`.env` 只向进程补入尚未设置的变量，空白的进程变量也会阻止同名 `.env` 值回退。这也保留了 `NO_PROXY` 等变量的现有用法。
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -125,9 +125,17 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 
 `approval` 查看和取消仅加载会话目录及用于核对审批的 Bash 启动配置。批准或拒绝后继续、以及切换模型后恢复时，若已有原轮请求记录，步数上限沿用该记录，当地的 `runtime.maxSteps` 不参与取值。
 
-项目文件只在有效工作区根查找。包含 `runtime` 的文件必须落在工作区内，即使它同时包含 Skills 设置。同 Git 根内指向工作区外的链接只兼容没有 `runtime` 的文件，其 Skills 设置仍需按原规则信任；指向 Git 根外的链接会被拒绝。
+项目设置默认跳过，包括非交互运行。需要使用这些设置时，可以临时允许当前项目，也可以记住决定：
 
-缺少文件或缺少键时回退到较低层。JSON 语法及结构错误、`runtime` 中的未知键会报错。只有最终选中的值会检查类型和范围，所选值无效时停止启动并指出来源与键，组合预算错误列出三个来源。提示省略设置值。项目的上述三个标量在交互及非交互入口均可读取。凭据、端点、shell、审批和工作区保护由现有入口处理。文件顶层的 Skills 设置继续按[原技能信任与路径规则](#15-skills-使用)处理。
+```powershell
+uv run li-agent run "检查项目" --workspace D:/work/demo --trust-project
+uv run li-agent trust-project --workspace D:/work/demo --allow
+uv run li-agent trust-project --workspace D:/work/demo --deny
+```
+
+`--no-trust-project` 可以临时跳过已授权的项目设置及 Skills。`run`、`resume`、`chat`、`compact`、`fork --summary` 和审批后继续都支持单次决定。使用 `chat --trust-project --session ID` 时授权的是该会话绑定的项目。现有终端会话重新打开工作区或重启后可读取新保存的设置。只想允许项目 Skills 时可继续使用 `--trust-project-skills`。项目授权不批准 Bash 命令。文件范围与两种信任的优先级见[项目资源信任契约](../spec/context.md#项目资源信任)。
+
+缺少可加载的文件或缺少键时回退到较低层。JSON 语法及结构错误、`runtime` 中的未知键会报错。只有最终选中的值会检查类型和范围，所选值无效时停止启动并指出来源与键，组合预算错误列出三个来源。提示省略设置值。
 
 ## 4. 日常对话与运行控制
 
@@ -354,13 +362,15 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | 命令 | 用途 | 常用参数 |
 | --- | --- | --- |
 | `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
-| `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools`、`--temporary` |
-| `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--verbose-tools` |
+| `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools`、`--temporary` |
+| `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools` |
+| `rpc` | stdin/stdout 本地持久 RPC（JSONL 请求、响应与运行事件） | `--workspace`、`--max-steps`、`--sessions-dir`、`--skill`、`--no-skills`、`--trust-project` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
 | `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
 | `approval ID` | 默认查看待审批请求；显式决定后处理 | `--decision`、`--token`、`--sessions-dir` |
 | `trust-skills` | 持久化项目技能信任决定 | `--workspace`、`--allow/--deny` |
+| `trust-project` | 持久化项目运行设置与 Skills 的信任决定 | `--workspace`、`--allow/--deny` |
 | `name ID "名称"` | 命名会话 | `--sessions-dir` |
 | `history ID` | 浏览轮次或消息节点 | `--messages`、`--all`、`--sessions-dir` |
 | `tree` | 查看会话分支树 | `--workspace`、`--sessions-dir` |
@@ -383,7 +393,7 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 
 一次只指定一种来源：位置参数 `TASK`、`--file PATH` 或 `--stdin`。指定 `TASK` 或 `--file` 时，run 不读取 stdin。省略这三种来源时，run 自动读取已重定向的 stdin。隐式和显式 stdin 都读到 EOF，连接交互终端时直接报错。文件路径相对于启动目录解析，`--workspace` 指定工具工作区。
 
-文件和 stdin 必须使用 UTF-8，允许开头带 UTF-8 BOM。正文的中文、换行和首尾空白会保留。来源冲突、文件缺失或不可读、stdin 读取失败、UTF-8 解码失败、空任务或全空白任务会在启动 App 前写入 stderr。各输入方式共用原有 stdout 文本格式，可继续用 `--no-stream` 获取结束时的输出。
+文件和 stdin 必须使用 UTF-8，允许开头带 UTF-8 BOM。正文的中文、换行和首尾空白会保留。来源冲突、文件缺失或不可读、stdin 读取失败、UTF-8 解码失败、空任务或全空白任务会在启动 App 前写入 stderr。各输入方式默认使用 stdout 文本格式，可用 `--no-stream` 获取结束时的输出。脚本可以为 `run` 和 `resume` 加 `--json`，按行读取实时事件。该模式的 stdout 只包含 JSON 对象，错误信息写到 stderr。字段和结束语义见 [JSONL 输出契约](../spec/runtime-events.md#jsonl-输出)。
 
 PowerShell 读取文件或传入文本时，可使用以下命令。Windows PowerShell 5.1 默认通过 ASCII 向外部程序发送管道文本，示例为当前终端设置 UTF-8。
 
@@ -399,6 +409,19 @@ $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 uv run li-agent run --file "task.txt"
 uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'coding_agent', 'run'], input=Path('task.txt').read_bytes()).returncode)"
 ```
+
+#### 本地 RPC（stdin/stdout）
+
+`rpc` 在 stdin/stdout 上提供单连接的本地持久协议，供脚本或外部程序跨进程提交、停止、查询和订阅运行事件。协议是一行一个 UTF-8 JSON 对象（LF 分隔，接受行尾 `\r`），stdout 只写协议记录，诊断走 stderr。请求用 `type` 指定命令：`submit`（`message`）、`new`（`message`）、`stop`、`status`、`subscribe`/`unsubscribe`、`shutdown`；可选 `id` 会在响应中回显，用于配对。响应是 `type:"response"` 记录，运行事件是 `type:"event"` 记录并沿用 `run --json` 的字段与脱敏。一条连接同时最多一个活动运行，运行中再提交返回忙碌错误；首个 `submit` 创建会话，后续提交在同一连接内续接该会话（被取消等未完成状态下普通 `submit` 被既有守卫拒绝，不自动重放旧轮）。要在同一连接上开始一个与旧会话无关的新任务，用 `new`：空闲时创建全新会话并返回新的 `session_id` 与 `run_id`，旧会话保留可查。`stop` 取消当前运行，`shutdown` 停止并退出（0），仅 stdin EOF（无写失败）也正常退出（0），stdout 断开（可观察写失败）时收尾并保存后稳定以 2 退出（不会因解释器刷新变成 120）。示例请求：
+
+```text
+{"id":1,"type":"submit","message":"列出 README 的步骤"}
+{"id":2,"type":"status"}
+{"id":3,"type":"new","message":"换一个全新任务"}
+{"id":4,"type":"shutdown"}
+```
+
+完整命令、字段与结束语义见 [本地持久 RPC 契约](../spec/runtime-events.md#本地持久-rpcstdinstdout)。
 
 ### 9.2 chat 命令
 
@@ -487,7 +510,7 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 
 需要审批的命令不会因模型说“同意”而执行。批准来自明确的用户入口，审批参数不在模型工具 Schema 中。程序不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要再批准旧工具请求。
 
-目前还没有完整的多提供商逐一验收、图片输入、用户/项目设置系统、Skills 的完整忽略/列表/刷新、可执行扩展加载、外部分享、JSON 事件模式和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
+目前还没有完整的多提供商逐一验收、图片输入、用户/项目设置系统、Skills 的完整忽略/列表/刷新、可执行扩展加载、外部分享和 RPC 产品入口。未列出的能力以 [功能清单](features.md) 为准；本地 Pi 参照不内置 MCP、子 Agent 或计划模式，它们不作为当前默认产品能力。
 
 若要进行编程能力评测，请阅读 [评测任务说明](../../evals/tasks/README.md)。固定五题结果只代表选定子集，不是完整基准成绩，也不能替代真实项目使用验收。
 相关文档：[文档导航](../README.md)、[功能清单](features.md)、[实现契约](../spec/runtime-events.md)、[阶段记录](../history/archive/day08-log.md)。
@@ -566,3 +589,9 @@ Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/sett
 ## 16. 开发者接口
 
 应用可通过 `BashOptions` 注入 Shell 路径、执行后端、命令前缀和纯上下文 hook；契约与纯度要求见 [工具契约的应用注入一节](../spec/tools.md#应用注入bashoptions)。
+
+## 17. 提示模板
+
+把常用提示保存为 `~/.coding-agent/prompts/名称.md`，或放到可信工作区的 `.coding-agent/prompts/名称.md`。例如 `review.md` 正文为“检查 $1，重点关注 ${2:-正确性}”。
+
+在 chat 输入 `/prompts` 查看名称、位置和同名诊断，用 `/prompt:review "src/main.py" "错误处理"` 提交。运行中可用 `/follow /prompt:review "src/main.py"` 排队，非交互可用 `li-agent run '/prompt:review "src/main.py"'`。展开后的正文作为一条用户消息进入历史。占位符与信任规则见[提示模板契约](../spec/prompt-templates.md)。

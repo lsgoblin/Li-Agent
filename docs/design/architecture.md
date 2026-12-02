@@ -179,7 +179,8 @@ CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别�
 
 - `core/skills.py`：`SKILL.md` 解析、来源发现、冲突与诊断、`SkillGrant` 授权校验、快照指纹与显式展开（`expand_skill_input`）。规模上限与读取边界见 [Skills 契约](../spec/skills.md)。
 - `core/ignore.py`：逐目录读取 `.gitignore`/`.ignore`/`.fdignore`，实现 gitignore 常用子集，不引入新依赖。
-- `core/skill_settings.py`：用户与项目配置、来源顺序、信任与开关解析；项目配置不能授予信任，未信任时不读项目 Skills 配置或内容。
+- `config.py`：按有效工作区加载运行设置，并以用户决定和单次参数判定[项目资源信任](../spec/context.md#项目资源信任)。
+- `core/skill_settings.py`：Skills 配置、来源顺序和加载开关。它复用项目资源判定，兼容仅限 Skills 的决定，并持锁更新用户文件。
 - `cli/skill_view.py`：`/skills` 列表渲染、刷新差异与进程内快照缓存；`/skill:` 补全与草稿处理在 `cli/chat.py`。
 - `core/skill_message.py`：显式调用的冻结消息解析与显示视图；历史、分支草稿与 HTML 导出显示原文，JSONL 保留完整正文。
 - 应用在 run 启动、chat 每条新消息保存前、resume 启动各扫描一次；整轮复用同一 catalog，工具批次中途不换表。

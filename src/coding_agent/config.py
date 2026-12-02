@@ -77,6 +77,29 @@ def read_settings(path: Path) -> dict:
     return value
 
 
+PROJECT_RESOURCE_TRUST = "trustedProjectResources"
+
+
+def project_resource_decisions(settings: dict) -> dict[str, bool]:
+    decisions = settings.get(PROJECT_RESOURCE_TRUST, {})
+    if not isinstance(decisions, dict) or any(
+        not isinstance(path, str) or not Path(path).is_absolute() or type(allowed) is not bool
+        for path, allowed in decisions.items()
+    ):
+        raise ValueError(f"用户设置 [{PROJECT_RESOURCE_TRUST}] 必须是绝对项目根到布尔值的映射。")
+    return decisions
+
+
+def project_resource_trust(root: Path, settings: dict, override: bool | None) -> bool | None:
+    if override is not None and type(override) is not bool:
+        raise ValueError("trust_project_resources 必须是布尔值或 None。")
+    decisions = project_resource_decisions(settings)
+    if override is not None:
+        return override
+    applicable = {allowed for path, allowed in decisions.items() if Path(path).resolve() == root}
+    return False not in applicable if applicable else None
+
+
 _RUNTIME_FIELDS = {
     "maxSteps": "max_steps",
     "useSummary": "use_summary",
@@ -84,16 +107,17 @@ _RUNTIME_FIELDS = {
 }
 
 
-def _runtime_settings(path: Path, workspace: Path | None = None) -> dict:
-    outside_workspace = False
-    if workspace is not None:
-        target = path.resolve()
-        outside_workspace = not target.is_relative_to(workspace)
-        if outside_workspace and not target.is_relative_to(project_root(workspace)):
-            raise ValueError(f"{path}：项目设置路径超出工作区。")
+def _project_runtime_settings(path: Path, workspace: Path, root: Path) -> dict:
+    target = path.resolve()
+    if not target.is_relative_to(root):
+        raise ValueError(f"{path}：项目设置路径超出工作区。")
     settings = read_settings(path)
-    if outside_workspace and "runtime" in settings:
+    if not target.is_relative_to(workspace) and "runtime" in settings:
         raise ValueError(f"{path} [runtime]：项目设置路径超出工作区。")
+    return settings
+
+
+def _runtime_settings(path: Path, settings: dict) -> dict:
     runtime = settings.get("runtime", {})
     if not isinstance(runtime, dict):
         raise ValueError(f"{path} [runtime] 必须是 JSON 对象。")
@@ -163,12 +187,13 @@ class Config:
     no_skills: bool | None = None
     enable_skill_commands: bool | None = None
     trust_project_skills: bool | None = None
+    trust_project_resources: bool | None = None
 
     def __post_init__(self) -> None:
         if (not isinstance(self.skill_paths, tuple)
                 or any(not isinstance(p, str) or not p.strip() for p in self.skill_paths)):
             raise _ConfigError("skill_paths 必须是非空路径字符串的元组。", "skill_paths")
-        for name in ("no_skills", "enable_skill_commands", "trust_project_skills"):
+        for name in ("no_skills", "enable_skill_commands", "trust_project_skills", "trust_project_resources"):
             if getattr(self, name) is not None and type(getattr(self, name)) is not bool:
                 raise _ConfigError(f"{name} 必须是布尔值或 None。", name)
         for name in ("base_url", "model"):
@@ -254,6 +279,8 @@ class Config:
         cls, *, workspace: str | None = None, session_dir: str | None = None,
         max_steps: int | None = None, env: StartupEnv | None = None,
         session_scope: Callable[[str], tuple[str | None, int | None]] | None = None,
+        trust_project_resources: bool | None = None,
+        trust_scope: Path | None = None,
     ) -> "Config":
         """读取启动目录环境，并为新工作区或绑定会话解析运行设置。"""
         env = env if env is not None else StartupEnv()
@@ -279,14 +306,21 @@ class Config:
             values[field] = value
             sources[field] = source
 
-        def apply_file(path: Path, workspace: Path | None = None) -> None:
-            for key, value in _runtime_settings(path, workspace).items():
+        def apply_settings(path: Path, settings: dict) -> None:
+            for key, value in _runtime_settings(path, settings).items():
                 set_value(_RUNTIME_FIELDS[key], value, f"{path} [runtime.{key}]")
 
-        apply_file(Path.home() / ".coding-agent/settings.json")
+        user_path = Path.home() / ".coding-agent/settings.json"
+        user_settings = read_settings(user_path)
+        apply_settings(user_path, user_settings)
         if project is not None:
-            root = Path(project).resolve()
-            apply_file(root / ".coding-agent/settings.json", root)
+            project_workspace = Path(project).resolve()
+            root = project_root(project_workspace)
+            if trust_scope is not None and root != trust_scope:
+                trust_project_resources = None
+            if project_resource_trust(root, user_settings, trust_project_resources):
+                path = project_workspace / ".coding-agent/settings.json"
+                apply_settings(path, _project_runtime_settings(path, project_workspace, root))
 
         for name, parse, expected in (
             ("context_token_budget", int, "整数"),
@@ -324,7 +358,7 @@ class Config:
             return cls(
                 api_key=connection["AGENT_API_KEY"], base_url=connection["AGENT_BASE_URL"],
                 model=connection["AGENT_MODEL"], workspace=project if project is not None else workspace,
-                session_dir=session_dir, **values,
+                session_dir=session_dir, trust_project_resources=trust_project_resources, **values,
             )
         except _ConfigError as exc:
             origins = "、".join(sources.get(name, f"默认值 [{name}]") for name in exc.fields)

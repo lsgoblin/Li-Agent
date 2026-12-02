@@ -13,8 +13,9 @@ from typer.testing import CliRunner
 from agent_core.state import AgentState
 from coding_agent.cli import chat as chat_cli, main as cli
 from coding_agent.config import Config, StartupEnv
+from coding_agent.core.disk import exclusive_file_lock
 from coding_agent.core.session import SessionStore
-from coding_agent.core.skill_settings import resolve_skill_settings
+from coding_agent.core.skill_settings import remember_project_trust, resolve_skill_settings
 
 
 def test_config_explicit_connection_and_runtime_defaults() -> None:
@@ -168,6 +169,8 @@ def test_file_precedence_preserves_false_zero_and_workspace_scope(settings_envir
     subdir = a / "subdir"
     subdir.mkdir()
     monkeypatch.setenv("AGENT_WORKSPACE", str(a))
+    for workspace in (a, b, launch):
+        remember_project_trust(workspace, True, resources=True)
 
     chosen = Config.from_env()
     assert (chosen.max_steps, chosen.use_summary, chosen.context_safety_margin) == (8, False, 0)
@@ -195,6 +198,7 @@ def test_winning_value_and_combined_budget_errors_name_sources(settings_environm
     home, launch, a, _ = settings_environment
     settings(home, maxSteps="invalid")
     project = settings(a, maxSteps=2, useSummary="synthetic-key", contextSafetyMargin=9000)
+    remember_project_trust(a, True, resources=True)
     with pytest.raises(ValueError) as error:
         Config.from_env(workspace=str(a))
     assert str(project) in str(error.value) and "runtime.useSummary" in str(error.value)
@@ -234,9 +238,10 @@ def test_settings_reject_invalid_files_and_forbidden_keys(settings_environment, 
     path = settings(a)
     path.write_text(content, encoding="utf-8")
     with pytest.raises(ValueError) as error:
-        Config.from_env(workspace=str(a))
+        Config.from_env(workspace=str(a), trust_project_resources=True)
     assert str(path) in str(error.value) and key in str(error.value)
     assert "synthetic-key" not in str(error.value)
+    assert Config.from_env(workspace=str(a)).max_steps == Config.max_steps
 
 
 def test_run_and_resume_load_only_the_effective_project(settings_environment, monkeypatch):
@@ -244,6 +249,7 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
     settings(launch, maxSteps=False)
     settings(a, maxSteps=False)
     settings(b, maxSteps=9, contextSafetyMargin=0)
+    remember_project_trust(b, True, resources=True)
     monkeypatch.setenv("AGENT_WORKSPACE", str(a))
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "4001")
     monkeypatch.setenv("AGENT_SESSION_DIR", " ")
@@ -267,12 +273,18 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 2 and str(b) in result.output and "runtime.maxSteps" in result.output
     assert runner.invoke(cli.app, [*args, "--max-steps", "3"]).exit_code == 0
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "0")
+    assert runner.invoke(cli.app, [*args, "--no-trust-project"]).exit_code == 0
 
 
-def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monkeypatch):
+@pytest.mark.parametrize("once", [False, True])
+def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monkeypatch, once):
     _, _, a, b = settings_environment
     settings(a, maxSteps=8)
     settings(b, maxSteps=9)
+    if not once:
+        for workspace in (a, b):
+            remember_project_trust(workspace, True, resources=True)
     store = SessionStore("sessions")
     sid = store.new_session("task", workspace=b)
     state = AgentState(session_id=sid, step=1, finished=True, stop_reason="done",
@@ -298,14 +310,16 @@ def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monk
     monkeypatch.setattr(chat_cli, "new_prompt", Prompt)
     monkeypatch.setattr(chat_cli, "run_task", run)
     monkeypatch.setattr(chat_cli, "submit_turn", submit)
-    result = CliRunner().invoke(cli.app, ["chat", "-w", str(a), "--session", sid, "--sessions-dir", "sessions"])
+    args = ["chat", "-w", str(a), "--session", sid, "--sessions-dir", "sessions"]
+    result = CliRunner().invoke(cli.app, [*args, "--trust-project"] if once else args)
     assert result.exit_code == 0, result.exception
-    assert seen == [("first", 8), ("second", 9)]
+    assert seen == [("first", Config.max_steps if once else 8), ("second", 9)]
 
 
 def test_selected_model_resume_uses_saved_limit(settings_environment, monkeypatch):
     _, _, a, b = settings_environment
     settings(b, maxSteps=False)
+    remember_project_trust(b, True, resources=True)
     monkeypatch.setenv("AGENT_WORKSPACE", str(a))
     monkeypatch.setenv("AGENT_FALLBACK_MODELS", "alternate")
     store = SessionStore("sessions")
@@ -328,6 +342,7 @@ def test_startup_env_tracks_dotenv_and_new_process_values(settings_environment, 
     monkeypatch.delenv("AGENT_MAX_OUTPUT_TOKENS")
     (launch / ".env").write_text("AGENT_MAX_OUTPUT_TOKENS=9000\n", encoding="utf-8")
     settings(b, contextSafetyMargin=32000)
+    remember_project_trust(b, True, resources=True)
     env = StartupEnv()
     assert Config.from_env(workspace=str(a), env=env).max_output_tokens == 9000
     with pytest.raises(ValueError) as error:
@@ -366,11 +381,62 @@ def test_same_repo_settings_link_only_allows_skills(settings_environment):
 
     path.write_text('{"skills":["custom-skills"],"runtime":{"maxSteps":1}}', encoding="utf-8")
     with pytest.raises(ValueError, match=r"\[runtime\].*超出工作区"):
-        Config.from_env(workspace=str(subdir))
+        Config.from_env(workspace=str(subdir), trust_project_resources=True)
+    assert Config.from_env(workspace=str(subdir)).max_steps == Config.max_steps
 
     alternate = repo / "alternate"
     alternate.mkdir()
     (outside / "settings.json").write_text('{"skills":["custom-skills"]}', encoding="utf-8")
     link(alternate / ".coding-agent", outside)
     with pytest.raises(ValueError, match="超出工作区"):
-        Config.from_env(workspace=str(alternate))
+        Config.from_env(workspace=str(alternate), trust_project_resources=True)
+    assert Config.from_env(workspace=str(alternate)).max_steps == Config.max_steps
+
+
+def test_project_resource_decisions_are_separate_from_legacy_skills(settings_environment):
+    home, _, a, b = settings_environment
+    (a / ".git").mkdir()
+    child = a / "child"
+    child.mkdir()
+    project = settings(child, maxSteps=8)
+    payload = json.loads(project.read_text(encoding="utf-8"))
+    payload["trustedProjectResources"] = {str(a): True}
+    project.write_text(json.dumps(payload), encoding="utf-8")
+    user = settings(home, maxSteps=12)
+    remember_project_trust(child, True)
+
+    def load(**flags):
+        config = Config.from_env(workspace=str(child), **flags)
+        return config.max_steps, resolve_skill_settings(config).trusted
+
+    assert load() == (12, True)
+    runner = CliRunner()
+    args = ["trust-project", "--workspace", str(child)]
+    result = runner.invoke(cli.app, [*args, "--allow"])
+    assert result.exit_code == 0
+    assert json.loads(user.read_text(encoding="utf-8"))["trustedProjectResources"] == {str(a): True}
+    assert load() == (8, True)
+    assert load(trust_project_resources=False) == (12, False)
+    assert Config.from_env(workspace=str(b)).max_steps == 12
+    assert runner.invoke(cli.app, [*args, "--deny"]).exit_code == 0
+    assert load() == (12, False)
+    assert load(trust_project_resources=True) == (8, True)
+    assert not resolve_skill_settings(replace(
+        Config.from_env(workspace=str(child), trust_project_resources=False), trust_project_skills=True,
+    )).trusted
+    assert resolve_skill_settings(replace(
+        Config.from_env(workspace=str(child)), trust_project_skills=True,
+    )).trusted
+
+
+def test_trust_commands_do_not_overwrite_busy_user_settings(settings_environment):
+    home, _, a, _ = settings_environment
+    user = settings(home, maxSteps=12)
+    before = user.read_bytes()
+    runner = CliRunner()
+    with exclusive_file_lock(user.with_suffix(".lock"), "already locked"):
+        for command in ("trust-project", "trust-skills"):
+            result = runner.invoke(cli.app, [command, "-w", str(a), "--allow"])
+            assert result.exit_code == 2 and "另一个进程" in result.output
+            assert user.read_bytes() == before
+    assert runner.invoke(cli.app, ["trust-project", "-w", str(a), "--allow"]).exit_code == 0

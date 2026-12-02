@@ -25,6 +25,7 @@ from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import redact
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
+from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .run_input import RunInput
@@ -39,6 +40,7 @@ COMMANDS = {
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
+    "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
     "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
@@ -68,6 +70,7 @@ class CommandCompleter(Completer):
         self.running = running
         self.skills = skills or (lambda: ())
         self.workspace = workspace
+        self.templates = lambda: ()
 
     def get_completions(self, document, complete_event):
         text = document.text
@@ -80,6 +83,12 @@ class CommandCompleter(Completer):
             for value, replaced, label in complete_workspace_files(before, self.workspace()):
                 yield Completion(value, start_position=-replaced, display=label)
         if document.cursor_position != len(text):
+            return
+        if text.startswith(PROMPT_PREFIX) and not any(c.isspace() for c in text):
+            prefix = text[len(PROMPT_PREFIX):].lower()
+            for name in self.templates():
+                if name.startswith(prefix) and name != prefix:
+                    yield Completion(name, start_position=-len(prefix))
             return
         if text.startswith("/skill:"):
             if any(c.isspace() for c in text):
@@ -252,10 +261,20 @@ async def chat(
             # 补全不能把磁盘错误抛进输入循环；错误在 /skills 中如实展示。
             return ()
 
+    def template_catalog():
+        return discover_prompt_templates(replace(config, workspace=skill_workspace()))
+
+    def template_names():
+        try:
+            return sorted(template_catalog()[0])
+        except (OSError, RuntimeError, ValueError):
+            return ()
+
     def attach_completions() -> None:
         completer = getattr(prompt, "completer", None)
         if isinstance(completer, CommandCompleter):
             completer.skills = completion_rows
+            completer.templates = template_names
             completer.workspace = lambda: status.workspace or config.workspace
 
     def bind_status():
@@ -323,7 +342,7 @@ async def chat(
             shown_approval = None
         resume_current = False
         try:
-            if stripped.startswith("/") and not stripped.startswith("/skill:") and "\n" not in stripped:
+            if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
                 if command not in COMMANDS:
                     raise ValueError("未知命令，输入 /help 查看可用命令。")
@@ -341,6 +360,17 @@ async def chat(
                         if args[0] not in (config.model, *config.fallback_models):
                             raise ValueError("模型未配置，请设置 AGENT_FALLBACK_MODELS。")
                         config = replace(config, model=args[0], fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
+                    continue
+                if command == "/prompts":
+                    if args:
+                        raise ValueError("用法：/prompts")
+                    templates, diagnostics = await run_disk(template_catalog)
+                    if not templates:
+                        feedback("暂无可用提示模板。")
+                    for name, path in sorted(templates.items()):
+                        feedback(f"{PROMPT_PREFIX}{name} · {path}")
+                    for diagnostic in diagnostics:
+                        feedback(diagnostic)
                     continue
                 if command == "/skills":
                     if len(args) > 1 or (args and args[0] != "refresh"):
@@ -652,7 +682,7 @@ async def chat(
                     inputs.pending()
         except (RuntimeError, ValueError, OSError) as exc:
             feedback(str(exc), error=True)
-            if message.strip().startswith("/skill:") and not (inputs.steering or inputs.followups):
+            if message.strip().startswith(("/skill:", PROMPT_PREFIX)) and not (inputs.steering or inputs.followups):
                 inputs.draft = message
             if inputs.steering or inputs.followups:
                 inputs.pending()

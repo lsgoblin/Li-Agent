@@ -473,7 +473,7 @@ def render_not_implemented(exc: NotImplementedError) -> None:
     console.print("先实现 src/agent_core/loop.py 的最小闭环，见 README 的实现顺序。")
 
 
-def render_error(exc: Exception, *, redact_credentials: bool = False) -> None:
+def render_error(exc: Exception, *, redact_credentials: bool = False, stderr: bool = False) -> None:
     message = str(exc)
     if redact_credentials:
         try:
@@ -482,4 +482,5 @@ def render_error(exc: Exception, *, redact_credentials: bool = False) -> None:
             secrets = ()
         stripped_secrets = tuple(secret.strip() for secret in secrets)
         message = redact(message, (*secrets, *stripped_secrets))
-    console.print(message, style="red", markup=False, highlight=False, emoji=False)
+    output = status_console if stderr else console
+    output.print(message, style="red", markup=False, highlight=False, emoji=False)

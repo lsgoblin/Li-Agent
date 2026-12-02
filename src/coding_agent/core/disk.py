@@ -18,6 +18,33 @@ async def run_disk(function, *args, **kwargs):
 
 
 @contextmanager
+def exclusive_file_lock(path: Path, busy_message: str):
+    """保留锁文件，进程退出时由操作系统释放锁。"""
+    with path.open("a+b") as lock:
+        if lock.seek(0, os.SEEK_END) == 0:
+            lock.write(b"0")
+            lock.flush()
+        lock.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError(busy_message) from exc
+        try:
+            yield
+        finally:
+            lock.seek(0)
+            if os.name == "nt":
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
 def staged_write(target: Path, content: bytes):
     """在同一目录准备完整文件，交给调用方替换目标。"""
     path = None

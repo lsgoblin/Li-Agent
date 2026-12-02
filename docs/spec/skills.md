@@ -33,6 +33,8 @@ description: 票据归档：生成带归档编号的回执时使用。
 
 项目范围内的显式路径也要求项目信任。信任绑定真实项目根，不能由项目自己的配置授予。
 
+[项目资源信任](context.md#项目资源信任)也可用于 Skills。优先采用 `--no-trust-project` 的拒绝，其次采用单次 Skills 参数，再采用项目资源的单次允许或用户文件中的项目资源决定。以上均未指定时才采用 `trust-skills` 的旧记录。旧记录只授权 Skills。
+
 ## 配置子集
 
 只使用以下 JSON 子集；文件为用户 `~/.coding-agent/settings.json` 和可信工作目录 `.coding-agent/settings.json`：

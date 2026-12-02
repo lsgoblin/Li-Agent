@@ -18,7 +18,7 @@ from uuid import uuid4
 from agent_core.state import AgentState
 
 from .context import group_messages, shorten_latest_tool_results
-from .disk import staged_write
+from .disk import exclusive_file_lock, staged_write
 from .export import redact, render_html
 from .approval import approval_request, approved_messages
 from .skill_message import display_text, display_user_message
@@ -1058,30 +1058,12 @@ class SessionStore:
         lock_path = path.with_suffix(".lock")
         if not lock_path.resolve().is_relative_to(self.root):
             raise ValueError("锁文件路径超出存储目录。")
-        with lock_path.open("a+b") as lock:
-            if lock.seek(0, os.SEEK_END) == 0:
-                lock.write(b"0")
-                lock.flush()
-            lock.seek(0)
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError as exc:
-                raise RuntimeError("会话正在另一个进程中运行。") from exc
+        with exclusive_file_lock(lock_path, "会话正在另一个进程中运行。"):
             try:
                 self._write_heads[session_id] = None
                 yield
             finally:
                 self._write_heads.pop(session_id, None)
-                lock.seek(0)
-                if os.name == "nt":
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
     def list_sessions(self) -> list[str]:
         return sorted(

@@ -14,13 +14,15 @@ from pathlib import Path
 import typer
 
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
-from coding_agent.config import Config, StartupEnv
+from coding_agent.config import Config, StartupEnv, project_root
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
 
 from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
 from .chat import chat
+from .json_events import JsonEvents
+from .rpc import run_rpc
 
 app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
 
@@ -72,12 +74,14 @@ def run_command(
     max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
+    json_events: bool = typer.Option(False, "--json", help="逐行输出 JSON 运行事件"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     temporary: bool = typer.Option(False, "--temporary", help="会话记录仅保存在内存中"),
     skill: list[str] | None = typer.Option(None, "--skill", help="额外技能文件或目录，可重复"),
     no_skills: bool | None = typer.Option(None, "--no-skills/--skills", help="关闭自动发现，仍加载 --skill"),
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project", help="仅本次决定项目资源信任"),
 ) -> None:
     """执行一个任务。未指定输入时，从管道或重定向读取 stdin。"""
     try:
@@ -88,24 +92,36 @@ def run_command(
 
     renderer = None
     try:
-        config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps)
+        config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
+                                 trust_project_resources=trust_project)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
+        events = JsonEvents(config.api_key) if json_events else None
+        if stream and not json_events:
+            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
         options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
-        state = asyncio.run(run_task(task, config, on_event=_skill_events(renderer), **options))
+        state = asyncio.run(run_task(task, config, on_event=events or _skill_events(renderer), **options))
+        if events is not None:
+            events.check_output()
     except NotImplementedError as exc:
-        render_not_implemented(exc)
+        if json_events:
+            render_error(exc, redact_credentials=True, stderr=True)
+        else:
+            render_not_implemented(exc)
         raise typer.Exit(code=2) from exc
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc, redact_credentials=True)
+        render_error(exc, redact_credentials=True, stderr=json_events)
         raise typer.Exit(code=2) from exc
+    except KeyboardInterrupt:
+        if json_events:
+            raise typer.Exit(code=130) from None
+        raise
     finally:
         if renderer is not None:
             renderer.close()
 
     if renderer is not None:
         renderer.finish(state)
-    else:
+    elif not json_events:
         render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
     raise typer.Exit(code=0 if state.finished else 1)
 
@@ -117,34 +133,69 @@ def resume_command(
     recover_context: bool = typer.Option(False, "--recover-context", help="溢出时允许在发送视图中省略最新工具组过大的结果正文"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
+    json_events: bool = typer.Option(False, "--json", help="逐行输出 JSON 运行事件"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     skill: list[str] | None = typer.Option(None, "--skill"),
     no_skills: bool | None = typer.Option(None, "--no-skills/--skills"),
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""
     renderer = None
     try:
         config = Config.from_env(session_dir=sessions_dir, max_steps=max_steps,
-                                 session_scope=_session_scope(session_id, resume=True))
+                                 session_scope=_session_scope(session_id, resume=True),
+                                 trust_project_resources=trust_project)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
+        events = JsonEvents(config.api_key) if json_events else None
+        if stream and not json_events:
+            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
         options = {"recover_context": True} if recover_context else {}
-        state = asyncio.run(resume_task(session_id, config, on_event=_skill_events(renderer), **options))
+        state = asyncio.run(resume_task(session_id, config, on_event=events or _skill_events(renderer), **options))
+        if events is not None:
+            events.check_output()
     except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc, redact_credentials=True)
+        render_error(exc, redact_credentials=True, stderr=json_events)
         raise typer.Exit(code=2) from exc
+    except KeyboardInterrupt:
+        if json_events:
+            raise typer.Exit(code=130) from None
+        raise
     finally:
         if renderer is not None:
             renderer.close()
     if renderer is not None:
         renderer.finish(state)
-    else:
+    elif not json_events:
         render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
     if recover_context and state.stop_reason == "context_overflow":
-        console.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
+        output = status_console if json_events else console
+        output.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
     raise typer.Exit(code=0 if state.finished else 1)
+
+
+@app.command("rpc")
+def rpc_command(
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="agent 的工作目录"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
+    skill: list[str] | None = typer.Option(None, "--skill", help="额外技能文件或目录，可重复"),
+    no_skills: bool | None = typer.Option(None, "--no-skills/--skills", help="关闭自动发现，仍加载 --skill"),
+    skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
+    trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project", help="仅本次决定项目资源信任"),
+) -> None:
+    """在 stdin/stdout 上提供本地持久 RPC（UTF-8 JSONL 请求、响应与运行事件）。"""
+    try:
+        config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
+                                 trust_project_resources=trust_project)
+        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+        code = run_rpc(config)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc, redact_credentials=True, stderr=True)
+        raise typer.Exit(code=2) from exc
+    raise typer.Exit(code=code)
 
 
 @app.command("chat")
@@ -160,21 +211,26 @@ def chat_command(
     no_skills: bool | None = typer.Option(None, "--no-skills/--skills"),
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
 ) -> None:
     """启动交互式多轮会话。"""
     try:
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             raise ValueError("chat 需要交互式终端；脚本请使用 run 或 resume。")
         env = StartupEnv()
+        trust_scope = None
 
         def configure(selected: str | None, store: SessionStore | None = None) -> Config:
             config = Config.from_env(
                 workspace=workspace, session_dir=sessions_dir, max_steps=max_steps, env=env,
                 session_scope=_session_scope(selected, store=store) if selected is not None else None,
+                trust_project_resources=trust_project, trust_scope=trust_scope,
             )
             return _skill_options(config, skill, no_skills, skill_commands, trust_skills)
 
         config = configure(session_id)
+        if trust_project is not None:
+            trust_scope = project_root(Path(config.workspace).resolve())
         asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools,
                          continue_recent=continue_recent, temporary=temporary, configure=configure))
     except KeyboardInterrupt:
@@ -225,7 +281,22 @@ def trust_skills_command(
     try:
         root = remember_project_trust(Path(workspace), allow)
         console.print(f"项目技能信任已记录：{root} = {allow}", markup=False)
-    except (ValueError, OSError) as exc:
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("trust-project")
+def trust_project_command(
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+    allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目资源信任决定"),
+) -> None:
+    """在用户设置保存项目资源信任，不请求模型。"""
+    from coding_agent.core.skill_settings import remember_project_trust
+    try:
+        root = remember_project_trust(Path(workspace), allow, resources=True)
+        console.print(f"项目资源信任已记录：{root} = {allow}", markup=False)
+    except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 
@@ -328,6 +399,7 @@ def approval_command(
     session_id: str, decision: str | None = typer.Option(None, "--decision", help="approve / reject / cancel"),
     token: str | None = typer.Option(None, "--token", help="查看请求时得到的精确审批标识"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
 ) -> None:
     """查看、明确批准或拒绝暂停的 Bash 请求；默认仅查看。"""
     try:
@@ -343,6 +415,7 @@ def approval_command(
             config = Config.from_env(
                 session_dir=config.session_dir, env=env,
                 session_scope=lambda _: (details["workspace"], details["max_steps"]),
+                trust_project_resources=trust_project,
             )
         renderer = StreamRenderer(config.model if isinstance(config, Config) else "审批")
         state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
@@ -366,12 +439,14 @@ def fork_command(
     message: int | None = typer.Option(None, "--message", min=1, help="选择历史用户消息，待编辑后提交"),
     summary: bool = typer.Option(False, "--summary", help="显式请求模型整理源分支后续探索"),
     node: int | None = typer.Option(None, "--node", min=1, help="选择全部历史中的安全消息节点"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
 ) -> None:
     """从已完成会话创建独立分支；--summary 显式请求模型生成摘要。"""
     try:
         config = None
         if summary:
-            config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id))
+            config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id),
+                                     trust_project_resources=trust_project)
             sessions_dir = config.session_dir
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
         new_id = store.fork(session_id, turn=turn, message=message, summary=summary, node=node)
@@ -413,10 +488,12 @@ def history_command(
 def compact_command(
     session_id: str, focus: str = typer.Option("", "--focus", help="摘要保留重点"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+    trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
 ) -> None:
     """主动生成历史摘要，需要模型 API。"""
     try:
-        config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id))
+        config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id),
+                                 trust_project_resources=trust_project)
         state = asyncio.run(compact_session(session_id, config, focus=focus))
     except CompactSummaryBudgetError as exc:
         render_error(exc, redact_credentials=True)

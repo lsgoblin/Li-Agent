@@ -6,6 +6,8 @@ from collections import deque
 from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 
+from coding_agent.core.prompt_templates import PROMPT_PREFIX
+
 from .render import console
 
 
@@ -52,9 +54,10 @@ class RunInput:
             queue = self.steering if command == "/steer" else self.followups
             queue.append(parts[0])
             console.print("方向调整已排队，将在安全边界进入。" if command == "/steer" else "后续消息已排队。")
-        elif text.startswith("/skill:"):
+        elif text.startswith(("/skill:", PROMPT_PREFIX)):
             self.steering.append(message)
-            console.print("技能调用已排队，将在安全边界验证并展开。")
+            label = "提示模板" if text.startswith(PROMPT_PREFIX) else "技能"
+            console.print(f"{label}调用已排队，将在安全边界验证并展开。")
         elif text.startswith("/"):
             console.print("运行中可输入 /steer、/follow、/pending 或 /exit；技能列表与刷新请在空闲时使用。")
         else:

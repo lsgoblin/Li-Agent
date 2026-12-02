@@ -114,7 +114,7 @@ def test_approval_decision_exit(monkeypatch, tmp_path, decision, reason, code):
         return replace(initial, stop_reason=reason, finished=reason == "done")
 
     monkeypatch.setattr(runtime, "_execute", continue_locally)
-    result = runner.invoke(app, ["approval", sid, "--decision", decision, "--token", token])
+    result = runner.invoke(app, ["approval", sid, "--decision", decision, "--token", token, "--trust-project"])
     target = tmp_path / "approved.txt"
     if decision == "approve" and code == 0:
         assert target.read_text(encoding="utf-8") == "approved"

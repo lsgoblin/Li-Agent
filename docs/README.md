@@ -42,6 +42,8 @@
 | 每天开工、查任务与状态 | [每日任务规则与索引](tasks/README.md) |
 | 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) |
 | 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md) |
+| 在脚本中读取运行事件 | [JSONL 输出](spec/runtime-events.md#jsonl-输出)、[验收记录](history/log-20261201-json-events.md) |
+| 自定义常用提示模板 | [提示模板契约](spec/prompt-templates.md)、[验收记录](history/log-20261201-prompt-templates.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
 | 查设计选择及理由 | [决策记录](design/decisions.md) |
 | 查最终测评计划 | [最终测评计划](design/evaluation-plan.md) |
@@ -72,6 +74,7 @@
 | [上下文溢出恢复](history/log-20261127-context-recovery.md) | live 夹具排查、诊断和安全恢复验证 |
 | [会话落盘](history/log-20261127-session-persistence.md) | SES-01 日志体积、保存开销与恢复边界验收 |
 | [chat 文本引用](history/log-20261128-chat-file-references.md) | UI-06.1 工作区文本引用、路径补全与会话快照 |
+| [项目资源信任](history/log-20261201-project-resource-trust.md) | CTX-04.1 项目设置和 Skills 的授权、拒绝与续接验证 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

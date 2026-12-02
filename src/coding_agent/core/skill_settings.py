@@ -1,12 +1,15 @@
-"""仅处理 Skills 的配置与项目资源信任。"""
+"""处理 Skills 配置及持久化的项目信任决定。"""
 
 from dataclasses import dataclass
 from pathlib import Path
 import json
 import os
 
-from coding_agent.config import Config, project_root, read_settings
-from .disk import staged_write
+from coding_agent.config import (
+    Config, PROJECT_RESOURCE_TRUST, project_resource_decisions, project_resource_trust,
+    project_root, read_settings,
+)
+from .disk import exclusive_file_lock, staged_write
 from .skills import SkillDiagnostic
 
 
@@ -50,7 +53,10 @@ def resolve_skill_settings(config: Config) -> SkillSettings:
     root = project_root(workspace)
     user_dir = Path.home() / ".coding-agent"
     user = _settings(user_dir / "settings.json")
-    trusted = config.trust_project_skills
+    resources = project_resource_trust(root, user, config.trust_project_resources)
+    trusted = False if config.trust_project_resources is False else config.trust_project_skills
+    if trusted is None:
+        trusted = resources
     if trusted is None:
         trusted = any(v and Path(p).resolve() == root for p, v in user.get("trustedProjects", {}).items())
     diagnostics = []
@@ -60,8 +66,8 @@ def resolve_skill_settings(config: Config) -> SkillSettings:
         if not project_config.resolve().is_relative_to(root):
             raise ValueError(f"项目 Skills 配置越界：{project_config}")
         project = _settings(project_config)
-        if "trustedProjects" in project:
-            diagnostics.append(SkillDiagnostic("warning", project_config, "项目配置不能授予信任；忽略 trustedProjects"))
+        if "trustedProjects" in project or PROJECT_RESOURCE_TRUST in project:
+            diagnostics.append(SkillDiagnostic("warning", project_config, "项目配置不能授予信任；忽略项目信任字段"))
     elif (project_config.exists() or (workspace / ".coding-agent/skills").exists()
           or any((p / ".agents/skills").exists() for p in (workspace, *workspace.parents)
                  if p == root or p.is_relative_to(root))):
@@ -99,15 +105,23 @@ def resolve_skill_settings(config: Config) -> SkillSettings:
     return SkillSettings(tuple(allowed), root, trusted, commands, tuple(diagnostics))
 
 
-def remember_project_trust(workspace: Path, allowed: bool) -> Path:
+def remember_project_trust(workspace: Path, allowed: bool, *, resources: bool = False) -> Path:
     workspace = workspace.resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("工作区必须是现有目录。")
     root = project_root(workspace)
     path = Path.home() / ".coding-agent/settings.json"
-    settings = _settings(path)
-    settings.setdefault("trustedProjects", {})[str(root)] = allowed
     path.parent.mkdir(parents=True, exist_ok=True)
-    with staged_write(path, (json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8")) as temporary:
-        os.replace(temporary, path)
+    lock = path.with_suffix(".lock")
+    if not lock.resolve().is_relative_to(path.parent.resolve()):
+        raise ValueError("用户设置锁路径超出配置目录。")
+    with exclusive_file_lock(lock, "用户设置正在被另一个进程更新，请重试。"):
+        settings = read_settings(path) if resources else _settings(path)
+        key = PROJECT_RESOURCE_TRUST if resources else "trustedProjects"
+        decisions = project_resource_decisions(settings) if resources else settings.get(key, {})
+        settings[key] = {name: value for name, value in decisions.items() if Path(name).resolve() != root}
+        settings[key][str(root)] = allowed
+        content = (json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        with staged_write(path, content) as temporary:
+            os.replace(temporary, path)
     return root

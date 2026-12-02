@@ -23,6 +23,7 @@ from .core.context import CompactPolicy, SummaryContext, summarize, should_compa
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.prompt import build_system_prompt
+from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
 from .core.skills import discover_skills, expand_skill_input, format_diagnostic
 from .core.file_references import FileReferenceError, attach_workspace_files
 from .core.session import SessionStore
@@ -301,10 +302,12 @@ async def run_task(
 
 
 async def _expand_user_input(raw, config, catalog, history=(), *, workspace_references=False, branch_info=None):
-    expanded = await _disk(expand_skill_input, raw, catalog)
-    with_files = await _disk(attach_workspace_files, raw, expanded, config.workspace) if workspace_references else expanded
+    template = raw.strip().startswith(PROMPT_PREFIX)
+    expanded = await (_disk(expand_prompt_input, raw, config) if template else _disk(expand_skill_input, raw, catalog))
+    with_files = (await _disk(attach_workspace_files, raw, expanded, config.workspace)
+                  if workspace_references and not template else expanded)
     workspace_files = with_files != expanded
-    if with_files != raw:
+    if template or with_files != raw:
         tools = build_default_registry(config.workspace, bash_path=_shell_path(config),
             bash_options=config.bash_options, discovery_tools=config.discovery_tools, skill_catalog=catalog)
         system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
@@ -312,11 +315,13 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
         first = next((m for m in history if m["role"] == "user"), None)
         fixed = [m for m in history if m is first or m["role"] == "system"]
         fixed.append({"role": "user", "content": with_files})
-        branches = (await _disk(branch_info))["summaries"] if workspace_files and branch_info is not None else ()
+        branches = (await _disk(branch_info))["summaries"] if (workspace_files or template) and branch_info is not None else ()
         view = request_view(fixed, system_prompt=system, branch_summaries=branches)
         if should_compact(view, CompactPolicy(config.input_token_budget), tools=tools.schemas()):
             if workspace_files:
                 raise FileReferenceError("含文件引用的输入超过上下文预算；原始输入未提交，请减少引用内容。")
+            if template:
+                raise ValueError("提示模板展开超过输入预算；原始输入未提交，请缩短模板或增加预算。")
             raise ValueError("技能展开及目录超过输入预算；原始输入未提交，请缩小技能或增加预算。")
     return with_files, workspace_files
 
