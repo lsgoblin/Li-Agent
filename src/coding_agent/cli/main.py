@@ -26,6 +26,8 @@ from .json_events import JsonEvents
 from .rpc import run_rpc
 
 app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
+packages_app = typer.Typer(add_completion=False, help="管理 Python 分发静态资源包（skills/prompts）")
+app.add_typer(packages_app, name="packages")
 
 
 @app.callback()
@@ -551,6 +553,98 @@ def import_command(
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
+
+
+@packages_app.command("install")
+def packages_install(
+    wheel: str = typer.Argument(..., help="本地 .whl 安装包路径"),
+    scope: str = typer.Option("user", "--scope", help="user 或 project"),
+    workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+) -> None:
+    """安装或升级静态资源包；不导入、不执行分发包代码。"""
+    from coding_agent.core.packages import PackageError, install
+    try:
+        info = install(wheel, scope=scope, workspace=workspace)
+    except (PackageError, OSError, ValueError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    console.print(f"已安装 {info.name} {info.active}（{info.scope}）", markup=False)
+
+
+@packages_app.command("update")
+def packages_update(
+    name: str = typer.Argument(..., help="已安装的包名"),
+    wheel: str = typer.Argument(..., help="本地 .whl 安装包路径"),
+    scope: str = typer.Option("user", "--scope", help="user 或 project"),
+    workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+) -> None:
+    """安装新版本；失败时保留原版本。"""
+    from coding_agent.core.packages import PackageError, update
+    try:
+        info = update(name, wheel, scope=scope, workspace=workspace)
+    except (PackageError, OSError, ValueError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    console.print(f"已更新 {info.name} 到 {info.active}（{info.scope}）", markup=False)
+
+
+@packages_app.command("pin")
+def packages_pin(
+    name: str = typer.Argument(..., help="已安装的包名"),
+    version: str = typer.Argument(..., help="已安装的版本"),
+    scope: str = typer.Option("user", "--scope", help="user 或 project"),
+    workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+) -> None:
+    """把活动版本固定为已安装的指定版本。"""
+    from coding_agent.core.packages import PackageError, pin
+    try:
+        info = pin(name, version, scope=scope, workspace=workspace)
+    except (PackageError, OSError, ValueError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    console.print(f"已固定 {info.name} {info.active}（{info.scope}）", markup=False)
+
+
+@packages_app.command("list")
+def packages_list(
+    scope: str = typer.Option("user", "--scope", help="user 或 project"),
+    workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+) -> None:
+    """列出包名、活动版本、来源与已安装版本。"""
+    from coding_agent.core.packages import PackageError, list_packages
+    try:
+        packages = list_packages(scope=scope, workspace=workspace)
+    except (PackageError, OSError, ValueError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    if not packages:
+        console.print("未安装扩展包。", markup=False)
+        return
+    for info in packages:
+        current = info.version(info.active)
+        source = current.source if current is not None else "?"
+        missing = "" if current is not None and current.present else "（目录缺失）"
+        console.print(f"{info.name} {info.active} {info.scope} {source}{missing}",
+                      markup=False, highlight=False, soft_wrap=True)
+        if len(info.versions) > 1:
+            console.print(f"  已安装版本：{'、'.join(item.version for item in info.versions)}",
+                          markup=False, highlight=False, soft_wrap=True)
+
+
+@packages_app.command("remove")
+def packages_remove(
+    name: str = typer.Argument(..., help="已安装的包名"),
+    scope: str = typer.Option("user", "--scope", help="user 或 project"),
+    workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+) -> None:
+    """移除包及其全部版本；其他包与用户数据不受影响。"""
+    from coding_agent.core.packages import PackageError, remove
+    try:
+        info = remove(name, scope=scope, workspace=workspace)
+    except (PackageError, OSError, ValueError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    console.print(f"已移除 {info.name}（{info.scope}）", markup=False)
 
 
 def main() -> None:

@@ -394,7 +394,12 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
 | `approval ID` | 默认查看待审批请求；显式决定后处理 | `--decision`、`--token`、`--sessions-dir` |
 | `trust-skills` | 持久化项目技能信任决定 | `--workspace`、`--allow/--deny` |
-| `trust-project` | 持久化项目运行设置与 Skills 的信任决定 | `--workspace`、`--allow/--deny` |
+| `trust-project` | 持久化项目运行设置、Skills 与静态资源包的信任决定 | `--workspace`、`--allow/--deny` |
+| `packages install WHEEL` | 安装或升级本地 wheel 静态资源包 | `--scope`、`--workspace` |
+| `packages update NAME WHEEL` | 更新已安装包；失败保留旧版本 | `--scope`、`--workspace` |
+| `packages pin NAME VERSION` | 在已安装版本间固定活动版本 | `--scope`、`--workspace` |
+| `packages list` | 列出包名、活动版本、来源与已安装版本 | `--scope`、`--workspace` |
+| `packages remove NAME` | 移除包及其全部版本 | `--scope`、`--workspace` |
 | `name ID "名称"` | 命名会话 | `--sessions-dir` |
 | `history ID` | 浏览轮次或消息节点 | `--messages`、`--all`、`--sessions-dir` |
 | `tree` | 查看会话分支树 | `--workspace`、`--sessions-dir` |
@@ -412,6 +417,12 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 | `approval` | 成功查看请求，或审批决定后任务正常结束 | 取消后仍暂停，或批准、拒绝后任务未完成。stderr 给出提示，stdout 保留决定后的状态字段 | 配置、参数、审批校验或存储错误 |
 | `fork --summary` | 创建分支并保存摘要 | 已创建分支，摘要未完成。stdout 先给出新分支 ID，再显示原因 | 配置、分叉参数、会话校验或存储错误 |
 | `compact` | 保存压缩摘要 | 摘要未完成（含摘要请求超过输入预算），stdout 显示原因 | 配置、参数、会话校验或存储错误，例如没有新增的可压缩历史 |
+
+#### 扩展包
+
+`packages` 只接受本地 `.whl`，提取其中 `skills/` 与 `prompts/` 静态资源，不导入或执行分发包代码。包名与版本取自 wheel 元数据；`--scope user` 安装到 `~/.coding-agent/packages`，`--scope project --workspace PATH` 安装到项目 Git 根（无 Git 时工作区）的 `.coding-agent/packages`。项目包只有在项目资源信任允许时才进入 Skills 与提示模板发现；安装命令本身不授予信任，也不改变 Bash 审批。同名资源按可信项目本地 > 可信项目包 > 用户本地 > 用户包取值。
+
+`install` 安装或升级到 wheel 版本，同版本同内容幂等并设为活动版本；`update` 要求包已安装且名称匹配，坏包或写入失败时保留原版本；`pin` 在已安装版本间切换活动版本并保留各版本目录；`list` 显示活动版本、作用域、来源路径与全部已安装版本；`remove` 只移除指定包，其他包与用户文件不变。安装、移除和固定后，在下一轮、`/skills refresh` 或 `/reload` 后生效。可执行扩展的装载、注册和生命周期不在当前范围内，依赖 EXT-03.2。
 
 #### 为 run 提供任务
 
@@ -634,6 +645,6 @@ Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/sett
 
 ## 17. 提示模板
 
-把常用提示保存为 `~/.coding-agent/prompts/名称.md`，或放到可信工作区的 `.coding-agent/prompts/名称.md`。例如 `review.md` 正文为“检查 $1，重点关注 ${2:-正确性}”。
+把常用提示保存为 `~/.coding-agent/prompts/名称.md`，或放到可信工作区的 `.coding-agent/prompts/名称.md`。例如 `review.md` 正文为“检查 $1，重点关注 ${2:-正确性}”。同名时按可信项目本地 > 可信项目包 > 用户本地 > 用户包取值，未信任项目资源不参与。
 
 在 chat 输入 `/prompts` 查看名称、位置和同名诊断，用 `/prompt:review "src/main.py" "错误处理"` 提交。运行中可用 `/follow /prompt:review "src/main.py"` 排队，非交互可用 `li-agent run '/prompt:review "src/main.py"'`。展开后的正文作为一条用户消息进入历史。占位符与信任规则见[提示模板契约](../spec/prompt-templates.md)。

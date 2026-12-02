@@ -18,9 +18,9 @@ description: 票据归档：生成带归档编号的回执时使用。
 
 ## 发现与顺序
 
-默认发现用户 `~/.coding-agent/skills`、`~/.agents/skills` 及可信项目 `.coding-agent/skills`、`.agents/skills`。项目 `.agents` 从工作目录向上查到 Git 根，无 Git 时止于工作目录。私有技能根接受直接 `.md`；兼容 `.agents/skills` 根只发现含 `SKILL.md` 的目录。技能根命中后不再将内部 references/scripts 当成独立技能。没有默认导入 Codex/Claude 目录。
+默认发现用户 `~/.coding-agent/skills`、`~/.agents/skills` 及可信项目 `.coding-agent/skills`、`.agents/skills`。用户与可信项目的静态资源包 `skills/` 目录也参与发现，见[扩展包契约](packages.md)。项目 `.agents` 从工作目录向上查到 Git 根，无 Git 时止于工作目录。私有技能根接受直接 `.md`；兼容 `.agents/skills` 根只发现含 `SKILL.md` 的目录。技能根命中后不再将内部 references/scripts 当成独立技能。没有默认导入 Codex/Claude 目录。
 
-同名首个保留；发现顺序为 CLI/环境额外路径 → 项目配置路径 → 项目自动来源 → 用户配置路径 → 用户自动来源。重复真实文件去重，冲突/无效文件/失效路径有诊断。
+同名首个保留；发现顺序为 CLI/环境额外路径 → 项目配置路径 → 项目自动来源 → 项目包 → 用户配置路径 → 用户自动来源 → 用户包。重复真实文件去重，冲突/无效文件/失效路径有诊断。
 
 ## 项目信任
 
@@ -31,7 +31,7 @@ description: 票据归档：生成带归档编号的回执时使用。
 - `--no-trust-project-skills`：仅本次拒绝，可覆盖持久化允许；
 - `--skill <path>`：显式额外根，可重复；`--no-skills` 仍保留这些额外根。
 
-项目范围内的显式路径也要求项目信任。信任绑定真实项目根，不能由项目自己的配置授予。
+项目范围内的显式路径也要求项目信任。信任绑定真实项目根，不能由项目自己的配置授予。项目静态资源包与项目 Skills 使用同一信任判定；未信任时其 `skills/` 不加载。
 
 [项目资源信任](context.md#项目资源信任)也可用于 Skills。优先采用 `--no-trust-project` 的拒绝，其次采用单次 Skills 参数，再采用项目资源的单次允许或用户文件中的项目资源决定。以上均未指定时才采用 `trust-skills` 的旧记录。旧记录只授权 Skills。
 

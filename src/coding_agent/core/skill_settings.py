@@ -10,6 +10,7 @@ from coding_agent.config import (
     project_root, read_settings,
 )
 from .disk import exclusive_file_lock, staged_write
+from .packages import resource_dirs
 from .skills import SkillDiagnostic
 
 
@@ -90,12 +91,18 @@ def resolve_skill_settings(config: Config) -> SkillSettings:
                 roots.append(SkillRoot(directory / ".agents/skills", "project", False))
                 if directory == root:
                     break
+        # 本地来源先于包资源，同名时本地技能保留；项目包仅随项目信任加载。
+        if trusted:
+            roots.extend(SkillRoot(directory, "project-package")
+                         for directory in resource_dirs(root / ".coding-agent/packages", "skills"))
         # 本轮数组按项目覆盖用户；与 Pi 的覆盖/过滤表达式分开，未实现其包资源语法。
         if "skills" not in project:
             roots.extend(SkillRoot(user_dir / Path(p.strip()).expanduser(), "user-config", True, True)
                          for p in user.get("skills", []))
         roots.append(SkillRoot(user_dir / "skills", "user"))
         roots.append(SkillRoot(Path.home() / ".agents/skills", "user", False))
+        roots.extend(SkillRoot(directory, "package")
+                     for directory in resource_dirs(user_dir / "packages", "skills"))
     allowed = []
     for entry in roots:
         if not trusted and entry.path.resolve().is_relative_to(root):

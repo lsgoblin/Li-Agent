@@ -8,6 +8,7 @@ import yaml
 
 from coding_agent.config import Config, project_resource_trust, project_root, read_settings
 
+from .packages import resource_dirs
 from .skills import split_skill
 
 PROMPT_PREFIX = "/prompt:"
@@ -20,16 +21,9 @@ _PLACEHOLDER = re.compile(
 _MAX_BYTES = 64 * 1024
 
 
-def _discover(anchor: Path, diagnostics: list[str], *, excluded: Path | None = None) -> dict[str, Path]:
-    directory = anchor / ".coding-agent/prompts"
+def _scan(directory: Path, diagnostics: list[str]) -> dict[str, Path]:
     try:
         resolved = directory.resolve()
-        if not resolved.is_relative_to(anchor):
-            diagnostics.append(f"提示模板目录越界：{directory}")
-            return {}
-        if excluded is not None and resolved != directory and resolved.is_relative_to(excluded):
-            diagnostics.append(f"提示模板目录位于未信任项目内：{directory}")
-            return {}
         files = sorted(resolved.iterdir())
     except FileNotFoundError:
         return {}
@@ -59,21 +53,64 @@ def _discover(anchor: Path, diagnostics: list[str], *, excluded: Path | None = N
     return templates
 
 
+def _merge(templates: dict[str, Path], found: dict[str, Path], diagnostics: list[str], source: str) -> None:
+    for name, path in found.items():
+        if name in templates and templates[name] != path:
+            diagnostics.append(f"同名 {PROMPT_PREFIX}{name}：使用 {templates[name]}，忽略 {path}（{source}）。")
+            continue
+        templates[name] = path
+
+
+def _discover(anchor: Path, diagnostics: list[str], *, excluded: Path | None = None) -> dict[str, Path]:
+    directory = anchor / ".coding-agent/prompts"
+    try:
+        resolved = directory.resolve()
+        if not resolved.is_relative_to(anchor):
+            diagnostics.append(f"提示模板目录越界：{directory}")
+            return {}
+        if excluded is not None and resolved != directory and resolved.is_relative_to(excluded):
+            diagnostics.append(f"提示模板目录位于未信任项目内：{directory}")
+            return {}
+    except (OSError, RuntimeError) as exc:
+        diagnostics.append(f"提示模板目录无法读取：{directory}（{type(exc).__name__}）")
+        return {}
+    return _scan(directory, diagnostics)
+
+
+def _package_templates(root: Path, diagnostics: list[str], source: str) -> dict[str, Path]:
+    templates: dict[str, Path] = {}
+    for directory in resource_dirs(root, "prompts"):
+        _merge(templates, _scan(directory, diagnostics), diagnostics, source)
+    return templates
+
+
 def discover_prompt_templates(config: Config) -> tuple[dict[str, Path], list[str]]:
     home = Path.home().resolve()
     workspace = Path(config.workspace).resolve()
     diagnostics: list[str] = []
     if workspace == home:
-        return _discover(home, diagnostics), diagnostics
+        templates: dict[str, Path] = {}
+        _merge(templates, _discover(home, diagnostics), diagnostics, "用户本地")
+        _merge(templates, _package_templates(home / ".coding-agent/packages", diagnostics, "用户包"),
+               diagnostics, "用户包")
+        return templates, diagnostics
     root = project_root(workspace)
     settings = read_settings(home / ".coding-agent/settings.json")
     trusted = project_resource_trust(root, settings, config.trust_project_resources)
-    templates = _discover(home, diagnostics, excluded=None if trusted else root)
-    if trusted:
-        for name, path in _discover(workspace, diagnostics).items():
-            if name in templates and templates[name] != path:
-                diagnostics.append(f"同名 {PROMPT_PREFIX}{name}：使用项目模板 {path}，覆盖 {templates[name]}。")
-            templates[name] = path
+    user_local = _discover(home, diagnostics, excluded=None if trusted else root)
+    user_packages = _package_templates(home / ".coding-agent/packages", diagnostics, "用户包")
+    if not trusted:
+        templates = {}
+        _merge(templates, user_local, diagnostics, "用户本地")
+        _merge(templates, user_packages, diagnostics, "用户包")
+        return templates, diagnostics
+    # 跨作用域按手册合并：可信项目本地 > 可信项目包 > 用户本地 > 用户包。
+    templates = {}
+    _merge(templates, _discover(workspace, diagnostics), diagnostics, "项目本地")
+    _merge(templates, _package_templates(root / ".coding-agent/packages", diagnostics, "项目包"),
+           diagnostics, "项目包")
+    _merge(templates, user_local, diagnostics, "用户本地")
+    _merge(templates, user_packages, diagnostics, "用户包")
     return templates, diagnostics
 
 
