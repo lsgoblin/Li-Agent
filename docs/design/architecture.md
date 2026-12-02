@@ -31,6 +31,7 @@ coding-agent/
 │       ├── cli/
 │       │   ├── __init__.py
 │       │   ├── chat.py
+│       │   ├── keys.py
 │       │   ├── main.py
 │       │   ├── render.py
 │       │   ├── run_input.py
@@ -52,6 +53,7 @@ coding-agent/
 │           ├── skill_message.py
 │           ├── skill_settings.py
 │           ├── skills.py
+│           ├── ui_settings.py
 │           └── tools/
 │               ├── __init__.py
 │               ├── bash.py
@@ -184,6 +186,13 @@ CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别�
 - `cli/skill_view.py`：`/skills` 列表渲染、刷新差异与进程内快照缓存；`/skill:` 补全与草稿处理在 `cli/chat.py`。
 - `core/skill_message.py`：显式调用的冻结消息解析与显示视图；历史、分支草稿与 HTML 导出显示原文，JSONL 保留完整正文。
 - 应用在 run 启动、chat 每条新消息保存前、resume 启动各扫描一次；整轮复用同一 catalog，工具批次中途不换表。
+
+## UI 定制的实现边界
+
+- `core/ui_settings.py`：读取用户与可信项目 `ui` 子节，解析主题预设/单项覆盖、快捷键动作与展示选项；字段级错误回退默认并留诊断，设置文件无法解析时置 `load_failed` 供调用方保留上一份可用配置。契约见 [UI 定制契约](../spec/ui.md)。
+- `cli/keys.py`：按快捷键覆盖构建输入区绑定，某动作按键无效时回退默认序列并记录诊断；跨动作同键（含别名）检测冲突并把引入覆盖的动作回退默认，不静默覆盖；默认绑定与历史 `new_prompt` 内联绑定一致。
+- `cli/transcript.py`：展示快照持有主题与展示选项，工具面板配色、代码主题、reasoning 展示与工具预览行数由此读取；默认值等价历史硬编码样式。
+- `cli/chat.py`：启动时按会话绑定工作区解析 UI 设置并传给实际 `PromptSession`；`/reload` 在两条轮次之间重载 UI 设置、Skills 与提示模板，并把主题/展示/绑定重绑到实际输入区（保留草稿、历史与默认动作），UI 按内容指纹去重，技能按快照差异判断是否变化。运行中的输入由 `cli/run_input.py` 拒绝 `/reload`，保持安全空闲边界。
 
 ## 当前实现状态
 

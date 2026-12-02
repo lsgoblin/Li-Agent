@@ -59,7 +59,7 @@ class RunInput:
             label = "提示模板" if text.startswith(PROMPT_PREFIX) else "技能"
             console.print(f"{label}调用已排队，将在安全边界验证并展开。")
         elif text.startswith("/"):
-            console.print("运行中可输入 /steer、/follow、/pending 或 /exit；技能列表与刷新请在空闲时使用。")
+            console.print("运行中可输入 /steer、/follow、/pending 或 /exit；技能列表与刷新请在空闲时使用；/reload 也在空闲时生效。")
         else:
             self.steering.append(message)
             console.print("方向调整已排队，将在安全边界进入。")

@@ -336,7 +336,7 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
 class StreamRenderer:
     """仅消费事件；不修改运行状态或执行存储操作。"""
 
-    def __init__(self, model: str, *, verbose_tools: bool = False, chat_status=None) -> None:
+    def __init__(self, model: str, *, verbose_tools: bool = False, chat_status=None, ui=None) -> None:
         self.model = model
         self.verbose_tools = verbose_tools
         self.message_index: int | None = None
@@ -347,7 +347,7 @@ class StreamRenderer:
         self.transcript = getattr(chat_status, "transcript", None)
         self.live = None
         if self.transcript is None and console.is_terminal and not console.is_dumb_terminal:
-            self.transcript = Transcript(verbose=verbose_tools)
+            self.transcript = Transcript(verbose=verbose_tools, ui=ui)
             self.live = Live(console=console, auto_refresh=False, vertical_overflow="crop")
         self.visual_message = False
 

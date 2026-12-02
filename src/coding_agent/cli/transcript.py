@@ -8,6 +8,8 @@ from rich.padding import Padding
 from rich.panel import Panel
 from rich.text import Text
 
+from coding_agent.core.ui_settings import DEFAULT_UI
+
 
 def safe_text(text):
     return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160)
@@ -15,11 +17,14 @@ def safe_text(text):
 
 
 class Transcript:
-    def __init__(self, *, verbose=False, interactive=False):
+    def __init__(self, *, verbose=False, interactive=False, ui=None):
         self.blocks = []
         self.committed = 0
         self.verbose = verbose
         self.interactive = interactive
+        self.ui = ui or DEFAULT_UI
+        self.theme = self.ui.theme
+        self.display = self.ui.display
         self.offset = 0
         self.version = 0
         self._cache = None
@@ -90,22 +95,26 @@ class Transcript:
         for b in self.visible_blocks():
             kind = b["kind"]
             if kind == "user":
-                parts.append(Padding(Text(safe_text(b["text"]), style="bold"), (1, 0)))
+                parts.append(Padding(Text(safe_text(b["text"]), style=self.theme.user_style), (1, 0)))
             elif kind == "text_delta":
-                parts.append(Padding(Markdown(safe_text(b["text"]), code_theme="monokai"), (1, 0)))
+                parts.append(Padding(Markdown(safe_text(b["text"]), code_theme=self.theme.code_theme), (1, 0)))
             elif kind == "reasoning_delta":
-                parts.append(Padding(Text("thinking\n" + safe_text(b["text"]), style="dim italic"), (1, 1)))
+                if not self.display.show_reasoning:
+                    continue
+                parts.append(Padding(Text("thinking\n" + safe_text(b["text"]), style=self.theme.reasoning_style), (1, 1)))
             elif kind == "tool":
                 status = b["status"]
-                # 显式前景/背景配对，深浅终端都不依赖默认背景色。
-                bg = "#253342" if status in ("运行中", "待审批·未执行") else "#20392d" if status == "完成" else "#482c31"
+                # 主题样式显式给前景/背景，深浅终端都不依赖默认背景色；默认值等同历史配色。
+                style = (self.theme.tool_style if status in ("运行中", "待审批·未执行")
+                         else self.theme.tool_style_ok if status == "完成"
+                         else self.theme.tool_style_error)
                 content = safe_text(b.get("text", "等待工具返回…"))
                 warnings = ""
                 if b["name"] == "bash" and "output" in b.get("meta", {}):
                     from .render import bash_output
                     content, warnings = bash_output(b["meta"], max(1, width - 6), expanded=b["expanded"])
                 elif not b["expanded"]:
-                    content = tool_preview(content, max(1, width - 6))
+                    content = tool_preview(content, max(1, width - 6), lines=self.display.tool_preview_lines)
                     if self.interactive:
                         content = content.replace("--verbose-tools 查看完整返回", "Ctrl+O 最近工具展开/收起")
                 args = safe_text(b["arguments"]) if b["expanded"] else tool_preview(safe_text(b["arguments"]), max(1, width - 6), lines=3)
@@ -113,7 +122,7 @@ class Transcript:
                 footer += " · Ctrl+O 最近工具展开/收起" if self.interactive else " · --verbose-tools 完整返回"
                 parts.append(Padding(Panel(Group(Text(f"{b['name']}  {args}", style="bold"),
                     Text(content), Text(warnings), Text(footer, style="italic")),
-                    style=f"white on {bg}", border_style=f"white on {bg}", padding=(1, 1)), (0, 0, 1, 0)))
+                    style=style, border_style=style, padding=(1, 1)), (0, 0, 1, 0)))
             else:
                 parts.append(Text(safe_text(b["text"]), style="dim"))
         return Group(*parts)

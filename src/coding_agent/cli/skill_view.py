@@ -100,6 +100,17 @@ class SkillCache:
         self.invalidate()
         return self._load(workspace)
 
+    def reload(self, workspace: str) -> SkillCatalog:
+        """重扫并换成新快照；扫描失败时抛出且保留上一份可用快照。"""
+        key = str(Path(workspace).resolve())
+        catalog = discover_skills(replace(self.config, workspace=key))
+        if self.catalog is not None and self.workspace == key:
+            self.previous, self.previous_workspace = self.catalog, key
+        else:
+            self.previous = self.previous_workspace = None
+        self.catalog, self.workspace = catalog, key
+        return catalog
+
     def invalidate(self) -> None:
         self.catalog = None
         self.workspace = None

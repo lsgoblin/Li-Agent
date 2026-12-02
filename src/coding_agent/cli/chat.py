@@ -1,6 +1,7 @@
 """交互输入与会话选择，任务仍由应用层运行。"""
 
 import asyncio
+import inspect
 import signal
 import re
 from dataclasses import replace
@@ -11,7 +12,6 @@ from typing import Any
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.filters import Condition
-from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import Window, ConditionalContainer
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
@@ -27,8 +27,10 @@ from coding_agent.core.export import redact
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
 from coding_agent.core.images import ImageCapabilityError
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
+from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
+from .keys import build_keybindings
 from .run_input import RunInput
 from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
@@ -42,6 +44,7 @@ COMMANDS = {
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
     "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
+    "/reload": "重载 UI 设置、技能与提示模板（空闲时生效，不请求模型）",
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
     "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
@@ -109,62 +112,24 @@ class CommandCompleter(Completer):
                 yield Completion(name, start_position=-len(text), display_meta=description)
 
 
-def new_prompt() -> PromptSession[str]:
-    keys = KeyBindings()
-    view = Transcript(interactive=True)
+def new_prompt(ui=None) -> PromptSession[str]:
+    ui = ui or DEFAULT_UI
+    view = Transcript(interactive=True, ui=ui)
+    holder: dict[str, Any] = {}
 
-    @keys.add("c-o", eager=True)
-    def toggle_tool(event):
-        view.toggle_tool()
+    def get_prompt():
+        return holder["prompt"]
 
-    @keys.add("pageup", eager=True)
-    def scroll_up(event):
-        view.offset += max(1, event.app.output.get_size().rows // 2)
-
-    @keys.add("pagedown", eager=True)
-    def scroll_down(event):
-        view.offset = max(0, view.offset - max(1, event.app.output.get_size().rows // 2))
-
-    @keys.add("c-m", eager=True)
-    def submit(event):
-        buffer = event.current_buffer
-        state = buffer.complete_state
-        if state and state.completions:
-            buffer.apply_completion(state.current_completion or state.completions[0])
-        else:
-            buffer.validate_and_handle()
-
-    @keys.add("tab", eager=True)
-    def complete(event):
-        buffer = event.current_buffer
-        state = buffer.complete_state
-        if state and state.completions:
-            buffer.apply_completion(state.current_completion or state.completions[0])
-        else:
-            buffer.start_completion(select_first=False)
-
-    @keys.add("escape", eager=True, filter=Condition(lambda: prompt.default_buffer.complete_state is not None))
-    def dismiss(event):
-        event.current_buffer.cancel_completion()
-
-    @keys.add("c-j", eager=True)
-    def newline(event):
-        event.current_buffer.insert_text("\n")
-
-    @keys.add("c-c", eager=True)
-    def interrupt(event):
-        stop = getattr(prompt, "_stop_running", None)
-        if stop is not None:
-            stop()
-        else:
-            event.app.exit(exception=KeyboardInterrupt)
+    keys, diagnostics = build_keybindings(view, get_prompt, ui.overrides())
 
     prompt = PromptSession(
         "你 > ", multiline=True, key_bindings=keys,
         completer=CommandCompleter(lambda: getattr(prompt, "_stop_running", None) is not None),
         complete_while_typing=True, erase_when_done=True,
     )
+    holder["prompt"] = prompt
     prompt._transcript = view
+    prompt._ui_diagnostics = diagnostics
     def area_height():
         size = prompt.app.output.get_size()
         return max(1, min(len(view.ansi_lines(size.columns)), size.rows - 8))
@@ -178,6 +143,52 @@ def new_prompt() -> PromptSession[str]:
     prompt.layout.container.children.insert(
         0, ConditionalContainer(area, Condition(lambda: view.committed < len(view.blocks))))
     return prompt
+
+
+def apply_ui(prompt, ui) -> list[str]:
+    """把 UI 设置应用到已建输入区，并在真实 PromptSession 上重绑按键。
+
+    更新主题/展示并让展示快照失效以重绘；对真实 PromptSession 用已校验的
+    快捷键重建 ``app.key_bindings`` 并清掉合并注册缓存，保留缓冲区、历史与
+    默认动作。测试替身无 ``_transcript`` 时安全跳过。返回按键诊断。
+    """
+    view = getattr(prompt, "_transcript", None)
+    if view is None:
+        return []
+    view.ui = ui
+    view.theme = ui.theme
+    view.display = ui.display
+    # 主题/展示变化必须让 (version, width) 缓存失效，否则界面沿用旧配色。
+    view.version += 1
+    view._cache = None
+    diagnostics: list[str] = []
+    app = getattr(prompt, "app", None)
+    if app is not None:
+        keys, diagnostics = build_keybindings(view, lambda: prompt, ui.overrides(), [])
+        app.key_bindings = keys
+        # _CombinedRegistry 按窗口/控件缓存合并结果，换绑定后需清缓存才生效。
+        registry = getattr(getattr(app, "key_processor", None), "_bindings", None)
+        cache = getattr(registry, "_cache", None)
+        if cache is not None:
+            cache.clear()
+    return diagnostics
+
+
+def _create_prompt(ui):
+    """构建输入区并把 UI 应用到实际 PromptSession。
+
+    真实 ``new_prompt`` 接受 ``ui`` 参数，直接以目标主题/绑定创建；测试替身
+    （无参可调用）退回 ``new_prompt()`` 再由 ``apply_ui`` 安全跳过。
+    """
+    try:
+        accepts = len(inspect.signature(new_prompt).parameters) > 0
+    except (TypeError, ValueError):
+        accepts = False
+    if accepts:
+        return new_prompt(ui)
+    created = new_prompt()
+    apply_ui(created, ui)
+    return created
 
 
 def check_open(store: SessionStore, session_id: str) -> None:
@@ -240,7 +251,29 @@ async def chat(
     if session_id is not None:
         check_open(store, session_id)
         console.print(f"已打开会话 {session_id}", markup=False)
-    prompt = new_prompt()
+    ui = DEFAULT_UI
+
+    def bound_workspace() -> str:
+        return (store.workspace(session_id) if session_id is not None else None) or config.workspace
+
+    def resolve_current_ui() -> list[str]:
+        nonlocal ui
+        fresh = resolve_ui_settings(config, bound_workspace())
+        if fresh.load_failed:
+            # 设置文件无法解析时保留上一份可用配置，避免把界面打回默认。
+            return [f"UI 设置读取失败，保留上一份可用配置：{line}" for line in fresh.diagnostics]
+        ui = fresh
+        return list(fresh.diagnostics)
+
+    def make_prompt():
+        for diagnostic in resolve_current_ui():
+            console.print(diagnostic, markup=False, highlight=False, emoji=False)
+        created = _create_prompt(ui)
+        for diagnostic in getattr(created, "_ui_diagnostics", ()):
+            console.print(diagnostic, markup=False, highlight=False, emoji=False)
+        return created
+
+    prompt = make_prompt()
     inputs = RunInput()
     shown_approval: tuple[str, str] | None = None
     status = ChatStatus(config)
@@ -253,7 +286,7 @@ async def chat(
             config = replace(updated, model=config.model, fallback_models=config.fallback_models)
 
     def skill_workspace() -> str:
-        return (store.workspace(session_id) if session_id is not None else None) or config.workspace
+        return bound_workspace()
 
     def completion_rows():
         try:
@@ -373,6 +406,59 @@ async def chat(
                     for diagnostic in diagnostics:
                         feedback(diagnostic)
                     continue
+                if command == "/reload":
+                    if args:
+                        raise ValueError("用法：/reload")
+                    workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
+                    if not workspace:
+                        raise ValueError("会话缺少有效工作区绑定。")
+                    # UI 设置：设置文件读取失败时保留上一份可用配置；内容未变则不重复应用。
+                    fresh = resolve_ui_settings(config, workspace)
+                    if fresh.load_failed:
+                        feedback("UI 设置读取失败，保留上一份可用配置：" + "；".join(fresh.diagnostics))
+                    elif fresh.fingerprint() == ui.fingerprint():
+                        feedback("UI 设置无变化。")
+                    else:
+                        ui = fresh
+                        for diagnostic in apply_ui(prompt, ui):
+                            feedback(diagnostic)
+                        feedback("已应用 UI 设置。")
+                    if not fresh.load_failed:
+                        for diagnostic in fresh.diagnostics:
+                            feedback(diagnostic)
+                    # 技能：重扫磁盘；未变化时沿用同一快照，不重复注册。
+                    try:
+                        catalog = await run_disk(skills.reload, workspace)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        feedback(f"技能重载失败，保留上一份快照：{exc}")
+                    else:
+                        previous, previous_workspace = skills.previous, skills.previous_workspace
+                        if previous is not None and previous_workspace == str(Path(workspace).resolve()):
+                            added, removed, changed = catalog_diff(previous, catalog)
+                            if added or removed or changed:
+                                parts = []
+                                if added:
+                                    parts.append("新增 " + "、".join(added))
+                                if removed:
+                                    parts.append("移除 " + "、".join(removed))
+                                if changed:
+                                    parts.append("正文变化 " + "、".join(changed))
+                                feedback("技能已重载：" + "；".join(parts))
+                            else:
+                                feedback("技能无变化。")
+                        else:
+                            feedback(f"技能已重载：{len(catalog.skills)} 个。")
+                    # 提示模板：每次现扫，不保留持久注册。
+                    try:
+                        templates, diagnostics = await run_disk(template_catalog)
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        feedback(f"模板刷新失败，保留上一份可用模板：{exc}")
+                    else:
+                        feedback(f"提示模板 {len(templates)} 个。")
+                        for diagnostic in diagnostics:
+                            feedback(diagnostic)
+                    console.print("重载在空闲时生效，只读磁盘，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
+                    continue
                 if command == "/skills":
                     if len(args) > 1 or (args and args[0] != "refresh"):
                         raise ValueError("用法：/skills [refresh]")
@@ -488,7 +574,7 @@ async def chat(
                         choice = {"/approve": "approve", "/reject": "reject", "/cancel-approval": "cancel"}[command]
                         feedback("正在处理本次" + {"approve": "批准", "reject": "拒绝", "cancel": "取消"}[choice]
                                  + "决定；仍须通过请求绑定与执行前校验。")
-                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
+                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
                         state = await run_interruptibly(inputs.run(decide_approval(session_id, token, choice, config,
                             store=store, on_event=renderer), prompt))
                         if state is None:
@@ -556,7 +642,7 @@ async def chat(
                 elif command == "/new":
                     await select_config(None)
                     session_id = None
-                    prompt = new_prompt()
+                    prompt = make_prompt()
                     bind_status()
                     attach_completions()
                     console.print("已切换到新会话。")
@@ -575,7 +661,7 @@ async def chat(
                     except ValueError:
                         raise ValueError("用法：/fork [轮次] 或 /fork --message N 或 /fork --node N，编号须为正整数。") from None
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
-                    prompt = new_prompt()
+                    prompt = make_prompt()
                     bind_status()
                     attach_completions()
                     console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
@@ -598,14 +684,14 @@ async def chat(
                     check_open(store, selected)
                     await select_config(selected)
                     session_id = selected
-                    prompt = new_prompt()
+                    prompt = make_prompt()
                     bind_status()
                     attach_completions()
                     console.print(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
 
-            renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
+            renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
 
             def observe(event):
                 nonlocal session_id
@@ -655,7 +741,7 @@ async def chat(
                         else:
                             return state
                         renderer.finish(state)
-                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status)
+                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
                         message = queue[0]
                     else:
                         return state

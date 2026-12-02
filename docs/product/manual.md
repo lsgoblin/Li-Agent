@@ -138,6 +138,29 @@ uv run li-agent trust-project --workspace D:/work/demo --deny
 
 缺少可加载的文件或缺少键时回退到较低层。JSON 语法及结构错误、`runtime` 中的未知键会报错。只有最终选中的值会检查类型和范围，所选值无效时停止启动并指出来源与键，组合预算错误列出三个来源。提示省略设置值。
 
+### 终端主题、快捷键与展示
+
+用户与可信项目设置文件还接受 `ui` 子节，用于终端主题、快捷键和展示定制。项目 `ui` 与项目 `runtime` 一样默认跳过，只有项目资源获得信任时才读取；`ui` 与 `runtime` 互不影响。例如：
+
+```json
+{
+  "ui": {
+    "theme": {"preset": "light", "codeTheme": "monokai"},
+    "keybindings": {"toggleTool": ["f2"]},
+    "display": {"toolPreviewLines": 8, "showReasoning": false}
+  }
+}
+```
+
+| 文件键 | 取值 | 说明 |
+| --- | --- | --- |
+| `ui.theme` | 预设名 `default`、`light`、`mono`，或含 `preset` 的对象 | 对象可在预设上覆盖 `userStyle`、`reasoningStyle`、`codeTheme`、`toolStyle`、`toolStyleOk`、`toolStyleError` |
+| `ui.keybindings` | 动作名到按键字符串或非空字符串数组 | 动作名：`toggleTool`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt` |
+| `ui.display.toolPreviewLines` | 大于等于 1 的整数 | 工具结果折叠行数，默认 12 |
+| `ui.display.showReasoning` | JSON 布尔值 | 是否展示 reasoning，默认 `true` |
+
+默认主题与默认快捷键保持历史行为。未知主题、未知动作、无效按键或类型错误不会中断启动：对应项回退默认并给出诊断；设置文件本身无法解析时保留上一份可用配置，修正后可再次 `/reload` 恢复。两个动作配置到同一按键（含 `tab`/`c-i`、`enter`/`c-m` 等别名）会被检测为冲突：引入覆盖的一方回退该动作默认序列并给出诊断，不会静默互相覆盖。修改后在 chat 空闲时输入 `/reload` 生效，重载会重建实际输入区绑定并保留草稿、历史与默认动作，连续重载不叠加；运行中的轮次不受影响。UI 设置按当前会话绑定的工作区解析，切换 `/new`、`/open`、`/fork`、`/import` 后跟随实际会话。契约见 [UI 定制契约](../spec/ui.md)。
+
 ## 4. 日常对话与运行控制
 
 ### 4.1 输入和停止
@@ -443,6 +466,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | `/help` | 查看命令说明 |
 | `/session`、`/sessions` | 当前状态及当前工作区会话 |
 | `/skills`、`/skills refresh` | 查看技能列表（名称、描述、来源、可见性、诊断）；refresh 重新扫描磁盘，均不请求模型 |
+| `/reload` | 空闲时重载 UI 设置、技能与提示模板；内容未变不重复应用，不请求模型 |
 | `/name 名称`、`/new` | 命名当前会话或切到新会话 |
 | `/open ID`、`/open last` | 打开适用的会话 |
 | `/history`、`/history --messages`、`/history --all` | 浏览轮次、用户消息或全部节点 |
@@ -602,7 +626,7 @@ Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/sett
 
 布尔配置优先级为命令行 > 环境 > 可信项目 > 用户 > 默认；路径数组按项目覆盖用户，环境 `AGENT_SKILL_PATHS`（JSON 字符串数组）和重复 `--skill` 追加路径。环境开关为 `AGENT_NO_SKILLS`、`AGENT_ENABLE_SKILL_COMMANDS`。CLI 的 `--skills` 恢复自动发现，`--no-skill-commands`/`--skill-commands` 控制显式入口。
 
-发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。chat 中用 `/skills` 查看列表与快照指纹、`/skill:` 前缀补全名称；`/skills refresh` 报告新增/移除/正文变化。修改在下一轮或 refresh 后生效，运行中的工具批次不会中途换表；历史与导出视图显示原始 `/skill:` 输入及来源/指纹，JSONL 保留完整正文。
+发现顺序、冲突诊断、读取边界与文件大小限制见 [Skills 契约](../spec/skills.md)。chat 中用 `/skills` 查看列表与快照指纹、`/skill:` 前缀补全名称；`/skills refresh` 报告新增/移除/正文变化；`/reload` 在空闲时一并重载技能、提示模板与 UI 设置，内容未变不重复应用。修改在下一轮或 refresh/reload 后生效，运行中的工具批次不会中途换表；历史与导出视图显示原始 `/skill:` 输入及来源/指纹，JSONL 保留完整正文。
 
 ## 16. 开发者接口
 
