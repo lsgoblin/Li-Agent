@@ -19,7 +19,9 @@
 
 判定先于项目设置文件的读取，项目文件中的信任字段没有授权效力。允许后仍从有效工作区的 `.coding-agent/settings.json` 取设置。含 `runtime` 的文件必须解析到该工作区内。指向同一 Git 根内其他目录的链接只可提供不含 `runtime` 的配置，Git 根外的链接拒绝。用户设置、启动目录 `.env` 和项目规则文本仍沿用其各自的加载规则。
 
-恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定。chat 切换项目时重新读取对应设置，启动参数的单次决定不转授给其他项目。运行设置会在启动或重新选择工作区时应用。查看和取消审批不加载运行设置。
+受信项目的 `runtime` 可覆盖用户设置中的既有安全运行参数：`maxSteps`、`useSummary`、`contextSafetyMargin`、`contextTokenBudget`、`maxOutputTokens`、`modelMaxRetries`、`discoveryTools`。用户文件顶层的 `model`、`fallbackModels`、`bashPath`、`bashFallbackEncoding` 只作为对应环境变量缺失时的默认值；项目文件顶层不读取这些键，Bash 路径与编码仅由用户设置或环境变量控制。
+
+恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定。chat 切换项目时重新读取对应设置，启动参数的单次决定不转授给其他项目。运行设置会在启动或重新选择工作区时应用。查看和取消审批不加载运行设置，只读取会话目录和用于核对审批的 Bash 启动配置（环境变量优先，其次用户 `bashPath`，损坏的用户设置被忽略）。
 
 资源信任不会授权 Bash 命令。命令执行仍受[审批契约](approval.md)和工作区访问规则约束。外部扩展执行没有接入资源加载流程；静态资源包只读取 `skills/` 与 `prompts/`，不执行分发代码，也不因安装自动授权，见[扩展包契约](packages.md)。
 

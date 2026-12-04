@@ -79,6 +79,7 @@
 | [图片文件输入](history/log-20261202-image-input.md) | MOD-05.1 `run --image`、能力白名单、图片预算返修与能力复查 |
 | [资源重载与终端定制](history/log-20261202-ui-reload.md) | EXT-04.1 主题/快捷键/展示、`/reload` 空闲边界与去重 |
 | [扩展包管理](history/log-20261202-extension-packages.md) | EXT-05.1 本地 wheel 静态资源包、作用域、固定/更新/移除与失败隔离 |
+| [用户与项目配置覆盖](history/log-20261203-config-overrides.md) | CTX-03 扩展运行参数、用户模型/Bash 默认、来源诊断与审批轻量读取 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

@@ -104,6 +104,10 @@ _RUNTIME_FIELDS = {
     "maxSteps": "max_steps",
     "useSummary": "use_summary",
     "contextSafetyMargin": "context_safety_margin",
+    "contextTokenBudget": "context_token_budget",
+    "maxOutputTokens": "max_output_tokens",
+    "modelMaxRetries": "model_max_retries",
+    "discoveryTools": "discovery_tools",
 }
 
 
@@ -280,9 +284,18 @@ class Config:
     @classmethod
     def for_approval(cls, env: StartupEnv, session_dir: str | None) -> ApprovalConfig:
         env.load()
+        bash_path = os.environ.get("AGENT_BASH_PATH", "").strip() or None
+        if "AGENT_BASH_PATH" not in os.environ:
+            # 查看/取消审批保持轻量：只读用户 Bash 默认值，损坏的设置不阻止取消。
+            try:
+                settings = read_settings(Path.home() / ".coding-agent/settings.json")
+            except ValueError:
+                settings = {}
+            value = settings.get("bashPath")
+            if isinstance(value, str) and value.strip():
+                bash_path = value.strip()
         return ApprovalConfig(os.environ.get("AGENT_API_KEY", "").strip(),
-                              cls._session_dir(env, session_dir),
-                              os.environ.get("AGENT_BASH_PATH", "").strip() or None)
+                              cls._session_dir(env, session_dir), bash_path)
 
     @classmethod
     def from_env(
@@ -296,18 +309,8 @@ class Config:
         env = env if env is not None else StartupEnv()
         env.load()
 
-        connection = {name: os.environ.get(name, "").strip()
-                      for name in ("AGENT_API_KEY", "AGENT_BASE_URL", "AGENT_MODEL")}
-        missing = [name for name, value in connection.items() if not value]
-        if missing:
-            blanks = [env.source(name) for name in missing if name in os.environ]
-            details = f"空白设置：{'、'.join(blanks)}。" if blanks else ""
-            raise RuntimeError(f"缺少 {', '.join(missing)}。{details}请在 .env 或环境变量中填写。")
-
-        session_dir = cls._session_dir(env, session_dir)
-        if workspace is None:
-            workspace = os.environ.get("AGENT_WORKSPACE", ".").strip()
-        project, saved_max_steps = session_scope(session_dir) if session_scope else (workspace, None)
+        user_path = Path.home() / ".coding-agent/settings.json"
+        user_settings = read_settings(user_path)
 
         values = {}
         sources = {}
@@ -316,12 +319,30 @@ class Config:
             values[field] = value
             sources[field] = source
 
+        connection = {name: os.environ.get(name, "").strip()
+                      for name in ("AGENT_API_KEY", "AGENT_BASE_URL", "AGENT_MODEL")}
+        if not connection["AGENT_MODEL"] and "AGENT_MODEL" not in os.environ:
+            model = user_settings.get("model")
+            if model is not None:
+                if not isinstance(model, str) or not model.strip():
+                    raise ValueError(f"{user_path} [model] 必须是非空字符串。")
+                connection["AGENT_MODEL"] = model.strip()
+                sources["model"] = f"{user_path} [model]"
+        missing = [name for name, value in connection.items() if not value]
+        if missing:
+            blanks = [env.source(name) for name in missing if name in os.environ]
+            details = f"空白设置：{'、'.join(blanks)}。" if blanks else ""
+            raise RuntimeError(f"缺少 {', '.join(missing)}。{details}请在 .env、环境变量或用户设置中填写。")
+
+        session_dir = cls._session_dir(env, session_dir)
+        if workspace is None:
+            workspace = os.environ.get("AGENT_WORKSPACE", ".").strip()
+        project, saved_max_steps = session_scope(session_dir) if session_scope else (workspace, None)
+
         def apply_settings(path: Path, settings: dict) -> None:
             for key, value in _runtime_settings(path, settings).items():
                 set_value(_RUNTIME_FIELDS[key], value, f"{path} [runtime.{key}]")
 
-        user_path = Path.home() / ".coding-agent/settings.json"
-        user_settings = read_settings(user_path)
         apply_settings(user_path, user_settings)
         if project is not None:
             project_workspace = Path(project).resolve()
@@ -351,14 +372,30 @@ class Config:
                 except (ValueError, RecursionError):
                     raise ValueError(f"{source} 必须是{expected}。") from None
                 set_value(name, value, source)
-        for name in ("bash_path", "bash_fallback_encoding"):
+        for name, setting in (("bash_path", "bashPath"),
+                              ("bash_fallback_encoding", "bashFallbackEncoding")):
             key = f"AGENT_{name.upper()}"
             if key in os.environ:
                 set_value(name, os.environ[key].strip() or None, env.source(key))
+            elif setting in user_settings:
+                value = user_settings[setting]
+                if value is not None and not isinstance(value, str):
+                    raise ValueError(f"{user_path} [{setting}] 必须是字符串或 null。")
+                set_value(name, (value or "").strip() or None, f"{user_path} [{setting}]")
         if "AGENT_FALLBACK_MODELS" in os.environ:
             models = (m.strip() for m in os.environ["AGENT_FALLBACK_MODELS"].split(","))
             set_value("fallback_models", tuple(dict.fromkeys(m for m in models if m)),
                       env.source("AGENT_FALLBACK_MODELS"))
+        elif "fallbackModels" in user_settings:
+            models = user_settings["fallbackModels"]
+            if not isinstance(models, list) or any(
+                not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m.strip())
+                for m in models
+            ):
+                raise ValueError(f"{user_path} [fallbackModels] 必须是非空模型名称数组。")
+            set_value("fallback_models",
+                      tuple(dict.fromkeys(m.strip() for m in models)),
+                      f"{user_path} [fallbackModels]")
         if "AGENT_IMAGE_MODELS" in os.environ:
             models = (m.strip() for m in os.environ["AGENT_IMAGE_MODELS"].split(","))
             set_value("image_models", tuple(dict.fromkeys(m for m in models if m)),

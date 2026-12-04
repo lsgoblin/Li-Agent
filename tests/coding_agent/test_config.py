@@ -159,6 +159,12 @@ def settings(root, **runtime):
     return path
 
 
+def write_settings(path, payload):
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
 def test_file_precedence_preserves_false_zero_and_workspace_scope(settings_environment, monkeypatch):
     home, launch, a, b = settings_environment
     settings(home, maxSteps=12, useSummary=True, contextSafetyMargin=50)
@@ -280,7 +286,7 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
 @pytest.mark.parametrize("once", [False, True])
 def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monkeypatch, once):
     _, _, a, b = settings_environment
-    settings(a, maxSteps=8)
+    settings(a, maxSteps=8, contextTokenBudget=20000)
     settings(b, maxSteps=9)
     if not once:
         for workspace in (a, b):
@@ -298,7 +304,7 @@ def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monk
             return next(inputs)
 
     async def run(task, config, **options):
-        seen.append((task, config.max_steps))
+        seen.append((task, config.max_steps, config.context_token_budget))
         return state
 
     async def submit(session_id, task, config, **options):
@@ -313,7 +319,10 @@ def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monk
     args = ["chat", "-w", str(a), "--session", sid, "--sessions-dir", "sessions"]
     result = CliRunner().invoke(cli.app, [*args, "--trust-project"] if once else args)
     assert result.exit_code == 0, result.exception
-    assert seen == [("first", Config.max_steps if once else 8), ("second", 9)]
+    assert seen == [
+        ("first", Config.max_steps if once else 8, Config.context_token_budget if once else 20000),
+        ("second", 9, Config.context_token_budget),
+    ]
 
 
 def test_selected_model_resume_uses_saved_limit(settings_environment, monkeypatch):
@@ -440,3 +449,168 @@ def test_trust_commands_do_not_overwrite_busy_user_settings(settings_environment
             assert result.exit_code == 2 and "另一个进程" in result.output
             assert user.read_bytes() == before
     assert runner.invoke(cli.app, ["trust-project", "-w", str(a), "--allow"]).exit_code == 0
+
+
+def test_extended_runtime_fields_follow_user_project_and_env_precedence(settings_environment, monkeypatch):
+    home, _, a, b = settings_environment
+    write_settings(home / ".coding-agent/settings.json", {"runtime": {
+        "contextTokenBudget": 20000, "maxOutputTokens": 3000,
+        "modelMaxRetries": 4, "discoveryTools": True,
+    }})
+    settings(a, maxOutputTokens=2500, discoveryTools=False)
+    remember_project_trust(a, True, resources=True)
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "24000")
+
+    config = Config.from_env(workspace=str(a))
+    assert (config.context_token_budget, config.max_output_tokens) == (24000, 2500)
+    assert (config.model_max_retries, config.discovery_tools) == (4, False)
+    assert config.input_token_budget == 24000 - 2500 - 4000
+
+    # 未受信项目文件不加载，但用户默认与更高优先级的环境值仍然生效。
+    config = Config.from_env(workspace=str(b))
+    assert (config.context_token_budget, config.max_output_tokens) == (24000, 3000)
+    assert (config.model_max_retries, config.discovery_tools) == (4, True)
+
+
+def test_extended_runtime_errors_name_winning_source(settings_environment, monkeypatch):
+    home, _, a, _ = settings_environment
+    user = home / ".coding-agent/settings.json"
+    write_settings(user, {"runtime": {"discoveryTools": "yes"}})
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(user) in str(error.value) and "runtime.discoveryTools" in str(error.value)
+
+    write_settings(user, {"runtime": {}})
+    project = settings(a, modelMaxRetries=11)
+    remember_project_trust(a, True, resources=True)
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(project) in str(error.value) and "runtime.modelMaxRetries" in str(error.value)
+
+    settings(a, modelMaxRetries=2)
+    monkeypatch.setenv("AGENT_MODEL_MAX_RETRIES", "99")
+    with pytest.raises(ValueError, match=r"进程环境 \[AGENT_MODEL_MAX_RETRIES\]：model_max_retries"):
+        Config.from_env(workspace=str(a))
+    monkeypatch.setenv("AGENT_MODEL_MAX_RETRIES", "not-an-integer")
+    with pytest.raises(ValueError, match=r"AGENT_MODEL_MAX_RETRIES.*整数"):
+        Config.from_env(workspace=str(a))
+
+
+def test_user_model_and_fallback_models_are_defaults_behind_environment(settings_environment, monkeypatch):
+    home, _, a, _ = settings_environment
+    write_settings(home / ".coding-agent/settings.json",
+                   {"model": " user-model ", "fallbackModels": ["alt-1", "alt-2"]})
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_FALLBACK_MODELS", raising=False)
+    config = Config.from_env(workspace=str(a))
+    assert config.model == "user-model"
+    assert config.fallback_models == ("alt-1", "alt-2")
+
+    monkeypatch.setenv("AGENT_MODEL", "env-model")
+    monkeypatch.setenv("AGENT_FALLBACK_MODELS", "env-alt, env-alt2")
+    config = Config.from_env(workspace=str(a))
+    assert config.model == "env-model"
+    assert config.fallback_models == ("env-alt", "env-alt2")
+
+    # 显式空白环境值仍阻止回退到用户默认。
+    monkeypatch.setenv("AGENT_MODEL", "")
+    with pytest.raises(RuntimeError, match="AGENT_MODEL"):
+        Config.from_env(workspace=str(a))
+
+
+@pytest.mark.parametrize(("payload", "key"), [
+    ({"model": ""}, "model"),
+    ({"model": 7}, "model"),
+    ({"model": "user-model", "fallbackModels": ["ok", "bad name"]}, "fallbackModels"),
+    ({"model": "user-model", "fallbackModels": "alt"}, "fallbackModels"),
+])
+def test_user_model_defaults_reject_invalid_values(settings_environment, monkeypatch, payload, key):
+    home, _, a, _ = settings_environment
+    user = write_settings(home / ".coding-agent/settings.json", payload)
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_FALLBACK_MODELS", raising=False)
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(user) in str(error.value) and key in str(error.value)
+    assert "synthetic-key" not in str(error.value)
+
+
+def test_project_top_level_model_and_bash_are_not_loaded(settings_environment, monkeypatch):
+    home, _, a, _ = settings_environment
+    write_settings(home / ".coding-agent/settings.json",
+                   {"model": "user-model", "bashPath": "/user/bash"})
+    monkeypatch.delenv("AGENT_MODEL", raising=False)
+    monkeypatch.delenv("AGENT_BASH_PATH", raising=False)
+    write_settings(a / ".coding-agent/settings.json", {
+        "model": "project-model", "bashPath": "/project/bash", "runtime": {"maxSteps": 7},
+    })
+    remember_project_trust(a, True, resources=True)
+    config = Config.from_env(workspace=str(a))
+    assert config.model == "user-model"
+    assert config.bash_path == "/user/bash"
+    assert config.max_steps == 7
+
+
+def test_user_bash_defaults_are_behind_environment(settings_environment, monkeypatch):
+    home, _, a, _ = settings_environment
+    write_settings(home / ".coding-agent/settings.json",
+                   {"bashPath": " /user/bash ", "bashFallbackEncoding": "gbk"})
+    config = Config.from_env(workspace=str(a))
+    assert (config.bash_path, config.bash_fallback_encoding) == ("/user/bash", "gbk")
+
+    monkeypatch.setenv("AGENT_BASH_PATH", " /env/bash ")
+    monkeypatch.setenv("AGENT_BASH_FALLBACK_ENCODING", "utf-8")
+    config = Config.from_env(workspace=str(a))
+    assert (config.bash_path, config.bash_fallback_encoding) == ("/env/bash", "utf-8")
+
+    monkeypatch.setenv("AGENT_BASH_PATH", "")
+    monkeypatch.setenv("AGENT_BASH_FALLBACK_ENCODING", "")
+    config = Config.from_env(workspace=str(a))
+    assert (config.bash_path, config.bash_fallback_encoding) == (None, None)
+
+
+@pytest.mark.parametrize(("payload", "key"), [
+    ({"bashPath": 1}, "bashPath"),
+    ({"bashFallbackEncoding": ["gbk"]}, "bashFallbackEncoding"),
+    ({"bashFallbackEncoding": "not-a-codec"}, "bashFallbackEncoding"),
+])
+def test_user_bash_defaults_reject_invalid_values(settings_environment, payload, key):
+    home, _, a, _ = settings_environment
+    user = write_settings(home / ".coding-agent/settings.json", payload)
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(a))
+    assert str(user) in str(error.value) and key in str(error.value)
+
+
+def test_for_approval_reads_user_bash_default_without_runtime_validation(settings_environment, monkeypatch):
+    home, _, _, _ = settings_environment
+    user = write_settings(home / ".coding-agent/settings.json",
+                          {"bashPath": " /user/bash ", "runtime": None})
+    assert Config.for_approval(StartupEnv(), None).bash_path == "/user/bash"
+
+    monkeypatch.setenv("AGENT_BASH_PATH", " /env/bash ")
+    assert Config.for_approval(StartupEnv(), None).bash_path == "/env/bash"
+
+    monkeypatch.setenv("AGENT_BASH_PATH", "")
+    user.write_text("{broken", encoding="utf-8")
+    assert Config.for_approval(StartupEnv(), None).bash_path is None
+    write_settings(user, {"bashPath": {"path": "/user/bash"}})
+    assert Config.for_approval(StartupEnv(), None).bash_path is None
+
+
+def test_run_uses_user_model_and_project_extended_runtime(settings_environment, monkeypatch):
+    home, _, a, _ = settings_environment
+    write_settings(home / ".coding-agent/settings.json", {"model": "user-model"})
+    settings(a, maxOutputTokens=2500, discoveryTools=True)
+    remember_project_trust(a, True, resources=True)
+    monkeypatch.delenv("AGENT_MODEL")
+    seen = []
+
+    async def fake_run_task(task, config, *, on_event=None):
+        seen.append((task, config.model, config.max_output_tokens, config.discovery_tools))
+        return AgentState(finished=True, stop_reason="done", step=1)
+
+    monkeypatch.setattr(cli, "run_task", fake_run_task)
+    result = CliRunner().invoke(cli.app, ["run", "task", "-w", str(a), "--no-stream"])
+    assert result.exit_code == 0, result.output
+    assert seen == [("task", "user-model", 2500, True)]

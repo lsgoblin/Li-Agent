@@ -109,22 +109,32 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
   "runtime": {
     "maxSteps": 60,
     "useSummary": false,
-    "contextSafetyMargin": 0
+    "contextSafetyMargin": 0,
+    "contextTokenBudget": 32000,
+    "maxOutputTokens": 4000,
+    "modelMaxRetries": 1,
+    "discoveryTools": true
   }
 }
 ```
 
-两个作用域均支持以下运行参数：
+两个作用域均支持以下运行参数；同名字段按用户 → 受信项目 → 环境变量的顺序覆盖：
 
 | 文件键 | 类型与范围 | 可覆盖的较高优先级来源 |
 | --- | --- | --- |
 | `runtime.maxSteps` | 大于等于 1 的整数 | `run`、`chat`、`resume` 的 `--max-steps` |
 | `runtime.useSummary` | JSON 布尔值 | `AGENT_USE_SUMMARY` |
 | `runtime.contextSafetyMargin` | 大于等于 0 的整数 | `AGENT_CONTEXT_SAFETY_MARGIN` |
+| `runtime.contextTokenBudget` | 大于等于 1 的整数，且须大于输出上限与安全余量之和 | `AGENT_CONTEXT_TOKEN_BUDGET` |
+| `runtime.maxOutputTokens` | 大于等于 1 的整数 | `AGENT_MAX_OUTPUT_TOKENS` |
+| `runtime.modelMaxRetries` | 0～10 的整数 | `AGENT_MODEL_MAX_RETRIES` |
+| `runtime.discoveryTools` | JSON 布尔值 | `AGENT_DISCOVERY_TOOLS` |
+
+用户文件顶层还接受 `model`、`fallbackModels`、`bashPath` 和 `bashFallbackEncoding`，仅作为环境变量缺失时的默认值：`AGENT_MODEL`、`AGENT_FALLBACK_MODELS`、`AGENT_BASH_PATH`、`AGENT_BASH_FALLBACK_ENCODING` 优先；环境变量显式为空时不会回退到用户默认值。`model` 必须是非空字符串，`fallbackModels` 是非空模型名数组且模型名内不能含空白，Bash 编码必须是 Python 可识别的文本编码。项目文件顶层同名键不读取；Bash 路径与编码只能由用户设置或环境变量提供，项目设置不能改写。
 
 新会话的工作区由 `--workspace`、`AGENT_WORKSPACE` 或启动目录依次确定，显式 `--workspace .` 选择启动目录。恢复和打开已有会话时按已保存的工作区选取项目设置，chat 的 `/open` 随会话切换，`/new` 回到启动时指定的默认工作区。选择另一个工作区时继续使用启动时的 `.env` 及其来源记录，当前进程中显式设置的值优先。相对的工作区和会话目录仍按启动目录解析，`runtime` 没有路径键。仅查看、管理或导入导出本地会话的命令沿用已有目录设置。
 
-`approval` 查看和取消仅加载会话目录及用于核对审批的 Bash 启动配置。批准或拒绝后继续、以及切换模型后恢复时，若已有原轮请求记录，步数上限沿用该记录，当地的 `runtime.maxSteps` 不参与取值。
+`approval` 查看和取消仅加载会话目录及用于核对审批的 Bash 启动配置；Bash 路径先取 `AGENT_BASH_PATH`，缺失时使用用户设置的 `bashPath`，损坏的用户设置会被忽略以保证取消可用。批准或拒绝后继续、以及切换模型后恢复时，若已有原轮请求记录，步数上限沿用该记录，当地的 `runtime.maxSteps` 不参与取值。
 
 项目设置默认跳过，包括非交互运行。需要使用这些设置时，可以临时允许当前项目，也可以记住决定：
 
