@@ -209,12 +209,18 @@ async def run(
                     raise
 
             if invalid or not saw_done or finish_reason is None:
+                if attempt:
+                    await emit("retry_end", outcome="重试失败", attempt=attempt)
                 state.stop_reason = "invalid_response"
                 return state
             if finish_reason not in ("stop", "tool_calls"):
+                if attempt:
+                    await emit("retry_end", outcome="请求已恢复", attempt=attempt)
                 state.stop_reason = f"model_{finish_reason}"
                 return state
             if (finish_reason == "tool_calls") != bool(calls):
+                if attempt:
+                    await emit("retry_end", outcome="重试失败", attempt=attempt)
                 state.stop_reason = "invalid_response"
                 return state
 
@@ -222,6 +228,8 @@ async def run(
             if len(set(ids)) != len(ids) or any(
                 not call.tool_call_id or not call.tool_name for call in calls
             ):
+                if attempt:
+                    await emit("retry_end", outcome="重试失败", attempt=attempt)
                 state.stop_reason = "invalid_response"
                 return state
 
