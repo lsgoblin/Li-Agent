@@ -366,7 +366,7 @@ async def submit_turn(
     session_id: str, prompt: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     steering: bool = False, on_user_saved: Callable[[], None] | None = None,
-    workspace_references: bool = False,
+    workspace_references: bool = False, images: list[ImageAttachment] | None = None,
 ) -> AgentState:
     """保存正常追问或待编辑分支的原文修改后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -384,9 +384,14 @@ async def submit_turn(
             branch_info=partial(store.branch_info, session_id),
         )
         metadata = {"workspace_files": True} if workspace_files else {}
+        image_records = [item.to_record() for item in images] if images else None
+        if image_records:
+            metadata["images"] = image_records
         if draft:
             if steering or not isinstance(prompt, str) or not prompt.strip():
                 raise ValueError("分支原文需要非空的普通提交。")
+            if image_records:
+                raise ValueError("分支原文待编辑时暂不支持附带图片；请先提交原文或清空待发送图片。")
             initial = replace(initial, messages=[*history, {"role": "user", "content": prompt, **metadata}])
         else:
             navigation = await _disk(store.navigation_pending, session_id)

@@ -15,6 +15,7 @@ _PATH_MARKER = re.compile(r"[./\\]|^[a-zA-Z]:")
 _NON_TEXT = re.compile(r"[\x00-\x08\x0e-\x1f\x7f]")
 _START = "<workspace_files>\n"
 _END = "\n</workspace_files>\n\n"
+_SHELL_END = "\n</shell_output>\n\n"
 
 
 class FileReferenceError(ValueError):
@@ -52,12 +53,21 @@ def _read_file(policy: SafetyPolicy, path: str, target: Path, limit: int) -> str
     return content
 
 
+def _without_shell_context(text: str) -> str:
+    """``!`` 输出是命令结果，不参与 ``@`` 文件引用解析。"""
+    if text.startswith("<shell_output>\n"):
+        _, separator, original = text.partition(_SHELL_END)
+        if separator:
+            return original
+    return text
+
+
 def attach_workspace_files(raw: str, expanded: str, workspace: str) -> str:
     policy = SafetyPolicy(workspace)
     remaining = MAX_BYTES
     seen = set()
     blocks = []
-    for match in _REFERENCE.finditer(raw):
+    for match in _REFERENCE.finditer(_without_shell_context(raw)):
         path = match["quoted"]
         if path is None:
             path = match["bare"]

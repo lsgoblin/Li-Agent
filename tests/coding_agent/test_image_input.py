@@ -370,6 +370,26 @@ async def test_resume_with_supported_image_model_continues(env, monkeypatch):
     assert any(part.get("type") == "image_url" for part in user["content"])
 
 
+async def test_submit_turn_attaches_images_to_followup(env, monkeypatch):
+    store = SessionStore(env / "sessions")
+    sid = store.new_session("first", workspace=env)
+    state = store.load(sid)
+    state.step, state.finished, state.stop_reason = 1, True, "done"
+    store.append_step(sid, state)
+    config = Config(api_key="k", base_url="http://127.0.0.1:1", model="test-model",
+                    workspace=str(env), session_dir=str(env / "sessions"),
+                    image_models=("test-model",))
+    calls = []
+    monkeypatch.setattr(runtime, "stream_chat", _capture_stream(calls))
+    await runtime.submit_turn(sid, "看这张", config, store=store,
+                              images=[load_image(_png(env))])
+    user = [m for m in store.load(sid).messages if m["role"] == "user"][-1]
+    assert user["images"][0]["mime"] == "image/png"
+    wire_user = calls[0][-1]
+    assert wire_user["role"] == "user"
+    assert any(part.get("type") == "image_url" for part in wire_user["content"])
+
+
 async def test_submit_turn_rejects_unsupported_image_model_before_persisting(env, monkeypatch):
     store, sid = _finished_image_session(env)
     before = (env / "sessions" / f"{sid}.jsonl").read_bytes()

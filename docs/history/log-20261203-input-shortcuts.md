@@ -1,0 +1,10 @@
+# 进阶输入：外部编辑器、图片附加与 `!`/`!!` shell（UI-06）
+
+- 日期：2026-12-03 / Asia/Shanghai。关联任务：UI-06（20261203-01）。基线：本地提交 `2edc9a39afd64b997de7f9000797ae857dfc5bb9`，tree `bf7c874d…`；`main` 保持 `2edc9a3`，`origin/main` 仍为 `98be4cf5…`（本地领先 7）。工作副本 `D:/temp/opencode/ui06-20261203`，分支 `ao/local-rpc/ui06-input`。
+- 范围：只补齐 UI-06 剩余的用户输入入口；已交付的文本 `@文件`、路径补全、正文快照与 `run --image` 仅做回归，不重做。02–05 编号不动。
+- 外部编辑器：新增 `cli/editor.py`，`externalEditor` 动作默认 `c-x c-e`（`ui.keybindings` 可覆盖）。编辑当前输入区文本后写回同一 `Buffer`，不调用 `validate_and_handle`，因此不会直接提交；优先 `$VISUAL`、`$EDITOR`，Windows 回退 `notepad`，其他平台回退 `editor`/`nano`/`vi`。编辑器非零退出、启动失败或读写失败保留原输入并提示。VS Code 等非阻塞编辑器需自行加等待参数（如 `code --wait`）。
+- 图片附加：新增 `cli/clipboard_image.py`（Windows 剪贴板读取，`System.Windows.Forms.Clipboard`，其他平台明确拒绝）与 chat 的 `/image <路径>`、`/image`、`/image clear`、`/paste-image`。复用 `core/images.py` 的 MIME 嗅探、单张 5 MiB、最多 10 张、`AGENT_IMAGE_MODELS` 白名单、预算估算与会话 sidecar 校验。`app.submit_turn`/`run_task` 增加 `images` 参数，图片挂到新增用户消息的 `images` 侧车字段，正文仍为字符串。当前模型未在白名单时在附加阶段即拒绝，零模型请求；附加状态与正文草稿分开保留，失败、中断或取消不丢未发送内容。分支原文待编辑（draft）时拒绝附图，避免与原文修改语义混淆。
+- `!`/`!!` shell：新增 `core/shell_shortcuts.py`（解析与有界 `<shell_output>` 格式化）与 chat 顶层循环入口。仅在空闲、用户显式提交、整条消息以标记开头时识别；`!` 复用 `core/tools/bash.execute` 的受控 Shell、会话工作区、安全规则和输出截断，成功或失败的有界输出加入下一次普通消息上下文；`!!` 只在本终端显示，不进入会话、导出或模型上下文。ASK（`requires_approval`）与 DENY 不执行，不产生新审批 token，也不绕过 `/approval`。模型输出、模板展开、运行中方向与排队正文都不触发：`RunInput.accept` 对运行中的 `!` 与 `/follow !` 明确拒绝。`!` 输出中的 `@` 不参与文件引用解析（`file_references._without_shell_context`）。上下文按总字节上限保留最近条目，取消的结果不加入。
+- 测试（Python 3.13.5，`PYTHONPATH=src`）：新增 `tests/coding_agent/test_input_shortcuts.py`（14 例）覆盖 `!`/`!!` 解析与有界上下文、`@` 不被 shell 输出误解析、运行中拒绝、真实受控 shell、ASK 不执行、`run_start` 后清理上下文、外部编辑器写回（含真实 `PromptSession` 的 Ctrl+X Ctrl+E 不提交）、剪贴板平台/无图分支、图片附加与不支持模型零请求。`tests/coding_agent/test_image_input.py` 增加 `submit_turn` 追问附图侧车与多模态 wire 用例。离线全量 `pytest tests -q`：854 通过、59 跳过。真实 Windows 剪贴板已用本机 PNG 手动验证读取成功（`clipboard.png image/png 120B`）。
+- 未覆盖：真实视觉模型效果、非 Windows 剪贴板、原生 POSIX 终端下的外部编辑器与 shell 交互未在本机验证；`test_bash_remaining.py::test_timeout_after_parent_exit_keeps_timeout_status` 在首次全量高负载下偶发失败，隔离与复跑均通过，属既有计时敏感用例，与本改动无关。
+- 边界：未提交、未合并、未推送、未开 PR；等待独立审核。

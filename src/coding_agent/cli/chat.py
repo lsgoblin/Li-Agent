@@ -25,10 +25,14 @@ from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import redact
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
-from coding_agent.core.images import ImageCapabilityError
+from coding_agent.core.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
+from coding_agent.core.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
+from coding_agent.core.tools.bash import execute as execute_bash
+from coding_agent.core.tools.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 
+from .clipboard_image import load_clipboard_image
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .keys import build_keybindings
 from .run_input import RunInput
@@ -44,6 +48,8 @@ COMMANDS = {
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
     "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
+    "/image": "附加图片：/image <路径>；/image 查看待发送；/image clear 清空",
+    "/paste-image": "从 Windows 剪贴板附加图片（仅 Windows）",
     "/reload": "重载 UI 设置、技能与提示模板（空闲时生效，不请求模型）",
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
@@ -275,9 +281,30 @@ async def chat(
 
     prompt = make_prompt()
     inputs = RunInput()
+    pending_images: list[ImageAttachment] = []
+    shell_context: list[dict] = []
+    shell_pending = False
+    images_pending = False
     shown_approval: tuple[str, str] | None = None
     status = ChatStatus(config)
     skills = SkillCache(config)
+
+    def current_model() -> str:
+        return (store.selected_model(session_id) if session_id is not None else None) or config.model
+
+    def image_supported() -> bool:
+        return replace(config, model=current_model()).image_input_supported
+
+    def shell_path() -> str | None:
+        options = config.bash_options
+        return (options.shell_path if options is not None else None) or config.bash_path
+
+    def clear_pending() -> None:
+        nonlocal shell_pending, images_pending
+        pending_images.clear()
+        shell_context.clear()
+        shell_pending = False
+        images_pending = False
 
     async def select_config(selected: str | None) -> None:
         nonlocal config
@@ -340,8 +367,39 @@ async def chat(
             render_error(ValueError(text))
         else:
             console.print(text, markup=False, highlight=False, emoji=False)
-    console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
+
+    async def run_shell_shortcut(kind: str, command: str) -> None:
+        """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
+        try:
+            shell = str(await run_disk(resolve_bash, shell_path()))
+            result = await execute_bash(
+                command, workspace_root=bound_workspace(), shell_path=shell,
+                fallback_encoding=config.bash_fallback_encoding, options=config.bash_options,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            feedback(f"本地 shell 无法执行：{exc}", error=True)
+            return
+        meta = result.meta or {}
+        if meta.get("requires_approval"):
+            feedback("该命令需要审批，未执行；请在普通任务中让模型请求 Bash，再用 /approval 决定。", error=True)
+            return
+        if meta.get("decision") == "deny":
+            feedback("该命令被安全策略拒绝，未执行。", error=True)
+            return
+        marker = "!!" if kind == "local" else "!"
+        console.print(f"{marker} {command}", markup=False, highlight=False, emoji=False)
+        console.print(terminal_text(result.content), markup=False, highlight=False, emoji=False)
+        if kind == "local":
+            console.print("!! 仅本地显示，未加入会话或模型上下文。", markup=False, highlight=False, emoji=False)
+            return
+        if meta.get("cancelled"):
+            feedback("命令已中止，结果未确认，未加入下一次模型上下文。", error=True)
+            return
+        add_shell_entry(shell_context, command, result.content, ok=bool(result.ok))
+        feedback(f"已加入下一次普通消息的模型上下文（当前 {len(shell_context)} 条）。")
+    console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+X Ctrl+E 外部编辑器 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
+    console.print("空闲时 ! 命令进入下一次模型上下文，!! 只本地显示；/image 附加图片，/paste-image 读取 Windows 剪贴板。", markup=False)
     if getattr(status, "transcript", None) is not None:
         console.print("Ctrl+O 展开/收起最近工具 · PageUp/PageDown 浏览消息", markup=False)
 
@@ -371,6 +429,14 @@ async def chat(
         if not stripped:
             continue
         commit_pending()
+        shortcut = parse_shell_shortcut(stripped)
+        if shortcut is not None:
+            kind, command = shortcut
+            if not command:
+                feedback("用法：! <命令> 或 !! <命令>", error=True)
+            else:
+                await run_shell_shortcut(kind, command)
+            continue
         if (not stripped.startswith("/") or stripped.split()[0] in
                 ("/new", "/open", "/fork", "/import")):
             shown_approval = None
@@ -488,6 +554,44 @@ async def chat(
                         else:
                             console.print("与上次快照一致。", markup=False, highlight=False, emoji=False)
                     console.print("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
+                    continue
+                if command in ("/image", "/paste-image"):
+                    if command == "/paste-image" and args:
+                        raise ValueError("用法：/paste-image")
+                    raw_arg = stripped.split(maxsplit=1)[1].strip() if args else ""
+                    if command == "/image" and not raw_arg:
+                        if not pending_images:
+                            feedback("暂无待发送图片。用 /image <路径> 或 /paste-image 附加。")
+                        else:
+                            for item in pending_images:
+                                feedback(f"待发送图片：{item.name} · {item.mime} · {item.size}B")
+                            feedback(f"共 {len(pending_images)} 张；随下一次普通消息发送。")
+                        continue
+                    if command == "/image" and raw_arg == "clear":
+                        count = len(pending_images)
+                        pending_images.clear()
+                        feedback(f"已清空 {count} 张待发送图片。" if count else "暂无待发送图片。")
+                        continue
+                    if not image_supported():
+                        feedback(f"当前模型 {current_model()} 未确认支持图片输入；"
+                                 "请设置 AGENT_IMAGE_MODELS 或用 /model 切换后再附加。", error=True)
+                        continue
+                    if len(pending_images) >= MAX_IMAGE_COUNT:
+                        raise ValueError(f"一次最多附带 {MAX_IMAGE_COUNT} 张图片。")
+                    try:
+                        if command == "/paste-image":
+                            attachment = await run_disk(load_clipboard_image)
+                        else:
+                            path = raw_arg
+                            if len(path) >= 2 and path[0] == path[-1] and path[0] in "\"'":
+                                path = path[1:-1]
+                            attachment = await run_disk(load_image, path)
+                    except (OSError, ValueError) as exc:
+                        feedback(f"图片附加失败：{exc}", error=True)
+                        continue
+                    pending_images.append(attachment)
+                    feedback(f"已附加图片 {attachment.name}（{attachment.mime}，{attachment.size}B）；"
+                             f"共 {len(pending_images)} 张，随下一次普通消息发送。")
                     continue
                 if command in ("/steer", "/follow"):
                     inputs.accept(stripped)
@@ -640,6 +744,7 @@ async def chat(
                         await run_interruptibly(summarize_branch(session_id, config, store=store))
                     render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/new":
+                    clear_pending()
                     await select_config(None)
                     session_id = None
                     prompt = make_prompt()
@@ -661,6 +766,7 @@ async def chat(
                     except ValueError:
                         raise ValueError("用法：/fork [轮次] 或 /fork --message N 或 /fork --node N，编号须为正整数。") from None
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
+                    clear_pending()
                     prompt = make_prompt()
                     bind_status()
                     attach_completions()
@@ -684,6 +790,7 @@ async def chat(
                     check_open(store, selected)
                     await select_config(selected)
                     session_id = selected
+                    clear_pending()
                     prompt = make_prompt()
                     bind_status()
                     attach_completions()
@@ -694,32 +801,56 @@ async def chat(
             renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
 
             def observe(event):
-                nonlocal session_id
+                nonlocal session_id, shell_pending, images_pending
                 if event.kind == "run_start":
                     session_id = event.session_id
+                    if shell_pending:
+                        shell_context.clear()
+                        shell_pending = False
+                    if images_pending:
+                        pending_images.clear()
+                        images_pending = False
                 renderer(event)
 
             async def execute_messages():
-                nonlocal message, session_id, renderer, resume_current
+                nonlocal message, session_id, renderer, resume_current, shell_pending, images_pending
                 steering = False
                 queue = None
+                first = True
                 while True:
+                    payload = message
+                    images = None
+                    if first and not resume_current:
+                        if pending_images:
+                            images = list(pending_images)
+                            images_pending = True
+                            feedback(f"随本次消息发送 {len(images)} 张图片。")
+                        if shell_context and not message.strip().startswith("/"):
+                            payload = format_shell_context(shell_context) + message
+                            shell_pending = True
                     transcript = getattr(status, "transcript", None)
                     if transcript is not None and not resume_current:
-                        transcript.user(message)
+                        transcript.user(message, images=[item.to_record() for item in images] if images else None)
+                    if (images and session_id is not None
+                            and await run_disk(store.draft_prompt, session_id) is not None):
+                        if not inputs.draft:
+                            inputs.draft = message
+                        raise ValueError("分支原文待编辑时暂不支持附带图片；请先提交原文或 /image clear。")
                     if resume_current:
                         resume_current = False
                         turn = resume_task(session_id, config, store=store, on_event=observe,
                                            has_steering=inputs.has_steering)
                     elif session_id is None:
-                        turn = run_task(message, config, store=store, on_event=observe,
-                                        has_steering=inputs.has_steering, workspace_references=True)
+                        turn = run_task(payload, config, store=store, on_event=observe,
+                                        has_steering=inputs.has_steering, workspace_references=True,
+                                        images=images)
                     else:
                         options = {}
                         if queue is not None:
                             options = {"steering": steering, "on_user_saved": queue.popleft}
-                        turn = submit_turn(session_id, message, config, store=store, on_event=observe,
-                                           has_steering=inputs.has_steering, workspace_references=True, **options)
+                        turn = submit_turn(session_id, payload, config, store=store, on_event=observe,
+                                           has_steering=inputs.has_steering, workspace_references=True,
+                                           images=images, **options)
                     try:
                         state = await inputs.run(turn, prompt)
                     except FileReferenceError:
@@ -728,6 +859,7 @@ async def chat(
                         raise
                     if state is None:
                         return None
+                    first = False
                     session_id = state.session_id
                     skills.invalidate()
                     status.metrics = await run_disk(store.metrics, session_id)

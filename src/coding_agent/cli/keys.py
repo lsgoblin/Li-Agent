@@ -8,6 +8,7 @@ from __future__ import annotations
 from prompt_toolkit.filters import Condition
 
 from coding_agent.core.ui_settings import DEFAULT_KEYBINDINGS
+from .editor import open_in_editor
 
 
 def _parse_key(spec: str):
@@ -126,6 +127,18 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
         else:
             event.app.exit(exception=KeyboardInterrupt)
 
+    def external_editor(event):
+        prompt = get_prompt()
+        view = getattr(prompt, "_transcript", None)
+
+        def notify(text):
+            if view is not None:
+                view.notice(text)
+            else:
+                print(text)
+
+        event.app.create_background_task(open_in_editor(event.current_buffer, notify))
+
     bind("toggleTool", toggle_tool)
     bind("scrollUp", scroll_up)
     bind("scrollDown", scroll_down)
@@ -135,4 +148,5 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
          filter=Condition(lambda: get_prompt().default_buffer.complete_state is not None))
     bind("newline", newline)
     bind("interrupt", interrupt)
+    bind("externalEditor", external_editor)
     return keys, diagnostics

@@ -46,8 +46,12 @@ class Transcript:
         self.blocks.append({"kind": "notice", "text": text})
         self.version += 1
 
-    def user(self, text):
-        self.blocks.append({"kind": "user", "text": f"你 > {text}"})
+    def user(self, text, images=None):
+        suffix = ""
+        if images:
+            from coding_agent.core.images import display_marker
+            suffix = "\n" + display_marker(images)
+        self.blocks.append({"kind": "user", "text": f"你 > {text}{suffix}"})
         self.version += 1
         self.offset = 0
 

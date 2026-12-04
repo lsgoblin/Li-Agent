@@ -32,6 +32,7 @@ DEFAULT_KEYBINDINGS: dict[str, tuple[str, ...]] = {
     "dismiss": ("escape",),
     "newline": ("c-j",),
     "interrupt": ("c-c",),
+    "externalEditor": ("c-x", "c-e"),
 }
 KNOWN_ACTIONS = frozenset(DEFAULT_KEYBINDINGS)
 

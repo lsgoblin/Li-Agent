@@ -19,9 +19,15 @@
 ## 字段
 
 - `ui.theme`：预设名字符串，或含 `preset` 的对象。预设为 `default`、`light`、`mono`；对象可在预设上覆盖 `userStyle`、`reasoningStyle`、`codeTheme`、`toolStyle`、`toolStyleOk`、`toolStyleError`。默认预设等价历史硬编码样式（`codeTheme` 为 `monokai`）。
-- `ui.keybindings`：动作名到按键字符串或非空字符串数组。已知动作：`toggleTool`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt`。默认序列与历史输入区绑定一致。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
+- `ui.keybindings`：动作名到按键字符串或非空字符串数组。已知动作：`toggleTool`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt`、`externalEditor`。默认序列与历史输入区绑定一致；`externalEditor` 默认 `c-x c-e`。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
 - `ui.display.toolPreviewLines`：大于等于 1 的整数，默认 12。
 - `ui.display.showReasoning`：布尔值，默认 `true`。
+
+## 输入快捷入口
+
+- **外部编辑器**：`externalEditor` 默认 `c-x c-e`。编辑当前输入区文本后写回同一缓冲区，不调用 `validate_and_handle`，因此不会直接提交；编辑器优先 `$VISUAL`、`$EDITOR`，Windows 未设置时回退 `notepad`，其他平台回退可用的 `editor`/`nano`/`vi`。编辑器非零退出、启动失败或读写失败时保留原输入并给出可见提示；编辑器必须阻塞到保存退出，异步编辑器需自行加等待参数。
+- **`!` / `!!` shell**：只在 chat 空闲、用户显式提交且整条消息以标记开头时识别。`!` 复用受控 Bash 执行器、会话工作区、Shell 解析、安全规则和输出截断；成功或失败的有界输出加入下一次普通用户消息。`!!` 只在本终端显示，不进入会话、导出或模型上下文。ASK 返回 `requires_approval` 时不执行，DENY 不执行；该入口不产生新的审批 token，也不绕过 `/approval`。模型输出、模板展开、运行中方向和排队正文不会触发；`!` 输出中的 `@` 不参与文件引用解析。上下文按总字节上限保留最近条目，命令执行结果被取消时不加入。
+- **图片**：`/image <路径>` 与 Windows `/paste-image` 只把图片挂到下一次普通消息；复用 `core/images.py` 的 MIME 嗅探、单张 5 MiB、最多 10 张、`AGENT_IMAGE_MODELS` 白名单、预算估算与会话 sidecar 校验。当前请求模型未确认支持图片时拒绝附加，不创建会话、不请求模型；附加状态与正文草稿独立，失败、中断或取消保留未发送内容。非 Windows 剪贴板明确报告不支持，不伪造能力。
 
 ## 校验与回退
 

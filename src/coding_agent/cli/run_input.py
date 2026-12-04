@@ -51,9 +51,14 @@ class RunInput:
             if not parts:
                 console.print(f"用法：{command} <消息>", markup=False)
                 return
+            if parts[0].strip().startswith("!"):
+                console.print("!/!! 只在空闲时执行，不能排队；请等本轮结束后再输入。", markup=False)
+                return
             queue = self.steering if command == "/steer" else self.followups
             queue.append(parts[0])
             console.print("方向调整已排队，将在安全边界进入。" if command == "/steer" else "后续消息已排队。")
+        elif text.startswith("!"):
+            console.print("运行中不执行 !/!! 本地 shell；请等本轮结束后再输入。", markup=False)
         elif text.startswith(("/skill:", PROMPT_PREFIX)):
             self.steering.append(message)
             label = "提示模板" if text.startswith(PROMPT_PREFIX) else "技能"
