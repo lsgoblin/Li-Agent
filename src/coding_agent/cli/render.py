@@ -400,6 +400,8 @@ class StreamRenderer:
         if event.kind == "turn_start":
             for diagnostic in event.data.get("skill_diagnostics", ()):
                 self.status(f"[技能] {diagnostic}")
+            for diagnostic in event.data.get("extension_diagnostics", ()):
+                self.status(f"[扩展] {diagnostic}")
         if self.chat_status is not None:
             self.chat_status.observe(event)
         if self.transcript is not None:

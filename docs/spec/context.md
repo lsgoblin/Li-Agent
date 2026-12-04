@@ -23,7 +23,20 @@
 
 恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定。chat 切换项目时重新读取对应设置，启动参数的单次决定不转授给其他项目。运行设置会在启动或重新选择工作区时应用。查看和取消审批不加载运行设置，只读取会话目录和用于核对审批的 Bash 启动配置（环境变量优先，其次用户 `bashPath`，损坏的用户设置被忽略）。
 
-资源信任不会授权 Bash 命令。命令执行仍受[审批契约](approval.md)和工作区访问规则约束。外部扩展执行没有接入资源加载流程；静态资源包只读取 `skills/` 与 `prompts/`，不执行分发代码，也不因安装自动授权，见[扩展包契约](packages.md)。
+资源信任不会授权 Bash 命令。命令执行仍受[审批契约](approval.md)和工作区访问规则约束。静态资源包只读取 `skills/` 与 `prompts/`，不执行分发代码，也不因安装自动授权，见[扩展包契约](packages.md)。可执行项目扩展使用独立的显式决定，见下节。
+
+## 可执行项目扩展
+
+项目根内的 `.coding-agent/extensions/extension.py` 是可执行扩展的唯一最小入口，必须提供同步 `register(registry)` 函数，并只通过既有 `ToolRegistry.register(Tool)` 注册工具。默认、非交互入口、`trustedProjectResources`、旧 `trustedProjects`、项目自身 `.coding-agent/settings.json` 与静态资源包安装都不会加载或执行它。未获授权时，入口文件不被导入；只输出未信任诊断。
+
+授权有两种作用域：
+
+- 单次：`--trust-project-extensions` 允许，`--no-trust-project-extensions` 拒绝；`run`、`resume`、`rpc`、`chat` 支持，仅对当前命令选中的项目根生效。chat 切换项目后不沿用启动参数。
+- 持久：`trust-extensions --workspace PATH --allow|--deny` 写入用户 `~/.coding-agent/settings.json` 的 `trustedProjectExtensions`，键为真实 Git 根的绝对路径；无 Git 根时用真实工作区。只有相同根匹配，规范化后相同根的多条决定以拒绝为准。
+
+加载前入口必须解析为项目根内的普通文件；目录或文件链接解析后越出项目根时拒绝。入口缺失、超过 256 KiB、导入失败、缺少或非可调用 `register`、注册异常或工具重名都只产生诊断并跳过；注册先写入临时注册表，异常时不会留下部分工具，也不影响基础工具。加载成功时 `turn_start` 事件携带 `extension_diagnostics`。
+
+扩展在 Python 宿主进程内以当前用户权限运行，是用户显式授信代码，不提供沙箱、资源限制或凭据隔离。它不会扩大工具权限：模型调用扩展工具仍遵循原有工具规则，Bash 仍受[审批契约](approval.md)约束。恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定，加载不改变会话历史、工具结果配对或恢复语义。同一进程内同一入口只导入一次，入口内容变化在下次进程启动后生效。
 
 ## 输入预算
 

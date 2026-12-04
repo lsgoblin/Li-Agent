@@ -100,6 +100,30 @@ def project_resource_trust(root: Path, settings: dict, override: bool | None) ->
     return False not in applicable if applicable else None
 
 
+PROJECT_EXTENSION_TRUST = "trustedProjectExtensions"
+
+
+def project_extension_decisions(settings: dict) -> dict[str, bool]:
+    decisions = settings.get(PROJECT_EXTENSION_TRUST, {})
+    if not isinstance(decisions, dict) or any(
+        not isinstance(path, str) or not Path(path).is_absolute() or type(allowed) is not bool
+        for path, allowed in decisions.items()
+    ):
+        raise ValueError(f"用户设置 [{PROJECT_EXTENSION_TRUST}] 必须是绝对项目根到布尔值的映射。")
+    return decisions
+
+
+def project_extension_trust(root: Path, settings: dict, override: bool | None) -> bool:
+    """项目扩展默认不运行；只有单次或持久显式授权才返回 True。"""
+    if override is not None and type(override) is not bool:
+        raise ValueError("trust_project_extensions 必须是布尔值或 None。")
+    if override is not None:
+        return override
+    decisions = project_extension_decisions(settings)
+    applicable = {allowed for path, allowed in decisions.items() if Path(path).resolve() == root}
+    return False not in applicable if applicable else False
+
+
 _RUNTIME_FIELDS = {
     "maxSteps": "max_steps",
     "useSummary": "use_summary",
@@ -192,13 +216,15 @@ class Config:
     enable_skill_commands: bool | None = None
     trust_project_skills: bool | None = None
     trust_project_resources: bool | None = None
+    trust_project_extensions: bool | None = None
     image_models: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (not isinstance(self.skill_paths, tuple)
                 or any(not isinstance(p, str) or not p.strip() for p in self.skill_paths)):
             raise _ConfigError("skill_paths 必须是非空路径字符串的元组。", "skill_paths")
-        for name in ("no_skills", "enable_skill_commands", "trust_project_skills", "trust_project_resources"):
+        for name in ("no_skills", "enable_skill_commands", "trust_project_skills",
+                     "trust_project_resources", "trust_project_extensions"):
             if getattr(self, name) is not None and type(getattr(self, name)) is not bool:
                 raise _ConfigError(f"{name} 必须是布尔值或 None。", name)
         for name in ("base_url", "model"):
@@ -303,6 +329,7 @@ class Config:
         max_steps: int | None = None, env: StartupEnv | None = None,
         session_scope: Callable[[str], tuple[str | None, int | None]] | None = None,
         trust_project_resources: bool | None = None,
+        trust_project_extensions: bool | None = None,
         trust_scope: Path | None = None,
     ) -> "Config":
         """读取启动目录环境，并为新工作区或绑定会话解析运行设置。"""
@@ -349,6 +376,8 @@ class Config:
             root = project_root(project_workspace)
             if trust_scope is not None and root != trust_scope:
                 trust_project_resources = None
+                trust_project_extensions = None
+            project_extension_decisions(user_settings)
             if project_resource_trust(root, user_settings, trust_project_resources):
                 path = project_workspace / ".coding-agent/settings.json"
                 apply_settings(path, _project_runtime_settings(path, project_workspace, root))
@@ -409,7 +438,8 @@ class Config:
             return cls(
                 api_key=connection["AGENT_API_KEY"], base_url=connection["AGENT_BASE_URL"],
                 model=connection["AGENT_MODEL"], workspace=project if project is not None else workspace,
-                session_dir=session_dir, trust_project_resources=trust_project_resources, **values,
+                session_dir=session_dir, trust_project_resources=trust_project_resources,
+                trust_project_extensions=trust_project_extensions, **values,
             )
         except _ConfigError as exc:
             origins = "、".join(sources.get(name, f"默认值 [{name}]") for name in exc.fields)

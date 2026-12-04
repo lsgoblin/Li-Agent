@@ -85,6 +85,7 @@ def run_command(
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
     trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project", help="仅本次决定项目资源信任"),
+    trust_extensions: bool | None = typer.Option(None, "--trust-project-extensions/--no-trust-project-extensions", help="仅本次决定项目可执行扩展信任"),
     image: list[str] | None = typer.Option(None, "--image", help="附加图片文件，可重复；仅限已确认支持图片的模型"),
 ) -> None:
     """执行一个任务。未指定输入时，从管道或重定向读取 stdin。"""
@@ -97,7 +98,8 @@ def run_command(
     renderer = None
     try:
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
-                                 trust_project_resources=trust_project)
+                                 trust_project_resources=trust_project,
+                                 trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
         attachments = None
         if image:
@@ -155,13 +157,15 @@ def resume_command(
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills"),
     trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
+    trust_extensions: bool | None = typer.Option(None, "--trust-project-extensions/--no-trust-project-extensions"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""
     renderer = None
     try:
         config = Config.from_env(session_dir=sessions_dir, max_steps=max_steps,
                                  session_scope=_session_scope(session_id, resume=True),
-                                 trust_project_resources=trust_project)
+                                 trust_project_resources=trust_project,
+                                 trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
         events = JsonEvents(config.api_key) if json_events else None
         if stream and not json_events:
@@ -200,11 +204,13 @@ def rpc_command(
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills", help="仅本次决定项目技能信任"),
     trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project", help="仅本次决定项目资源信任"),
+    trust_extensions: bool | None = typer.Option(None, "--trust-project-extensions/--no-trust-project-extensions", help="仅本次决定项目可执行扩展信任"),
 ) -> None:
     """在 stdin/stdout 上提供本地持久 RPC（UTF-8 JSONL 请求、响应与运行事件）。"""
     try:
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
-                                 trust_project_resources=trust_project)
+                                 trust_project_resources=trust_project,
+                                 trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
         code = run_rpc(config)
     except (RuntimeError, ValueError, OSError) as exc:
@@ -227,6 +233,7 @@ def chat_command(
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
     trust_skills: bool | None = typer.Option(None, "--trust-project-skills/--no-trust-project-skills"),
     trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project"),
+    trust_extensions: bool | None = typer.Option(None, "--trust-project-extensions/--no-trust-project-extensions"),
 ) -> None:
     """启动交互式多轮会话。"""
     try:
@@ -240,11 +247,12 @@ def chat_command(
                 workspace=workspace, session_dir=sessions_dir, max_steps=max_steps, env=env,
                 session_scope=_session_scope(selected, store=store) if selected is not None else None,
                 trust_project_resources=trust_project, trust_scope=trust_scope,
+                trust_project_extensions=trust_extensions,
             )
             return _skill_options(config, skill, no_skills, skill_commands, trust_skills)
 
         config = configure(session_id)
-        if trust_project is not None:
+        if trust_project is not None or trust_extensions is not None:
             trust_scope = project_root(Path(config.workspace).resolve())
         asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools,
                          continue_recent=continue_recent, temporary=temporary, configure=configure))
@@ -283,6 +291,8 @@ def _skill_events(renderer):
         if event.kind == "turn_start":
             for diagnostic in event.data.get("skill_diagnostics", ()):
                 console.print(f"[技能] {diagnostic}", markup=False, highlight=False)
+            for diagnostic in event.data.get("extension_diagnostics", ()):
+                console.print(f"[扩展] {diagnostic}", markup=False, highlight=False)
     return observe
 
 
@@ -311,6 +321,21 @@ def trust_project_command(
     try:
         root = remember_project_trust(Path(workspace), allow, resources=True)
         console.print(f"项目资源信任已记录：{root} = {allow}", markup=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("trust-extensions")
+def trust_extensions_command(
+    workspace: str = typer.Option(".", "--workspace", "-w"),
+    allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目可执行扩展信任决定"),
+) -> None:
+    """在用户设置保存项目扩展信任，不请求模型。"""
+    from coding_agent.core.skill_settings import remember_project_trust
+    try:
+        root = remember_project_trust(Path(workspace), allow, extensions=True)
+        console.print(f"项目扩展信任已记录：{root} = {allow}", markup=False)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

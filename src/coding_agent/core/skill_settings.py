@@ -6,8 +6,8 @@ import json
 import os
 
 from coding_agent.config import (
-    Config, PROJECT_RESOURCE_TRUST, project_resource_decisions, project_resource_trust,
-    project_root, read_settings,
+    Config, PROJECT_EXTENSION_TRUST, PROJECT_RESOURCE_TRUST, project_extension_decisions,
+    project_resource_decisions, project_resource_trust, project_root, read_settings,
 )
 from .disk import exclusive_file_lock, staged_write
 from .packages import resource_dirs
@@ -112,7 +112,8 @@ def resolve_skill_settings(config: Config) -> SkillSettings:
     return SkillSettings(tuple(allowed), root, trusted, commands, tuple(diagnostics))
 
 
-def remember_project_trust(workspace: Path, allowed: bool, *, resources: bool = False) -> Path:
+def remember_project_trust(workspace: Path, allowed: bool, *, resources: bool = False,
+                           extensions: bool = False) -> Path:
     workspace = workspace.resolve(strict=True)
     if not workspace.is_dir():
         raise ValueError("工作区必须是现有目录。")
@@ -123,9 +124,17 @@ def remember_project_trust(workspace: Path, allowed: bool, *, resources: bool = 
     if not lock.resolve().is_relative_to(path.parent.resolve()):
         raise ValueError("用户设置锁路径超出配置目录。")
     with exclusive_file_lock(lock, "用户设置正在被另一个进程更新，请重试。"):
-        settings = read_settings(path) if resources else _settings(path)
-        key = PROJECT_RESOURCE_TRUST if resources else "trustedProjects"
-        decisions = project_resource_decisions(settings) if resources else settings.get(key, {})
+        strict = resources or extensions
+        settings = read_settings(path) if strict else _settings(path)
+        if extensions:
+            key = PROJECT_EXTENSION_TRUST
+            decisions = project_extension_decisions(settings)
+        elif resources:
+            key = PROJECT_RESOURCE_TRUST
+            decisions = project_resource_decisions(settings)
+        else:
+            key = "trustedProjects"
+            decisions = settings.get(key, {})
         settings[key] = {name: value for name, value in decisions.items() if Path(name).resolve() != root}
         settings[key][str(root)] = allowed
         content = (json.dumps(settings, ensure_ascii=False, indent=2) + "\n").encode("utf-8")

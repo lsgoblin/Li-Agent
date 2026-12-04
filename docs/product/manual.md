@@ -148,6 +148,19 @@ uv run li-agent trust-project --workspace D:/work/demo --deny
 
 缺少可加载的文件或缺少键时回退到较低层。JSON 语法及结构错误、`runtime` 中的未知键会报错。只有最终选中的值会检查类型和范围，所选值无效时停止启动并指出来源与键，组合预算错误列出三个来源。提示省略设置值。
 
+### 可执行项目扩展
+
+项目根内 `.coding-agent/extensions/extension.py` 可提供同步 `register(registry)` 函数，用既有工具注册表注册自定义工具。默认不加载，也不受项目运行设置、Skills、静态资源包或项目自身配置授权；扩展是用户显式授信的本地 Python 代码，在宿主进程内运行，不提供沙箱。
+
+```powershell
+# 仅本次允许，run/resume/rpc/chat 均支持；拒绝用 --no-trust-project-extensions
+uv run li-agent run "检查项目" --workspace D:/work/demo --trust-project-extensions
+# 持久化到用户设置；拒绝用 --deny
+uv run li-agent trust-extensions --workspace D:/work/demo --allow
+```
+
+入口必须解析到项目根内；链接越界、入口缺失、导入或注册失败、工具重名只显示诊断并跳过，基础工具仍可用。`chat` 切换项目后不沿用启动时的单次授权。扩展工具仍遵循原有工具规则，Bash 仍需要单独审批。扩展模块在同一进程内只导入一次；修改入口后请重启进程。
+
 ### 终端主题、快捷键与展示
 
 用户与可信项目设置文件还接受 `ui` 子节，用于终端主题、快捷键和展示定制。项目 `ui` 与项目 `runtime` 一样默认跳过，只有项目资源获得信任时才读取；`ui` 与 `runtime` 互不影响。例如：
@@ -405,13 +418,14 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
 | `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--image PATH`（可重复）、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools`、`--temporary` |
 | `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools` |
-| `rpc` | stdin/stdout 本地持久 RPC（JSONL 请求、响应与运行事件） | `--workspace`、`--max-steps`、`--sessions-dir`、`--skill`、`--no-skills`、`--trust-project` |
+| `rpc` | stdin/stdout 本地持久 RPC（JSONL 请求、响应与运行事件） | `--workspace`、`--max-steps`、`--sessions-dir`、`--skill`、`--no-skills`、`--trust-project`、`--trust-project-extensions` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
 | `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
 | `approval ID` | 默认查看待审批请求；显式决定后处理 | `--decision`、`--token`、`--sessions-dir` |
 | `trust-skills` | 持久化项目技能信任决定 | `--workspace`、`--allow/--deny` |
 | `trust-project` | 持久化项目运行设置、Skills 与静态资源包的信任决定 | `--workspace`、`--allow/--deny` |
+| `trust-extensions` | 持久化项目可执行扩展信任决定 | `--workspace`、`--allow/--deny` |
 | `packages install WHEEL` | 安装或升级本地 wheel 静态资源包 | `--scope`、`--workspace` |
 | `packages update NAME WHEEL` | 更新已安装包；失败保留旧版本 | `--scope`、`--workspace` |
 | `packages pin NAME VERSION` | 在已安装版本间固定活动版本 | `--scope`、`--workspace` |
@@ -439,7 +453,7 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 
 `packages` 只接受本地 `.whl`，提取其中 `skills/` 与 `prompts/` 静态资源，不导入或执行分发包代码。包名与版本取自 wheel 元数据；`--scope user` 安装到 `~/.coding-agent/packages`，`--scope project --workspace PATH` 安装到项目 Git 根（无 Git 时工作区）的 `.coding-agent/packages`。项目包只有在项目资源信任允许时才进入 Skills 与提示模板发现；安装命令本身不授予信任，也不改变 Bash 审批。同名资源按可信项目本地 > 可信项目包 > 用户本地 > 用户包取值。
 
-`install` 安装或升级到 wheel 版本，同版本同内容幂等并设为活动版本；`update` 要求包已安装且名称匹配，坏包或写入失败时保留原版本；`pin` 在已安装版本间切换活动版本并保留各版本目录；`list` 显示活动版本、作用域、来源路径与全部已安装版本；`remove` 只移除指定包，其他包与用户文件不变。安装、移除和固定后，在下一轮、`/skills refresh` 或 `/reload` 后生效。可执行扩展的装载、注册和生命周期不在当前范围内，依赖 EXT-03.2。
+`install` 安装或升级到 wheel 版本，同版本同内容幂等并设为活动版本；`update` 要求包已安装且名称匹配，坏包或写入失败时保留原版本；`pin` 在已安装版本间切换活动版本并保留各版本目录；`list` 显示活动版本、作用域、来源路径与全部已安装版本；`remove` 只移除指定包，其他包与用户文件不变。安装、移除和固定后，在下一轮、`/skills refresh` 或 `/reload` 后生效。可执行扩展不随 wheel 装载；项目根的最小可执行扩展入口使用独立的 `trust-extensions` 决定，生命周期与包内扩展依赖 EXT-03.2。
 
 #### 为 run 提供任务
 
