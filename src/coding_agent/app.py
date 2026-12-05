@@ -22,7 +22,8 @@ from .config import Config
 from .core.context import CompactPolicy, SummaryContext, summarize, should_compact, shorten_latest_tool_results, request_view
 from .core.export import redact
 from .core.disk import run_disk as _disk
-from .core.extensions import format_extension_diagnostic, load_project_extensions
+from .core.extensions import ExtensionRuntime, format_extension_diagnostic, load_project_extensions
+from .core.builtin_commands import COMMAND_NAMES
 from .core.prompt import build_system_prompt
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
 from .core.skills import discover_skills, expand_skill_input, format_diagnostic
@@ -86,7 +87,9 @@ async def _execute(
         discovery_tools=config.discovery_tools,
         skill_catalog=skill_catalog,
     )
-    extension_diagnostics = load_project_extensions(tools, config)
+    extensions = ExtensionRuntime()
+    extension_diagnostics = load_project_extensions(
+        tools, config, runtime=extensions, reserved_commands=COMMAND_NAMES)
     rule_files: tuple[str, ...] = ()
     recovered_results: dict[int, dict] = {}
     input_estimate = 0
@@ -113,6 +116,8 @@ async def _execute(
             view = await context(
                 [recovered_results.get(i, message) for i, message in enumerate(messages)], schemas,
             )
+        # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
+        view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas)
         input_estimate = context.main_policy.estimate(view, schemas)
         return view
 
@@ -133,6 +138,7 @@ async def _execute(
                 "start_step": initial.step, "end_step": event.step,
                 "stop_reason": event.data["stop_reason"],
             })
+        await extensions.emit(event)
         if on_event is not None:
             result = on_event(event)
             if isawaitable(result):
@@ -177,20 +183,23 @@ async def _execute(
         context.observe_request(messages, schemas, prompt_tokens)
 
     options = {"has_steering": has_steering} if has_steering is not None else {}
-    state = await run(
-        task,
-        stream=task_stream,
-        tools=tools,
-        max_steps=config.max_steps,
-        max_retries=config.model_max_retries,
-        no_progress_limit=config.no_progress_limit,
-        prepare_messages=prepare_messages,
-        initial_state=initial,
-        on_checkpoint=checkpoint,
-        before_tools=before_tools,
-        on_event=observe,
-        **options,
-    )
+    try:
+        state = await run(
+            task,
+            stream=task_stream,
+            tools=tools,
+            max_steps=config.max_steps,
+            max_retries=config.model_max_retries,
+            no_progress_limit=config.no_progress_limit,
+            prepare_messages=prepare_messages,
+            initial_state=initial,
+            on_checkpoint=checkpoint,
+            before_tools=before_tools,
+            on_event=observe,
+            **options,
+        )
+    finally:
+        extensions.cleanup()
     context.flush(state)
     return state
 
@@ -321,7 +330,7 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
     if template or with_files != raw:
         tools = build_default_registry(config.workspace, bash_path=_shell_path(config),
             bash_options=config.bash_options, discovery_tools=config.discovery_tools, skill_catalog=catalog)
-        load_project_extensions(tools, config)
+        load_project_extensions(tools, config, reserved_commands=COMMAND_NAMES)
         system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
                                _shell_path(config), config.input_token_budget, catalog)
         first = next((m for m in history if m["role"] == "user"), None)
@@ -454,7 +463,7 @@ async def compact_session(
             workspace, bash_path=_shell_path(config),
             bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
         )
-        load_project_extensions(tools, config, workspace=workspace)
+        load_project_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
         context = SummaryContext(
             CompactPolicy(input_token_budget=config.input_token_budget),
             partial(measured_stream, partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
@@ -510,7 +519,7 @@ async def summarize_branch(
                     workspace = await _disk(store.workspace, session_id)
                     tools = build_default_registry(workspace, bash_path=_shell_path(config),
                         bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
-                    load_project_extensions(tools, config, workspace=workspace)
+                    load_project_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
                     context.branch_summaries = [*info["summaries"], item]

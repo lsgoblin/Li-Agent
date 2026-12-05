@@ -22,12 +22,17 @@ from coding_agent.app import run_task, submit_turn, compact_session, resume_task
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import redact
+from coding_agent.core.extensions import (
+    ExtensionCommandContext, ExtensionRuntime, format_extension_diagnostic, load_project_extensions,
+)
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
 from coding_agent.core.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
 from coding_agent.core.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
+from coding_agent.core.tools import build_default_registry
 from coding_agent.core.tools.bash import execute as execute_bash
 from coding_agent.core.tools.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
@@ -41,46 +46,16 @@ from .status import ChatStatus
 from prompt_toolkit.application.current import get_app
 
 
-COMMANDS = {
-    "/help": "显示帮助",
-    "/model": "查看候选或切换模型：/model [已配置名称]；切换后用 /resume 继续",
-    "/session": "查看当前会话",
-    "/sessions": "列出当前工作区会话，最近修改的在前",
-    "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
-    "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
-    "/image": "附加图片：/image <路径>；/image 查看待发送；/image clear 清空",
-    "/paste-image": "从 Windows 剪贴板附加图片（仅 Windows）",
-    "/reload": "重载 UI 设置、技能与提示模板（空闲时生效，不请求模型）",
-    "/name": "命名当前会话：/name <名称>",
-    "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
-    "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
-    "/history": "列出完成轮次；--messages 列用户消息；--all 列全部节点及可选状态",
-    "/tree": "查看当前工作区的会话分支与当前会话位置",
-    "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
-    "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
-    "/compact": "主动压缩历史：/compact [保留重点]",
-    "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",
-    "/follow": "排队后续消息：/follow <消息>",
-    "/pending": "查看尚未消费的输入",
-    "/take": "将排队消息放回输入区：/take [steer|follow]",
-    "/clear-queue": "清空尚未消费的输入",
-    "/resume": "在当前进程恢复适用的未完成轮次",
-    "/approval": "查看当前待审批命令和绑定标识，不执行",
-    "/approve": "批准本次请求：/approve 同意本次执行（或审批标识）",
-    "/reject": "拒绝本次请求：/reject 拒绝本次执行（或审批标识）",
-    "/cancel-approval": "保留暂停：/cancel-approval 取消本次审批（或审批标识）",
-    "/new": "切换到新会话（提交第一条消息时创建）",
-    "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
-    "/exit": "退出",
-}
+# 内建命令来自 core.builtin_commands，扩展保留名与运行入口共用同一来源。
 
 
 class CommandCompleter(Completer):
-    def __init__(self, running=lambda: False, skills=None, workspace=None):
+    def __init__(self, running=lambda: False, skills=None, workspace=None, commands=None):
         self.running = running
         self.skills = skills or (lambda: ())
         self.workspace = workspace
         self.templates = lambda: ()
+        self.commands = commands or (lambda: {})
 
     def get_completions(self, document, complete_event):
         text = document.text
@@ -109,9 +84,12 @@ class CommandCompleter(Completer):
                     meta = ("隐藏 · " if hidden else "") + description
                     yield Completion(name, start_position=-len(prefix), display_meta=meta)
             return
-        if text in COMMANDS or not text.startswith("/") or any(c.isspace() for c in text):
+        available = {**COMMANDS, **{
+            f"/{name}": command.description for name, command in self.commands().items()
+        }}
+        if text in available or not text.startswith("/") or any(c.isspace() for c in text):
             return
-        for name, description in COMMANDS.items():
+        for name, description in available.items():
             if self.running() and name not in ("/steer", "/follow", "/pending", "/exit"):
                 continue
             if name.startswith(text) and name != text:
@@ -288,6 +266,7 @@ async def chat(
     shown_approval: tuple[str, str] | None = None
     status = ChatStatus(config)
     skills = SkillCache(config)
+    extension_runtime = ExtensionRuntime()
 
     def current_model() -> str:
         return (store.selected_model(session_id) if session_id is not None else None) or config.model
@@ -337,6 +316,7 @@ async def chat(
             completer.skills = completion_rows
             completer.templates = template_names
             completer.workspace = lambda: status.workspace or config.workspace
+            completer.commands = lambda: extension_runtime.commands
 
     def bind_status():
         if isinstance(prompt, PromptSession):
@@ -368,6 +348,34 @@ async def chat(
         else:
             console.print(text, markup=False, highlight=False, emoji=False)
 
+    def refresh_extensions(*, report: bool = False) -> None:
+        """按当前绑定工作区重建扩展命令；旧运行时先清理，不叠加注册。"""
+        nonlocal extension_runtime
+        extension_runtime.cleanup()
+        fresh = ExtensionRuntime()
+        workspace = bound_workspace()
+        try:
+            tools = build_default_registry(
+                workspace, bash_path=shell_path(),
+                bash_fallback_encoding=config.bash_fallback_encoding,
+                bash_options=config.bash_options, discovery_tools=config.discovery_tools,
+            )
+            diagnostics = load_project_extensions(
+                tools, config, workspace=workspace, runtime=fresh,
+                reserved_commands=COMMAND_NAMES, activate=False,
+            )
+        except (OSError, ValueError, RuntimeError) as exc:
+            feedback(f"扩展加载失败：{type(exc).__name__}，已跳过", error=True)
+            fresh = ExtensionRuntime()
+            diagnostics = ()
+        extension_runtime = fresh
+        if report:
+            for diagnostic in diagnostics:
+                feedback(format_extension_diagnostic(diagnostic))
+
+    def shutdown_extensions() -> None:
+        extension_runtime.cleanup()
+
     async def run_shell_shortcut(kind: str, command: str) -> None:
         """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
         try:
@@ -397,6 +405,7 @@ async def chat(
             return
         add_shell_entry(shell_context, command, result.content, ok=bool(result.ok))
         feedback(f"已加入下一次普通消息的模型上下文（当前 {len(shell_context)} 条）。")
+    refresh_extensions(report=True)
     console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+X Ctrl+E 外部编辑器 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
     console.print("空闲时 ! 命令进入下一次模型上下文，!! 只本地显示；/image 附加图片，/paste-image 读取 Windows 剪贴板。", markup=False)
@@ -421,6 +430,7 @@ async def chat(
             if inputs.steering or inputs.followups:
                 inputs.pending()
             commit_pending()
+            shutdown_extensions()
             return
         except KeyboardInterrupt:
             # 空闲时 Ctrl+C 清掉当前输入。
@@ -445,7 +455,21 @@ async def chat(
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
                 if command not in COMMANDS:
-                    raise ValueError("未知命令，输入 /help 查看可用命令。")
+                    custom = extension_runtime.commands.get(command[1:]) if command.startswith("/") else None
+                    if custom is None:
+                        raise ValueError("未知命令，输入 /help 查看可用命令。")
+                    raw_arg = stripped.split(maxsplit=1)[1] if args else ""
+                    try:
+                        result = custom.handler(ExtensionCommandContext(
+                            args=raw_arg, workspace=bound_workspace(), session_id=session_id))
+                        if inspect.isawaitable(result):
+                            result = await result
+                    except Exception as exc:
+                        feedback(f"扩展命令执行失败：{type(exc).__name__}", error=True)
+                    else:
+                        if isinstance(result, str) and result:
+                            feedback(result)
+                    continue
                 if command == "/model":
                     if len(args) > 1:
                         raise ValueError("用法：/model [已配置名称]")
@@ -523,6 +547,8 @@ async def chat(
                         feedback(f"提示模板 {len(templates)} 个。")
                         for diagnostic in diagnostics:
                             feedback(diagnostic)
+                    # 扩展命令：先清理旧运行时，再按当前工作区重建，不叠加注册。
+                    refresh_extensions(report=True)
                     console.print("重载在空闲时生效，只读磁盘，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
                     continue
                 if command == "/skills":
@@ -694,6 +720,7 @@ async def chat(
                             console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
                         if inputs.exit_requested:
                             commit_pending()
+                            shutdown_extensions()
                             return
                     continue
                 expected = 1 if command == "/open" else 0
@@ -711,10 +738,13 @@ async def chat(
                     raise ValueError(f"用法：{command}" + (" <会话 ID>" if command == "/open" else ""))
                 if command == "/exit":
                     commit_pending()
+                    shutdown_extensions()
                     return
                 if command == "/help":
                     for name, description in COMMANDS.items():
                         console.print(f"{name}  {description}", markup=False)
+                    for name, extension_command in extension_runtime.commands.items():
+                        console.print(f"/{name}  {extension_command.description}", markup=False)
                 elif command == "/session":
                     if session_id is None:
                         console.print("尚未提交任务。")
@@ -750,6 +780,7 @@ async def chat(
                     prompt = make_prompt()
                     bind_status()
                     attach_completions()
+                    refresh_extensions(report=True)
                     console.print("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
@@ -794,6 +825,7 @@ async def chat(
                     prompt = make_prompt()
                     bind_status()
                     attach_completions()
+                    refresh_extensions(report=True)
                     console.print(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
@@ -890,6 +922,7 @@ async def chat(
                     inputs.pending()
                 if inputs.exit_requested:
                     commit_pending()
+                    shutdown_extensions()
                     return
                 continue
             session_id = state.session_id

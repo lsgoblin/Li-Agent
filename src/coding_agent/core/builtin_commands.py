@@ -1,0 +1,41 @@
+"""chat 内建命令的唯一名称与说明来源。
+
+扩展命令注册时用同一集合做保留名冲突检查，避免 chat、run 等入口各持一份
+带斜杠或不带斜杠的副本而漏判。名称统一不带前导 `/`。
+"""
+
+COMMANDS = {
+    "/help": "显示帮助",
+    "/model": "查看候选或切换模型：/model [已配置名称]；切换后用 /resume 继续",
+    "/session": "查看当前会话",
+    "/sessions": "列出当前工作区会话，最近修改的在前",
+    "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
+    "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
+    "/image": "附加图片：/image <路径>；/image 查看待发送；/image clear 清空",
+    "/paste-image": "从 Windows 剪贴板附加图片（仅 Windows）",
+    "/reload": "重载 UI 设置、技能与提示模板（空闲时生效，不请求模型）",
+    "/name": "命名当前会话：/name <名称>",
+    "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
+    "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",
+    "/history": "列出完成轮次；--messages 列用户消息；--all 列全部节点及可选状态",
+    "/tree": "查看当前工作区的会话分支与当前会话位置",
+    "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
+    "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
+    "/compact": "主动压缩历史：/compact [保留重点]",
+    "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",
+    "/follow": "排队后续消息：/follow <消息>",
+    "/pending": "查看尚未消费的输入",
+    "/take": "将排队消息放回输入区：/take [steer|follow]",
+    "/clear-queue": "清空尚未消费的输入",
+    "/resume": "在当前进程恢复适用的未完成轮次",
+    "/approval": "查看当前待审批命令和绑定标识，不执行",
+    "/approve": "批准本次请求：/approve 同意本次执行（或审批标识）",
+    "/reject": "拒绝本次请求：/reject 拒绝本次执行（或审批标识）",
+    "/cancel-approval": "保留暂停：/cancel-approval 取消本次审批（或审批标识）",
+    "/new": "切换到新会话（提交第一条消息时创建）",
+    "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
+    "/exit": "退出",
+}
+
+# 扩展命令名不带 `/`，与 register_command 的校验规则一致。
+COMMAND_NAMES = frozenset(name.removeprefix("/") for name in COMMANDS)

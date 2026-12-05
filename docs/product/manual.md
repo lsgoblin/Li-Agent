@@ -150,7 +150,34 @@ uv run li-agent trust-project --workspace D:/work/demo --deny
 
 ### 可执行项目扩展
 
-项目根内 `.coding-agent/extensions/extension.py` 可提供同步 `register(registry)` 函数，用既有工具注册表注册自定义工具。默认不加载，也不受项目运行设置、Skills、静态资源包或项目自身配置授权；扩展是用户显式授信的本地 Python 代码，在宿主进程内运行，不提供沙箱。
+项目根内 `.coding-agent/extensions/extension.py` 可提供同步 `register(registry)` 函数，用既有工具注册表注册自定义工具，也可注册事件 hook、chat 命令和主任务请求视图变换。默认不加载，也不受项目运行设置、Skills、静态资源包或项目自身配置授权；扩展是用户显式授信的本地 Python 代码，在宿主进程内运行，不提供沙箱。
+
+```python
+from agent_core.tools import Tool, ToolResult
+
+def on_tool_end(event):
+    # 只读通知；异常会被隔离并停用该 hook
+    pass
+
+def hello(context):
+    return f"你好，{context.args or '世界'}"
+
+def add_reminder(messages):
+    # 只改发送视图副本，不写回会话历史
+    return [*messages, {"role": "user", "content": "请先核对工作区"}]
+
+def register(registry):
+    registry.register(Tool(
+        name="extension_echo", description="回显",
+        parameters={"type": "object", "properties": {}},
+        execute=lambda **kwargs: ToolResult(ok=True, content="ok"),
+    ))
+    registry.on_event("tool_end", on_tool_end)
+    registry.register_command("hello", "示例命令", hello)
+    registry.register_context_transform(add_reminder)
+```
+
+扩展命令会出现在 `/help` 和命令补全中，输入 `/hello 参数` 执行；命令名须小写，不能覆盖内建命令。`/reload`、`/new`、`/open` 会按当前工作区重建命令能力，重复刷新不会叠加注册。
 
 ```powershell
 # 仅本次允许，run/resume/rpc/chat 均支持；拒绝用 --no-trust-project-extensions
@@ -159,7 +186,7 @@ uv run li-agent run "检查项目" --workspace D:/work/demo --trust-project-exte
 uv run li-agent trust-extensions --workspace D:/work/demo --allow
 ```
 
-入口必须解析到项目根内；链接越界、入口缺失、导入或注册失败、工具重名只显示诊断并跳过，基础工具仍可用。`chat` 切换项目后不沿用启动时的单次授权。扩展工具仍遵循原有工具规则，Bash 仍需要单独审批。扩展模块在同一进程内只导入一次；修改入口后请重启进程。
+入口必须解析到项目根内；链接越界、入口缺失、导入/注册/激活失败或命令冲突只显示诊断并跳过，基础工具仍可用；工具重名只跳过该工具。事件 hook、命令或请求视图变换失败会被隔离：hook 停用自身，变换回退到上一份有效视图，运行继续。请求视图变换只影响主任务发送给模型的内容，不写回会话历史，也不改变预算、工具配对、持久化或恢复语义。`chat` 切换项目后不沿用启动时的单次授权。扩展工具仍遵循原有工具规则，Bash 仍需要单独审批。扩展模块在同一进程内只导入一次；`/reload` 可重建命令能力，但修改入口代码后仍需重启进程。完整热重载、扩展包管理和远程安装尚未提供。
 
 ### 终端主题、快捷键与展示
 
