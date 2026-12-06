@@ -285,11 +285,11 @@ async def chat(
         shell_pending = False
         images_pending = False
 
-    async def select_config(selected: str | None) -> None:
-        nonlocal config
-        if configure is not None:
-            updated = await run_disk(configure, selected, store)
-            config = replace(updated, model=config.model, fallback_models=config.fallback_models)
+    async def config_for(selected: str | None) -> Config:
+        if configure is None:
+            return config
+        updated = await run_disk(configure, selected, store)
+        return replace(updated, model=config.model, fallback_models=config.fallback_models)
 
     def skill_workspace() -> str:
         return bound_workspace()
@@ -725,7 +725,7 @@ async def chat(
                     continue
                 expected = 1 if command == "/open" else 0
                 with_summary = False
-                if command == "/fork" and "--summary" in args:
+                if command in ("/fork", "/open") and "--summary" in args:
                     if args.count("--summary") != 1:
                         raise ValueError("--summary 只能指定一次。")
                     with_summary = True
@@ -735,7 +735,7 @@ async def chat(
                 if len(args) != expected and not fork_args and not history_args:
                     if command in ("/fork", "/history"):
                         raise ValueError("用法：" + COMMANDS[command])
-                    raise ValueError(f"用法：{command}" + (" <会话 ID>" if command == "/open" else ""))
+                    raise ValueError(f"用法：{command}" + (" <会话 ID|last> [--summary]" if command == "/open" else ""))
                 if command == "/exit":
                     commit_pending()
                     shutdown_extensions()
@@ -775,7 +775,7 @@ async def chat(
                     render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/new":
                     clear_pending()
-                    await select_config(None)
+                    config = await config_for(None)
                     session_id = None
                     prompt = make_prompt()
                     bind_status()
@@ -819,7 +819,21 @@ async def chat(
                             raise ValueError("当前工作区暂无会话。")
                         selected = entries[0]["session_id"]
                     check_open(store, selected)
-                    await select_config(selected)
+                    selected_config = await config_for(selected)
+                    if with_summary:
+                        if session_id is None:
+                            raise ValueError("当前没有可离开的分支；可不带 --summary 打开目标。")
+                        if session_id == selected:
+                            console.print("当前已在该分支。")
+                            continue
+                        console.print("正在生成离开分支摘要，Ctrl+C 可中止。")
+                        item = await run_interruptibly(summarize_branch(selected, selected_config, store=store, leaving=session_id))
+                        if item is None or item["error"]:
+                            reason = "已取消" if item is None else item["error"]
+                            feedback(f"切换摘要未完成（{reason}），仍在原分支。可重试或不带 --summary 打开目标。", error=True)
+                            continue
+                        console.print("已携带离开分支摘要。" if item["text"] else "无需要携带的新增历史。")
+                    config = selected_config
                     session_id = selected
                     clear_pending()
                     prompt = make_prompt()

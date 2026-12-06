@@ -33,7 +33,7 @@ COMMANDS = {
     "/reject": "拒绝本次请求：/reject 拒绝本次执行（或审批标识）",
     "/cancel-approval": "保留暂停：/cancel-approval 取消本次审批（或审批标识）",
     "/new": "切换到新会话（提交第一条消息时创建）",
-    "/open": "打开已完成的会话：/open <会话 ID>，/open last 打开当前工作区最近会话",
+    "/open": "打开已完成的会话：/open <会话 ID|last>，可加 --summary 携带离开分支摘要",
     "/exit": "退出",
 }
 

@@ -407,20 +407,27 @@ class SessionStore:
                                                 "tokens_in": 0, "tokens_out": 0, "usage_known": False})
                 header["branch_summary_source"] = plan
                 header.pop("branch_summary_result", None)
-            elif set(record) == {"branch_summary"}:
-                item = self._check_branch_summary(record["branch_summary"])
+            elif set(record) in ({"branch_summary"}, {"branch_switch_summary"}):
+                switching = "branch_switch_summary" in record
+                item = self._check_branch_summary(record["branch_switch_summary" if switching else "branch_summary"])
                 if pending is not None or not (state.finished or "draft_prompt" in header or header.get("navigation_pending")):
                     raise ValueError("当前状态不能保存分支摘要。")
-                if header.get("branch_summary_result", {}).get("text"):
-                    raise ValueError("当前分支摘要已经成功保存。")
-                plan = header.get("branch_summary_source")
-                if plan != item["source"]:
-                    raise ValueError("摘要来源与分叉记录不一致。")
+                if switching:
+                    source = item["source"]["session_id"]
+                    if source == session_id:
+                        raise ValueError("切换摘要不能引用自身。")
+                    if item["text"]:
+                        header["branch_summaries"] = self.with_switch_summary(header["branch_summaries"], item)
+                else:
+                    if header.get("branch_summary_result", {}).get("text"):
+                        raise ValueError("当前分支摘要已经成功保存。")
+                    if header.get("branch_summary_source") != item["source"]:
+                        raise ValueError("摘要来源与分叉记录不一致。")
+                    header["branch_summary_result"] = item
+                    if item["text"]:
+                        header["branch_summaries"].append(item)
                 state.tokens_in += item["tokens_in"]
                 state.tokens_out += item["tokens_out"]
-                header["branch_summary_result"] = item
-                if item["text"]:
-                    header["branch_summaries"].append(item)
             else:
                 raise ValueError("无效的会话记录。")
         return state, valid_end, header, pending
@@ -506,7 +513,7 @@ class SessionStore:
         for index, record, _, length in SessionStore._record_spans(records):
             state = record.get("state")
             if state is None:
-                if "branch_summary" in record and finished and number in turns:
+                if finished and number in turns and ("branch_summary" in record or "branch_switch_summary" in record):
                     turns[number]["record_index"] = index
                 continue
             next_finished = state.get("finished", finished)
@@ -577,7 +584,7 @@ class SessionStore:
                 reason = ""
                 boundaries[length] = index
                 safe = True
-            elif safe and ("branch_summary" in record or "navigation" in record):
+            elif safe and any(key in record for key in ("branch_summary", "branch_switch_summary", "navigation")):
                 boundaries[length] = index
             if "navigation" in record:
                 reason = "steered"
@@ -636,10 +643,42 @@ class SessionStore:
     def _messages_hash(messages: list[dict[str, Any]]) -> str:
         return hashlib.sha256(json.dumps(messages, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
+    @staticmethod
+    def with_switch_summary(summaries: list[dict], item: dict) -> list[dict]:
+        """切换摘要覆盖同源非空区间时，旧正文退出候选和实际发送视图。"""
+        source = item["source"]
+
+        def covered(previous: dict) -> bool:
+            old = previous["source"]
+            return (old["session_id"] == source["session_id"]
+                    and source["start"] <= old["start"] < old["end"] <= source["end"])
+
+        return [previous for previous in summaries if not covered(previous)] + [item]
+
     def branch_info(self, session_id: str) -> dict[str, Any]:
         header = self._read(session_id)[2]
         return {"source": header.get("branch_summary_source"),
                 "result": header.get("branch_summary_result"), "summaries": header["branch_summaries"]}
+
+    def switch_summary_source(self, source_id: str, target_id: str, target_messages: list[dict]) -> tuple[dict, list[dict]]:
+        """在源锁内读取；只返回共同完整消息组之后的离开分支历史。"""
+        if source_id == target_id:
+            raise ValueError("切换摘要不能引用自身。")
+        destination = self.workspace(target_id)
+        with self.claim(source_id):
+            state = self.load(source_id)
+            origin = self.workspace(source_id)
+            if not origin or not destination or Path(origin).resolve() != Path(destination).resolve():
+                raise ValueError("只能在同一工作区携带离开分支摘要。")
+            start = 0
+            for group in group_messages(state.messages):
+                end = start + len(group)
+                if target_messages[start:end] != group:
+                    break
+                start = end
+            plan = {"session_id": source_id, "start": start, "end": len(state.messages),
+                    "sha256": self._messages_hash(state.messages)}
+            return plan, state.messages[start:]
 
     def branch_source(self, session_id: str) -> list[dict[str, Any]]:
         """调用方持有目标锁；仅在源锁内读取冻结的消息前缀。"""
@@ -667,13 +706,14 @@ class SessionStore:
                            json.dumps(lost, ensure_ascii=False)}, *suffix]
             return suffix
 
-    def save_branch_summary(self, session_id: str, item: dict[str, Any]) -> None:
+    def save_branch_summary(self, session_id: str, item: dict[str, Any], *, switching: bool = False) -> None:
         """调用方持有目标锁；先回放校验，再追加完整结果。"""
         _, valid_end, _, _ = self._read(session_id)
-        records = self._records(session_id, valid_end) + [{"branch_summary": item}]
+        record = {"branch_switch_summary" if switching else "branch_summary": item}
+        records = self._records(session_id, valid_end) + [record]
         content = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8")
         self._parse(session_id, content)
-        self._append_record(session_id, valid_end, {"branch_summary": item})
+        self._append_record(session_id, valid_end, record)
 
     def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None,
              summary: bool = False, node: int | None = None) -> str:

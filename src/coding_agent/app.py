@@ -486,26 +486,36 @@ async def compact_session(
 
 
 async def summarize_branch(
-    session_id: str, config: Config, *, store: SessionStore | None = None,
+    session_id: str, config: Config, *, store: SessionStore | None = None, leaving: str | None = None,
 ) -> dict:
-    """为显式分叉的目标保存摘要尝试，不驱动主循环或消费原文。"""
+    """为分叉或显式切换的目标保存摘要，不驱动主循环或消费原文。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
         config = await _disk(session_config, config, store, session_id)
         info = await _disk(store.branch_info, session_id)
-        if not info["source"] or (info["result"] and info["result"]["text"]):
-            raise ValueError("当前会话没有待生成的分支摘要。")
-        item = {"source": info["source"], "text": "", "error": "", "model": config.model,
+        state = await _disk(store.load, session_id)
+        if not state.finished and await _disk(store.draft_prompt, session_id) is None and not await _disk(store.navigation_pending, session_id):
+            raise ValueError("当前状态不能生成分支摘要。")
+        if leaving is None:
+            if not info["source"] or (info["result"] and info["result"]["text"]):
+                raise ValueError("当前会话没有待生成的分支摘要。")
+            plan = info["source"]
+        else:
+            plan, source = await _disk(store.switch_summary_source, leaving, session_id, state.messages)
+            if not source:
+                return {"text": "", "error": ""}
+            existing = next((item for item in info["summaries"] if item["source"] == plan), None)
+            if existing is not None:
+                return existing
+        item = {"source": plan, "text": "", "error": "", "model": config.model,
                 "tokens_in": 0, "tokens_out": 0, "usage_known": False}
 
         def usage_reported(usage):
             item.update(tokens_in=usage.prompt_tokens, tokens_out=usage.completion_tokens, usage_known=True)
 
         try:
-            state = await _disk(store.load, session_id)
-            if not state.finished and await _disk(store.draft_prompt, session_id) is None and not await _disk(store.navigation_pending, session_id):
-                raise ValueError("当前状态不能生成分支摘要。")
-            source = await _disk(store.branch_source, session_id)
+            if leaving is None:
+                source = await _disk(store.branch_source, session_id)
             policy = CompactPolicy(input_token_budget=config.input_token_budget)
             if not source:
                 item.update(error="no_new_history", usage_known=True)
@@ -522,19 +532,22 @@ async def summarize_branch(
                     load_project_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
-                    context.branch_summaries = [*info["summaries"], item]
+                    context.branch_summaries = (
+                        [*info["summaries"], item] if leaving is None
+                        else store.with_switch_summary(info["summaries"], item)
+                    )
                     context.system_prompt, _ = await _disk(build_system_prompt, Path(workspace), tools.names(),
                                                           _shell_path(config), config.input_token_budget)
                     # 复用实际发送视图和预算检查，不调用摘要或任务模型。
                     await context(state.messages, tools.schemas())
         except asyncio.CancelledError:
             item.update(text="", error="cancelled")
-            await _disk(store.save_branch_summary, session_id, item)
+            await _disk(store.save_branch_summary, session_id, item, switching=leaving is not None)
             raise
         except OverflowError:
             error = "summary_context_overflow" if item["text"] else "summary_request_overflow"
             item.update(text="", error=error)
         except Exception as exc:
             item.update(text="", error=f"summary_error:{type(exc).__name__}")
-        await _disk(store.save_branch_summary, session_id, item)
+        await _disk(store.save_branch_summary, session_id, item, switching=leaving is not None)
         return item
