@@ -144,4 +144,9 @@ class Transcript:
         lines = self.ansi_lines(width)
         self.offset = min(self.offset, max(0, len(lines) - height))
         end = max(0, len(lines) - self.offset)
-        return ANSI("\n".join(lines[max(0, end - height):end]))
+        start = max(0, end - height)
+        window = lines[start:end]
+        # 交互区默认贴底显示；内容超出视口时明确提示上方仍有内容，可 PageUp 找回。
+        if self.interactive and start > 0 and height > 1:
+            window = [f"… 上方还有 {start} 行，PageUp 浏览"] + window[-(height - 1):]
+        return ANSI("\n".join(window))

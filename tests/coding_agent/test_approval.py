@@ -412,3 +412,102 @@ async def test_visual_approval_decisions_errors_and_binding(tmp_path, monkeypatc
             "changed":"请核对上方命令", "invalid":"未识别明确的本次决定"}[case] in text
     if case in ("cancel", "changed", "invalid"):
         assert store.load(sid).stop_reason == "requires_approval"
+
+
+async def _approval_view(tmp_path, command):
+    from coding_agent.cli.render import approval_text
+    from coding_agent.cli.transcript import Transcript
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path, command)
+    config = Config(base_url="http://127.0.0.1:1", model="test", api_key="unused", session_dir=str(store.root))
+    details = await app.approval_details(sid, config, store=store)
+    text = approval_text(details, config)
+    view = Transcript(interactive=True)
+    view.notice(text)
+    view.notice("核对上方完整命令与工作区后，可输入 /approve 同意本次执行；"
+                "也可 /reject 拒绝本次执行 或 /cancel-approval 取消本次审批。")
+    return view, text, details
+
+
+def test_approval_details_compact_and_fully_viewable(tmp_path):
+    """FIX-007：审批文本压缩去重，80×24 下分页可完整核对命令与绑定。"""
+    from rich.text import Text
+    command = "printf approved > approved.txt # rm SHORT_START " + "z" * 80 + " SHORT_END"
+    view, text, details = asyncio.run(_approval_view(tmp_path, command))
+    assert "命令:" in text and text.count("SHORT_START") == 1  # 命令只出现一次
+    assert len(view.ansi_lines(80)) <= 20  # 旧版三处重复命令约 30+ 行
+    pages = []
+    for offset in range(0, len(view.ansi_lines(80)), 8):
+        view.offset = offset
+        pages.append(Text.from_ansi(view.formatted(80, 16).value).plain)
+    joined = "\n".join(pages)
+    for marker in ("SHORT_START", "SHORT_END", "工作区", "Shell", "执行绑定",
+                   "env_sha256", "approval_token="):
+        assert marker in joined, marker
+
+
+def test_approval_details_overflow_is_pageable(tmp_path):
+    """FIX-007：超长命令超出视口时给出 PageUp 提示，可翻页完整查看。"""
+    from rich.text import Text
+    command = "printf approved > approved.txt # rm " + "x" * 300 + "VISIBLE_MIDDLE" + "y" * 300
+    view, text, details = asyncio.run(_approval_view(tmp_path, command))
+    lines = view.ansi_lines(80)
+    assert len(lines) > 16
+    bottom = Text.from_ansi(view.formatted(80, 16).value).plain
+    assert "PageUp" in bottom and "approval_token=" in bottom
+    view.offset = max(0, len(lines) - 16)
+    top = Text.from_ansi(view.formatted(80, 16).value).plain
+    assert "命令:" in top and "VISIBLE_MIDDLE" in top
+    # 分页遍历可读到完整命令头中尾与令牌，不被重绘丢弃。
+    pages = []
+    for offset in range(0, len(lines), 8):
+        view.offset = offset
+        pages.append(Text.from_ansi(view.formatted(80, 16).value).plain)
+    joined = "\n".join(pages)
+    assert "VISIBLE_MIDDLE" in joined and "approval_token=" in joined
+
+
+async def test_approval_details_render_in_80x24_prompt_session(tmp_path):
+    """FIX-007：真实 80×24 PromptSession 下审批详情可显示并翻页找回。"""
+    from io import StringIO
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.data_structures import Size
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output.vt100 import Vt100_Output
+    from rich.text import Text
+    from coding_agent.cli import chat as cli
+    command = "printf approved > approved.txt # rm " + "x" * 200 + "VISIBLE_MIDDLE" + "y" * 200
+    view, text, details = await _approval_view(tmp_path, command)
+    stream = StringIO()
+    output = Vt100_Output(stream, lambda: Size(rows=24, columns=80),
+                          term="xterm-256color", enable_cpr=False)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        prompt = cli.new_prompt()
+        prompt._transcript = view
+        task = asyncio.create_task(prompt.prompt_async())
+        await asyncio.sleep(0.15)
+        bottom = Text.from_ansi(view.formatted(80, 16).value).plain
+        assert "PageUp" in bottom and "approval_token=" in bottom
+        view.offset = max(0, len(view.ansi_lines(80)) - 16)
+        top = Text.from_ansi(view.formatted(80, 16).value).plain
+        assert "命令:" in top and "VISIBLE_MIDDLE" in top
+        pipe.send_text("\r")
+        await asyncio.wait_for(task, 3)
+    assert "Window too small" not in stream.getvalue()
+
+
+def test_ctrl_o_expands_long_tool_arguments_fully():
+    """FIX-007：Ctrl+O 展开后长参数中段可读（折叠仍保留头尾）。"""
+    from coding_agent.cli.transcript import Transcript
+    from agent_core.tools import ToolResult
+    command = "echo " + " ".join(f"arg{i:02d}" for i in range(40)) + " END_MARKER # rm"
+    view = Transcript(interactive=True)
+    view.tool(dict(tool_call_id="c", tool_name="bash", arguments=json.dumps({"command": command}),
+                   skipped=False))
+    view.tool(dict(tool_call_id="c", tool_name="bash", skipped=False, elapsed=0,
+                   result=ToolResult(False, "需要审批", {"requires_approval": True})), ended=True)
+    folded = "\n".join(view.ansi_lines(80))
+    assert "省略" in folded
+    view.toggle_tool()
+    expanded = "\n".join(view.ansi_lines(80))
+    assert "arg20" in expanded and "省略" not in expanded

@@ -65,12 +65,45 @@ def bash_output(meta, width, *, expanded=False):
 
 
 def approval_text(request: dict, config: Config | ApprovalConfig) -> str:
+    """紧凑展示完整审批绑定；命令只出现一次，避免长参数把关键信息挤出视口。
+
+    仍展示全部可核对字段（工作区、Shell、实际执行参数/绑定与脱敏 env 差异），
+    只是不再把同一命令在 arguments/execution_arguments/execution_binding 中重复三遍。
+    """
     safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
-    return ("待审批请求（仅此命令；不授权同批其他工具或后续命令）\n"
-            + ("历史 token 仅供核对；请重新核对此处实际执行上下文，使用当前 approval_token。\n" if safe.get("legacy_review_required") else "")
-            + json.dumps({k: safe[k] for k in ("workspace", "shell", "arguments", "max_steps", "execution_arguments", "execution_binding", "env_overrides", "legacy_token", "legacy_review_required") if k in safe},
-                         ensure_ascii=False, indent=2)
-            + f"\napproval_token={safe['token']} call_id={safe['call']['id']}")
+    args = safe.get("arguments") or {}
+    exec_args = safe.get("execution_arguments") or {}
+    binding = safe.get("execution_binding") or {}
+    command = str(args.get("command", ""))
+    lines = ["待审批请求（仅此命令；不授权同批其他工具或后续命令）"]
+    if safe.get("legacy_review_required"):
+        lines.append("历史 token 仅供核对；请重新核对此处实际执行上下文，使用当前 approval_token。")
+    lines.append("命令: " + command)
+    if exec_args.get("command") != command:
+        lines.append("实际执行命令: " + str(exec_args.get("command", "")))
+    if "timeout" in args:
+        lines.append("timeout: " + str(args["timeout"]))
+    if "timeout" in exec_args and exec_args.get("timeout") != args.get("timeout"):
+        lines.append("实际 timeout: " + str(exec_args["timeout"]))
+    scope = f"工作区: {safe.get('workspace', '')}  Shell: {safe.get('shell', '')}"
+    if safe.get("max_steps") is not None:
+        scope += f"  max_steps: {safe['max_steps']}"
+    lines.append(scope)
+    if binding:
+        lines.append("执行绑定:")
+        for key in ("command", "cwd", "shell", "env_sha256", "operations"):
+            if key in binding:
+                value = binding[key]
+                if key == "command" and value == command:
+                    value = "同上"
+                lines.append(f"  {key}: {value}")
+    env = safe.get("env_overrides") or {}
+    if env:
+        lines.append("env 差异: " + "  ".join(f"{k}={v}" for k, v in env.items()))
+    if "legacy_token" in safe:
+        lines.append("legacy_token=" + str(safe["legacy_token"]))
+    lines.append(f"approval_token={safe['token']} call_id={safe['call']['id']}")
+    return "\n".join(lines)
 
 
 def render_approval(request: dict, config: Config | ApprovalConfig) -> None:
