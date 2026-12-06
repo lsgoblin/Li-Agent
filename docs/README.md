@@ -89,6 +89,7 @@
 | [FIX-007 审批视口与长参数](history/log-20261205-fix007-approval-viewport.md) | 80×24 审批详情紧凑显示、溢出提示与翻页找回；Ctrl+O 长参数展开复验 |
 | [FIX-005 `diagnose` 恢复指引复验](history/log-20261205-fix005-verify.md) | 短结果、自定义/特殊字符目录、真实 PowerShell 生成命令开同一会话；源码无需改，缺陷销项 |
 | [工具批次并发调度](history/log-20261205-parallel-tools.md) | RUN-07 只读工具调度、顺序边界与持久化验收 |
+| [回环 TCP RPC](history/log-20261205-rpc-loopback.md) | API-03 本机监听、鉴权、连接隔离和 stdio 回归 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

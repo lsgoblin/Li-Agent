@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -24,10 +25,12 @@ import pytest
 from agent_ai.types import StreamEvent
 from coding_agent import app as runtime
 from coding_agent.cli.rpc import RpcServer, _Writer
+from coding_agent.cli import rpc_tcp
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 
 SRC = Path(__file__).resolve().parents[2] / "src"
+RPC_TOKEN = "synthetic_rpc_token_for_tests_0123456789"
 
 
 # --------------------------------------------------------------------------- #
@@ -438,7 +441,7 @@ class _Client:
         raise AssertionError("未在超时内看到期望记录")
 
 
-def _spawn(env_dir: Path, base_url: str):
+def _spawn(env_dir: Path, base_url: str, *options, rpc_token=""):
     home = env_dir / "empty-home"
     home.mkdir(exist_ok=True)
     environ = dict(os.environ)
@@ -449,6 +452,8 @@ def _spawn(env_dir: Path, base_url: str):
         "AGENT_API_KEY": "synthetic-key",
         "AGENT_BASE_URL": base_url,
         "AGENT_MODEL": "test-model",
+        "AGENT_RPC_TOKEN": rpc_token,
+        "NO_PROXY": "127.0.0.1",
         "AGENT_SESSION_DIR": str(env_dir / "sessions"),
         "HOME": str(home),
         "USERPROFILE": str(home),
@@ -456,10 +461,251 @@ def _spawn(env_dir: Path, base_url: str):
     return subprocess.Popen(
         [sys.executable, "-c",
          "from coding_agent.cli.main import main; main()",
-         "rpc", "--workspace", str(env_dir), "--sessions-dir", str(env_dir / "sessions")],
+         "rpc", "--workspace", str(env_dir), "--sessions-dir", str(env_dir / "sessions"), *options],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", cwd=str(env_dir), env=environ,
     )
+
+
+def test_tcp_cli_rejects_missing_token(tmp_path):
+    with _spawn(tmp_path, "http://127.0.0.1:1", "--listen", "0") as proc:
+        stdout, stderr = proc.communicate(timeout=15)
+    assert proc.returncode == 2
+    assert stdout == ""
+    assert "AGENT_RPC_TOKEN" in stderr and "RPC listening" not in stderr
+
+
+def test_tcp_cli_real_process_with_fake_model(tmp_path):
+    (tmp_path / "note.txt").write_text("workspace note", encoding="utf-8")
+    model, _ = _start_model_server()
+    base_url = f"http://127.0.0.1:{model.server_port}/v1"
+    with _spawn(tmp_path, base_url, "--listen", "0", rpc_token=RPC_TOKEN) as proc:
+        ready: Queue = Queue()
+        threading.Thread(target=lambda: ready.put(proc.stderr.readline()), daemon=True).start()
+        try:
+            address = ready.get(timeout=15).strip()
+            assert address.startswith("RPC listening on 127.0.0.1:")
+            host, port = address.removeprefix("RPC listening on ").split(":")
+            with socket.create_connection((host, int(port)), timeout=15) as conn, conn.makefile("rb") as stream:
+                conn.sendall((json.dumps({"type": "auth", "token": RPC_TOKEN}) + "\n").encode())
+                assert json.loads(stream.readline()) == {
+                    "type": "response", "command": "auth", "success": True,
+                }
+                conn.sendall(b'{"type":"submit","id":1,"message":"read then answer"}\r\n')
+                events, responses = [], {}
+                while not responses.get(1) or not events or events[-1]["kind"] != "run_end":
+                    record = json.loads(stream.readline())
+                    if record["type"] == "event":
+                        events.append(record)
+                    else:
+                        responses[record["id"]] = record
+                response = responses[1]
+                assert response["success"] and events[-1]["data"]["persisted"]
+                assert {e["run_id"] for e in events} == {response["data"]["run_id"]}
+                assert [e["sequence"] for e in events] == list(range(1, len(events) + 1))
+                tool_events = [e for e in events if e["kind"] in ("tool_start", "tool_end")]
+                assert [e["kind"] for e in tool_events] == ["tool_start", "tool_end"]
+                assert [e["data"]["tool_call_id"] for e in tool_events] == ["call-1", "call-1"]
+                conn.sendall(b'{"type":"shutdown","id":2}\n')
+                assert json.loads(stream.readline())["id"] == 2
+                assert stream.readline() == b""
+                assert proc.poll() is None
+        finally:
+            proc.kill()
+            stdout, stderr = proc.communicate(timeout=10)
+            model.shutdown()
+            model.server_close()
+        assert stdout == "" and RPC_TOKEN not in stderr
+
+
+async def _socket_record(reader):
+    return json.loads(await asyncio.wait_for(reader.readline(), 10))
+
+
+async def _socket_send(writer, **record):
+    writer.write((json.dumps(record) + "\n").encode())
+    await writer.drain()
+
+
+async def test_tcp_rejects_unauthenticated_or_partial_connections(env, monkeypatch):
+    monkeypatch.setattr(rpc_tcp, "AUTH_TIMEOUT", 0.5)
+    monkeypatch.setattr(rpc_tcp, "MAX_REQUEST", 128)
+    config = Config.from_env(workspace=str(env))
+    async with rpc_tcp.listen_rpc(config, 0, RPC_TOKEN) as server:
+        address = server.sockets[0].getsockname()
+        for line in (b'{"type":"status"}\n', b"malformed\n",
+                     b'{"type":"auth","token":"wrong"}\n'):
+            reader, writer = await asyncio.open_connection(*address)
+            writer.write(line)
+            failure = await _socket_record(reader)
+            assert failure == {"type": "response", "command": "auth",
+                               "success": False, "error": "RPC 鉴权失败。"}
+            assert await asyncio.wait_for(reader.read(), 2) == b""
+            writer.close()
+            await writer.wait_closed()
+        reader, writer = await asyncio.open_connection(*address)
+        writer.write(b'{"type":"auth"')
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+        writer.close()
+        await writer.wait_closed()
+        reader, writer = await asyncio.open_connection(*address)
+        await _socket_send(writer, type="auth", token=RPC_TOKEN)
+        assert (await _socket_record(reader))["success"]
+        writer.write(b" " * 128 + b"\n")
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+        writer.close()
+        await writer.wait_closed()
+    assert not list((env / "sessions").glob("*.jsonl"))
+
+
+async def test_tcp_client_run_subscription_stop_and_disconnect_are_isolated(env, monkeypatch):
+    async def slow_stream(*args, **kwargs):
+        yield StreamEvent("text_delta", text=RPC_TOKEN)
+        await asyncio.Future()
+
+    monkeypatch.setattr(runtime, "stream_chat", slow_stream)
+    config = Config.from_env(workspace=str(env))
+    async with rpc_tcp.listen_rpc(config, 0, RPC_TOKEN) as server:
+        address = server.sockets[0].getsockname()
+        a, wa = await asyncio.open_connection(*address)
+        b, wb = await asyncio.open_connection(*address)
+        try:
+            for reader, writer in ((a, wa), (b, wb)):
+                await _socket_send(writer, type="auth", token=RPC_TOKEN)
+                assert (await _socket_record(reader))["success"]
+            await _socket_send(wb, type="unsubscribe", id=1)
+            assert (await _socket_record(b))["data"] == {"subscribed": False}
+            await _socket_send(wa, type="submit", id=2, message="first")
+            await _socket_send(wb, type="submit", id=2, message="second")
+            assert (await _socket_record(a))["kind"] == "run_start"
+            first = (await _socket_record(a))["data"]
+            second = (await _socket_record(b))["data"]
+            assert first["session_id"] != second["session_id"] and first["run_id"] != second["run_id"]
+            await _socket_send(wa, type="stop", id=3)
+            events = []
+            while (record := await _socket_record(a)).get("id") != 3:
+                assert record["type"] == "event" and record["run_id"] == first["run_id"]
+                assert RPC_TOKEN not in json.dumps(record)
+                events.append(record)
+            assert record["data"] == {"stopped": True, "stop_reason": "cancelled"}
+            assert events[-1]["kind"] == "run_end" and events[-1]["data"]["persisted"]
+            await _socket_send(wa, type="shutdown", id=4)
+            assert (await _socket_record(a))["id"] == 4
+            assert await asyncio.wait_for(a.read(), 2) == b""
+            await _socket_send(wb, type="status", id=5)
+            status = await _socket_record(b)
+            assert status["id"] == 5 and status["data"]["run_id"] == second["run_id"]
+            assert status["data"]["subscribed"] is False
+            wb.write_eof()
+            assert await asyncio.wait_for(b.read(), 10) == b""
+            store = SessionStore(str(env / "sessions"))
+            for session in (first["session_id"], second["session_id"]):
+                with store.claim(session):
+                    assert store.load(session).stop_reason == "cancelled"
+        finally:
+            for writer in (wa, wb):
+                writer.close()
+                await writer.wait_closed()
+
+
+async def test_tcp_listener_cancellation_saves_run_before_exit(env, monkeypatch):
+    async def slow_stream(*args, **kwargs):
+        yield StreamEvent("text_delta", text="partial")
+        await asyncio.Future()
+
+    monkeypatch.setattr(runtime, "stream_chat", slow_stream)
+    ready = asyncio.Queue()
+    monkeypatch.setattr(rpc_tcp, "print", lambda message, **kwargs: ready.put_nowait(message),
+                        raising=False)
+    config = Config.from_env(workspace=str(env))
+    server_task = asyncio.create_task(rpc_tcp.run_rpc_tcp(config, 0, RPC_TOKEN))
+    writer = None
+    try:
+        address = await asyncio.wait_for(ready.get(), 5)
+        host, port = address.removeprefix("RPC listening on ").split(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        await _socket_send(writer, type="auth", token=RPC_TOKEN)
+        assert (await _socket_record(reader))["success"]
+        await _socket_send(writer, type="submit", id=1, message="cancel on server exit")
+        assert (await _socket_record(reader))["kind"] == "run_start"
+        response = await _socket_record(reader)
+        assert response["id"] == 1 and response["success"]
+        server_task.cancel()
+        done, _ = await asyncio.wait({server_task}, timeout=5)
+        assert server_task in done and server_task.cancelled()
+        session = response["data"]["session_id"]
+        store = SessionStore(str(env / "sessions"))
+        with store.claim(session):
+            assert store.load(session).stop_reason == "cancelled"
+    finally:
+        if writer is not None:
+            writer.close()
+            await writer.wait_closed()
+        if not server_task.done():
+            server_task.cancel()
+        await asyncio.gather(server_task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("disconnect", ["eof", "listener"])
+async def test_tcp_cancels_run_before_start_on_disconnect(env, monkeypatch, disconnect):
+    entered = asyncio.Event()
+    cancelled = asyncio.Event()
+    release = asyncio.Event()
+
+    async def preflight(*args, **kwargs):
+        entered.set()
+        try:
+            await release.wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+        raise ValueError("synthetic preflight stopped before model request")
+
+    monkeypatch.setattr(runtime, "_expand_user_input", preflight)
+    ready = asyncio.Queue()
+    monkeypatch.setattr(rpc_tcp, "print", lambda message, **kwargs: ready.put_nowait(message),
+                        raising=False)
+    config = Config.from_env(workspace=str(env))
+    server_task = asyncio.create_task(rpc_tcp.run_rpc_tcp(config, 0, RPC_TOKEN))
+    writers = []
+    try:
+        address = await asyncio.wait_for(ready.get(), 5)
+        host, port = address.removeprefix("RPC listening on ").split(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        writers.append(writer)
+        await _socket_send(writer, type="auth", token=RPC_TOKEN)
+        assert (await _socket_record(reader))["success"]
+        await _socket_send(writer, type="submit", id=1, message="block in preflight")
+        await asyncio.wait_for(entered.wait(), 5)
+        if disconnect == "eof":
+            # EOF must be observed even with a complete request buffered behind submit.
+            await _socket_send(writer, type="status", id=2)
+            writer.write_eof()
+        else:
+            server_task.cancel()
+        await asyncio.wait_for(cancelled.wait(), 2)
+        assert await asyncio.wait_for(reader.read(), 2) == b""
+        assert not list((env / "sessions").glob("*.jsonl"))
+        if disconnect == "listener":
+            done, _ = await asyncio.wait({server_task}, timeout=2)
+            assert server_task in done and server_task.cancelled()
+        else:
+            reader, peer = await asyncio.open_connection(host, int(port))
+            writers.append(peer)
+            await _socket_send(peer, type="auth", token=RPC_TOKEN)
+            assert (await _socket_record(reader))["success"]
+            await _socket_send(peer, type="status", id=1)
+            response = await _socket_record(reader)
+            assert response["id"] == 1 and not response["data"]["busy"]
+            assert response["data"]["session_id"] is None
+    finally:
+        release.set()
+        if not server_task.done() and not server_task.cancelling():
+            server_task.cancel()
+        await asyncio.gather(server_task, return_exceptions=True)
+        for writer in writers:
+            writer.close()
+            await writer.wait_closed()
 
 
 def test_real_process_loopback_with_fake_model(tmp_path):

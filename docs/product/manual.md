@@ -472,7 +472,7 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | `chat` | 持续对话 | `--workspace`、`--session`、`--continue`、`--temporary`、`--max-steps`、`--sessions-dir`、`--verbose-tools` |
 | `run [TASK]` | 用位置参数、文本文件或 stdin 提交单次任务 | `--file PATH`、`--stdin`、`--image PATH`（可重复）、`--workspace`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools`、`--temporary` |
 | `resume ID` | 受保护地恢复未完成任务 | `--recover-context`、`--max-steps`、`--sessions-dir`、`--no-stream`、`--json`、`--verbose-tools` |
-| `rpc` | stdin/stdout 本地持久 RPC（JSONL 请求、响应与运行事件） | `--workspace`、`--max-steps`、`--sessions-dir`、`--skill`、`--no-skills`、`--trust-project`、`--trust-project-extensions` |
+| `rpc` | 本地持久 JSONL RPC，默认用 stdin/stdout，可选择回环 TCP | `--listen PORT`、`--workspace`、`--max-steps`、`--sessions-dir`、`--skill`、`--no-skills`、`--trust-project`、`--trust-project-extensions` |
 | `sessions` | 列出本地会话 | `--workspace`、`--sessions-dir` |
 | `show ID` | 查看状态、摘要和未决工具信息 | `--sessions-dir` |
 | `diagnose ID` | 只看诊断，不展开对话或工具参数 | `--sessions-dir` |
@@ -554,6 +554,8 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 ```
 
 完整命令、字段与结束语义见 [本地持久 RPC 契约](../spec/runtime-events.md#本地持久-rpcstdinstdout)。
+
+同机客户端可以使用 `uv run li-agent rpc --listen 0 --workspace PATH`，从 stderr 读取实际的 `127.0.0.1:端口`。启动前在进程环境中设置随机令牌 `AGENT_RPC_TOKEN`，可用 `secrets.token_urlsafe(32)` 生成，并只通过受控渠道提供给客户端。客户端先发一行 `{"type":"auth","token":"<令牌>"}`，成功后再发送普通 RPC 请求。该 TCP 连接是明文，仅适合同机的受信任客户端。每条连接各有运行、会话和订阅状态，并共用启动时配置的工作区和会话存储。`shutdown` 关闭当前连接，Ctrl+C 停止监听。详见 [回环 TCP RPC](../spec/runtime-events.md#回环-tcp-rpc)。
 
 ### 9.2 chat 命令
 

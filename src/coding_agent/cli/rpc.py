@@ -35,10 +35,6 @@ COMMANDS = frozenset(
     {"submit", "new", "stop", "status", "subscribe", "unsubscribe", "shutdown"}
 )
 
-# 读取被写失败中断时 _next_line 的返回值。
-_STOPPED = object()
-
-
 class _OutputClosed(Exception):
     """stdout 已断开，无法继续写协议记录。"""
 
@@ -74,11 +70,11 @@ class _Run:
 class RpcServer:
     """单连接 RPC 会话；负责解析命令、驱动运行并输出响应与事件。"""
 
-    def __init__(self, config: Config, *, stdin, stdout) -> None:
+    def __init__(self, config: Config, *, stdin=None, stdout=None) -> None:
         self.config = config
         self._stdin = stdin
         self._stdout = stdout
-        self._writer: _Writer | None = None
+        self._writer = None
         self._secrets = (config.api_key, config.api_key.strip())
         self.subscribed = True
         self.session_id: str | None = None
@@ -197,15 +193,13 @@ class RpcServer:
         gate = asyncio.Event()
         failure: dict[str, Any] = {}
         handler = self._event_handler(started, gate)
-        if fresh or self.session_id is None:
-            # fresh 明确启动独立新会话；否则首个提交创建会话，后续提交续接。
-            coro = run_task(message, self.config, on_event=handler)
-        else:
-            coro = submit_turn(self.session_id, message, self.config, on_event=handler)
 
         async def drive():
             try:
-                state = await coro
+                if fresh or old_session is None:
+                    state = await run_task(message, self.config, on_event=handler)
+                else:
+                    state = await submit_turn(old_session, message, self.config, on_event=handler)
                 self.last_state = state
                 self.session_id = state.session_id
                 return state
@@ -224,8 +218,7 @@ class RpcServer:
         run.task = asyncio.create_task(drive())
         run.task.add_done_callback(self._reap)
         self._run = run
-        await gate.wait()
-        if self._output_failed:
+        if not await self._until_stopped(gate.wait):
             return
         if failure and not started["ok"]:
             exc = failure["exc"]
@@ -333,62 +326,52 @@ class RpcServer:
             return False
         return await self._dispatch(request)
 
-    async def _next_line(self):
-        """读取一行；写失败已置停止事件时放弃等待输入，返回 _STOPPED。"""
-        assert self._stop_event is not None
-        read_task = asyncio.ensure_future(asyncio.to_thread(self._stdin.readline))
-        stop_task = asyncio.ensure_future(self._stop_event.wait())
+    async def _until_stopped(self, operation):
+        """等待读取或预检通知，连接结束时交由 serve 收尾运行。"""
+        stop_event = self._stop_event
+        if stop_event is None:
+            return await operation()
+        if stop_event.is_set():
+            return None
+        operation_task = asyncio.create_task(operation())
+        stop_task = asyncio.create_task(stop_event.wait())
         try:
             done, _ = await asyncio.wait(
-                {read_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
+                {operation_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
+            if operation_task in done:
+                result = operation_task.result()
+                if not stop_event.is_set():
+                    return result
+            return None
         finally:
             stop_task.cancel()
-        # 写失败优先于 EOF：即使同一轮 stdin 也返回了 EOF，也按输出失败收尾退出 2。
-        if self._stop_event.is_set():
-            read_task.cancel()
-            return _STOPPED
-        if read_task in done:
-            try:
-                return read_task.result()
-            except (OSError, ValueError):
-                return b""
-        # 写失败已可观察：不再阻塞在等待输入，交由 serve 取消运行并退出。
-        read_task.cancel()
-        return _STOPPED
+            if not operation_task.done():
+                operation_task.cancel()
 
-    async def serve(self) -> int:
-        """读取命令直到 EOF、shutdown 或写失败；返回进程退出码。"""
-        self._writer = _Writer(self._stdout)
-        self._stop_event = asyncio.Event()
+    async def _next_line(self, read_line) -> bytes:
+        try:
+            return await self._until_stopped(read_line) or b""
+        except (OSError, ValueError):
+            return b""
+
+    async def _read_stdin(self) -> bytes:
+        return await asyncio.to_thread(self._stdin.readline)
+
+    async def serve(self, *, read_line=None, writer=None, stop_event: asyncio.Event | None = None) -> int:
+        """读取一条连接直到 EOF、shutdown 或写失败；默认使用 stdio。"""
+        self._writer = _Writer(self._stdout) if writer is None else writer
+        read_line = self._read_stdin if read_line is None else read_line
+        self._stop_event = stop_event if stop_event is not None else asyncio.Event()
         try:
             while True:
-                raw = await self._next_line()
-                if raw is _STOPPED:
-                    await self._shutdown(None, command="output", respond=False)
-                    return 2
-                if not raw:
-                    # EOF；但若期间已观察到写失败，仍按输出失败退出 2。
-                    if self._output_failed:
-                        await self._shutdown(None, command="output", respond=False)
-                        return 2
-                    await self._shutdown(None, command="eof", respond=False)
-                    return 0
-                if await self._handle_line(raw):
-                    return 0
-                if self._output_failed:
-                    await self._shutdown(None, command="output", respond=False)
-                    return 2
+                raw = await self._next_line(read_line)
+                if not raw or await self._handle_line(raw) or self._output_failed:
+                    break
         except _OutputClosed:
-            await self._shutdown(None, command="output", respond=False)
-            return 2
+            pass
         finally:
-            run = self._run
-            if run is not None and run.task is not None and not run.task.done():
-                run.task.cancel()
-                try:
-                    await run.task
-                except (asyncio.CancelledError, Exception):
-                    pass
+            await self._shutdown(None, command="close", respond=False)
+        return 2 if self._output_failed else 0
 
 
 def _note_output_failure() -> None:

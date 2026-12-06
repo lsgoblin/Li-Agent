@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from dataclasses import replace, asdict
 from pathlib import Path
@@ -24,6 +25,7 @@ from .render import StreamRenderer, console, status_console, render_error, rende
 from .chat import chat
 from .json_events import JsonEvents
 from .rpc import run_rpc
+from .rpc_tcp import run_rpc_tcp
 
 app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
 packages_app = typer.Typer(add_completion=False, help="管理 Python 分发静态资源包（skills/prompts）")
@@ -196,6 +198,8 @@ def resume_command(
 
 @app.command("rpc")
 def rpc_command(
+    listen: int | None = typer.Option(None, "--listen", min=0, max=65535,
+                                     help="在 127.0.0.1 监听此 TCP 端口；0 为自动分配"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="agent 的工作目录"),
     max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
@@ -206,13 +210,23 @@ def rpc_command(
     trust_project: bool | None = typer.Option(None, "--trust-project/--no-trust-project", help="仅本次决定项目资源信任"),
     trust_extensions: bool | None = typer.Option(None, "--trust-project-extensions/--no-trust-project-extensions", help="仅本次决定项目可执行扩展信任"),
 ) -> None:
-    """在 stdin/stdout 上提供本地持久 RPC（UTF-8 JSONL 请求、响应与运行事件）。"""
+    """提供本地持久 JSONL RPC；默认使用 stdin/stdout。"""
+    token = os.environ.get("AGENT_RPC_TOKEN", "") if listen is not None else ""
     try:
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        code = run_rpc(config)
+        if listen is None:
+            code = run_rpc(config)
+        else:
+            os.environ.pop("AGENT_RPC_TOKEN", None)
+            asyncio.run(run_rpc_tcp(config, listen, token))
+            code = 0
+    except KeyboardInterrupt:
+        if listen is None:
+            raise
+        raise typer.Exit(code=130) from None
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc, redact_credentials=True, stderr=True)
         raise typer.Exit(code=2) from exc
