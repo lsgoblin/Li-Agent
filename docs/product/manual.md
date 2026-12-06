@@ -71,11 +71,11 @@ uv run li-agent chat --session SESSION_ID
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
-| `AGENT_API_KEY` | 必填 | 模型服务凭据，导出过滤环境与 .env 两个来源 |
+| `AGENT_API_KEY` | 必填 | 模型服务凭据。用 `credentials` 查看生效来源和本地状态，导出过滤环境与 `.env` 两个来源 |
 | `AGENT_BASE_URL` | 必填，无默认值 | OpenAI Chat Completions 兼容接口地址，按服务实际要求填写 |
 | `AGENT_MODEL` | 必填，无默认值 | 模型 ID，需核对账号可用名称 |
 | `AGENT_FALLBACK_MODELS` | 空 | 同一端点/凭据下允许切换的模型，逗号分隔；不会自动回退 |
-| `AGENT_IMAGE_MODELS` | 空 | 已确认支持图片输入的模型白名单，逗号分隔；只有列出的模型可发送图片 |
+| `AGENT_IMAGE_MODELS` | 用户模型的 `imageInput` 声明 | 已确认支持图片输入的模型白名单，逗号分隔；显式设置（含空值）覆盖用户声明 |
 | `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
 | `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
 | `AGENT_CONTEXT_TOKEN_BUDGET` | `40000` | 应用上下文总预算 |
@@ -99,6 +99,12 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 默认使用增量 UTF-8 解码，跨块中文/emoji 保持完整，非法字节替换为 �，开头的 UTF-8 BOM 按 Pi 规则消耗。原生命令确实输出其他编码时，可显式设置兼容编码，例如 `gbk`，该编码用于整个输出流。启用 grep、find 时，还需要 PATH 中能找到 ripgrep 的 `rg`。
 
 已有会话始终使用其保存的工作区；修改默认工作区不会迁移旧会话。命令行中需要明确选择项目时，建议填写绝对工作区路径。
+
+### 本地凭据状态
+
+`uv run li-agent credentials` 离线查看 `AGENT_API_KEY` 的生效来源和本地状态。来源为 `process_env`（进程环境）、`dotenv`（启动目录的 `.env`）或 `none`；本地状态为 `configured`（非空）、`blank`（显式为空）或 `missing`（未配置）。进程变量为空时优先级不变，仍覆盖 `.env` 中的值。凭据随当前进程使用于配置的同一模型端点，选模或切换会话工作区不会从项目设置加载另一份密钥。
+
+检查只返回状态，服务端有效性显示为 `endpoint_status=unknown`。读取 `.env` 失败时报告状态未知，退出码为 2。运行收到 HTTP 401 时会提示当次认证被拒，并引导核对来源、凭据和端点。诊断、脱敏导出、JSONL 事件与错误信息过滤已知的凭据值。用于恢复的原始会话正文和业务工具日志仍按会话规则保存，分享时可先使用脱敏导出。
 
 ### 用户与项目设置文件
 
@@ -177,7 +183,7 @@ def register(registry):
     registry.register_context_transform(add_reminder)
 ```
 
-扩展命令会出现在 `/help` 和命令补全中，输入 `/hello 参数` 执行；命令名须小写，不能覆盖内建命令。`/reload`、`/new`、`/open` 会按当前工作区重建命令能力，重复刷新不会叠加注册。
+扩展命令会出现在 `/help` 和命令补全中，输入 `/hello 参数` 执行；命令名须小写，不能覆盖内建命令。修改入口后，在 chat 空闲时输入 `/reload`。内容未变时沿用当前实例；通过注册和激活的新版本会替换旧版本，命令和后续轮次一起切换，旧实例执行清理。重载失败时显示原因并保留当前项目上一份可用实例。
 
 ```powershell
 # 仅本次允许，run/resume/rpc/chat 均支持；拒绝用 --no-trust-project-extensions
@@ -186,7 +192,7 @@ uv run li-agent run "检查项目" --workspace D:/work/demo --trust-project-exte
 uv run li-agent trust-extensions --workspace D:/work/demo --allow
 ```
 
-入口必须解析到项目根内；链接越界、入口缺失、导入/注册/激活失败或命令冲突只显示诊断并跳过，基础工具仍可用；工具重名只跳过该工具。事件 hook、命令或请求视图变换失败会被隔离：hook 停用自身，变换回退到上一份有效视图，运行继续。请求视图变换只影响主任务发送给模型的内容，不写回会话历史，也不改变预算、工具配对、持久化或恢复语义。`chat` 切换项目后不沿用启动时的单次授权。扩展工具仍遵循原有工具规则，Bash 仍需要单独审批。扩展模块在同一进程内只导入一次；`/reload` 可重建命令能力，但修改入口代码后仍需重启进程。完整热重载、扩展包管理和远程安装尚未提供。
+入口必须是项目根内的普通文件，基础工具始终可用；工具重名只跳过该工具。撤销持久授权后，下一次 `/reload` 或其他空闲输入会卸载扩展；当前项目的单次授权优先。切换到其他项目根会清理旧实例，并按目标项目授权加载。入口删除或越界时也会卸载。事件 hook、命令或请求视图变换失败会被隔离：hook 停用自身，变换回退到上一份有效视图，运行继续。请求视图变换只影响主任务发送给模型的内容，不写回会话历史，也不改变预算、工具配对、持久化或恢复语义。扩展工具仍遵循原有工具规则，Bash 仍需要单独审批。`/reload` 刷新入口代码，入口所导入的其他模块仍遵循 Python 导入缓存。
 
 ### 终端主题、快捷键与展示
 
@@ -240,7 +246,7 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 #### 外部编辑器、图片与 shell 快捷入口
 
 - **外部编辑器**：空闲或运行中按 Ctrl+X Ctrl+E，把当前输入区文本交给 `$VISUAL`、`$EDITOR`，Windows 未设置时回退 `notepad`。保存并退出编辑器后，文本回到同一输入区，仍需按 Enter 才提交；编辑器非零退出或启动失败时保留原输入并提示。VS Code 等不阻塞的编辑器请使用 `code --wait` 一类参数，确保返回前已保存。
-- **图片附加**：`/image <路径>` 附加一张图片，可重复，最多 10 张；`/image` 查看待发送图片，`/image clear` 清空。`/paste-image` 从 Windows 剪贴板读取图片；其他平台明确提示仅支持 Windows，不伪造能力。图片复用 `run --image` 的解析、单张 5 MiB、10 张、PNG/JPEG/GIF/WebP、`AGENT_IMAGE_MODELS` 白名单、输入预算和会话保存保护。当前模型未在白名单时拒绝附加，不请求模型；附加状态与正文草稿独立，失败、中断或取消不会丢掉已输入的正文或已附加图片。
+- **图片附加**：`/image <路径>` 附加一张图片，可重复，最多 10 张；`/image` 查看待发送图片，`/image clear` 清空。`/paste-image` 从 Windows 剪贴板读取图片；其他平台明确提示仅支持 Windows，不伪造能力。图片复用 `run --image` 的解析、单张 5 MiB、10 张、PNG/JPEG/GIF/WebP、图片模型白名单、输入预算和会话保存保护。当前模型未在白名单时拒绝附加，不请求模型；附加状态与正文草稿独立，失败、中断或取消不会丢掉已输入的正文或已附加图片。
 - **`!` / `!!` shell**：仅在空闲时、整条消息以标记开头才执行。`! 命令` 在会话工作区运行，使用与 Bash 工具相同的受控 Shell、安全规则和输出截断；成功或失败的有界输出加入下一次普通消息的模型上下文。`!! 命令` 只在本终端显示，不进入会话或模型上下文。需要审批（ASK）或被拒绝（DENY）的命令不会执行，也不会绕过 `/approval`；运行中、模板展开、模型输出和排队正文都不会自动触发。`!` 输出里的 `@` 不作为文件引用解析。下一条消息若是 `/skill:`、`/prompt:` 或其他命令，待加入的输出会保留到之后的普通消息。
 
 支持 ANSI 的终端中，正文实际渲染 Markdown：标题、强调、段落、列表、引用、表格、链接与高亮代码块。接口实际返回的 thinking 使用独立弱化斜体区域。chat 的消息区在同一区域流式更新并定稿，与输入/菜单/底栏共用刷新；PageUp/PageDown 浏览当前轮消息。工具采用独立背景块，运行中、完成、失败同时用背景和文字说明状态。终端控制码转为可见转义。`run/resume --no-stream` 在终端渲染最终 Markdown；重定向输出保留文本，NO_COLOR 保留无色显示，非 ANSI 环境沿文本回退。未完成输出仍有提示；显示样式不修改会话保存的 Markdown 源文。
@@ -465,6 +471,8 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 
 ### 9.1 终端命令
 
+`li-agent credentials` 查看本地凭据状态，详见[本地凭据状态](#本地凭据状态)。
+
 下表的命令均以 `uv run li-agent` 为前缀。参数详情可离线查看 `--help`，如 `uv run li-agent fork --help`。
 
 | 命令 | 用途 | 常用参数 |
@@ -505,9 +513,20 @@ run / resume 正常结束返回 0，未完成返回 1，已捕获的配置、存
 
 #### 扩展包
 
-`packages` 只接受本地 `.whl`，提取其中 `skills/` 与 `prompts/` 静态资源，不导入或执行分发包代码。包名与版本取自 wheel 元数据；`--scope user` 安装到 `~/.coding-agent/packages`，`--scope project --workspace PATH` 安装到项目 Git 根（无 Git 时工作区）的 `.coding-agent/packages`。项目包只有在项目资源信任允许时才进入 Skills 与提示模板发现；安装命令本身不授予信任，也不改变 Bash 审批。同名资源按可信项目本地 > 可信项目包 > 用户本地 > 用户包取值。
+`packages` 接受本地 `.whl`。默认安装 `skills/` 与 `prompts/` 静态资源；`--executable` 同时安装 `extensions/extension.py`，包可只包含该入口。包名与版本取自 wheel 元数据。`--scope user` 写入 `~/.coding-agent/packages`，`--scope project --workspace PATH` 写入项目 Git 根（无 Git 时工作区）的 `.coding-agent/packages`。项目静态资源仍使用项目资源信任。同名静态资源按可信项目本地 > 可信项目包 > 用户本地 > 用户包取值。
 
-`install` 安装或升级到 wheel 版本，同版本同内容幂等并设为活动版本；`update` 要求包已安装且名称匹配，坏包或写入失败时保留原版本；`pin` 在已安装版本间切换活动版本并保留各版本目录；`list` 显示活动版本、作用域、来源路径与全部已安装版本；`remove` 只移除指定包，其他包与用户文件不变。安装、移除和固定后，在下一轮、`/skills refresh` 或 `/reload` 后生效。可执行扩展不随 wheel 装载；项目根的最小可执行扩展入口使用独立的 `trust-extensions` 决定，生命周期与包内扩展依赖 EXT-03.2。
+可执行包安装后默认停用，需 `packages enable NAME`，加载时还要求当前项目获 `trust-extensions` 授权。安装、启用和更新命令只处理本地文件和索引。以项目包为例：
+
+```powershell
+uv run li-agent packages install .\demo-1.0-py3-none-any.whl --executable --scope project
+uv run li-agent packages enable demo --scope project
+uv run li-agent trust-extensions --allow
+uv run li-agent packages update demo .\demo-2.0-py3-none-any.whl --executable --scope project
+uv run li-agent packages list --scope project
+uv run li-agent packages remove demo --scope project
+```
+
+`pin` 在已安装版本间切换活动版本。`list` 显示活动版本、作用域、来源、启用状态和已安装版本。空闲 `/reload` 使启用、更新和移除生效。坏 wheel 或索引写入失败会保留原版本；新版入口加载失败时尝试此前已启用的可用版本，具体边界见[扩展包契约](../spec/packages.md)。
 
 #### 为 run 提供任务
 
@@ -538,7 +557,7 @@ uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(sub
 uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张图的区别"
 ```
 
-图片只发送给**已确认支持图片输入**的模型。默认白名单为空，需在启动目录的 `.env` 或进程环境中用 `AGENT_IMAGE_MODELS` 列出确认可用的模型 ID，例如 `AGENT_IMAGE_MODELS=GLM-4.6V`（示例，需核对账号与服务）。只有当前请求模型在白名单中才会发送；否则 `run` 直接以退出码 2 拒绝，不创建会话、不请求模型，并在 stderr 说明原因。白名单是显式声明，不是能力探测；列错模型可能得到服务端错误。
+图片只发送给**已确认支持图片输入**的模型。在用户设置的 `models` 为已确认的模型设 `imageInput: true`，或在启动目录的 `.env` 或进程环境设置 `AGENT_IMAGE_MODELS`，例如 `AGENT_IMAGE_MODELS=GLM-4.6V`（示例，需核对账号与服务）。显式环境白名单优先，空值关闭图片发送。只有当前请求模型在白名单中才会发送；否则 `run` 直接以退出码 2 拒绝，不创建会话、不请求模型，并在 stderr 说明原因。白名单是显式声明，不是能力探测；列错模型可能得到服务端错误。
 
 图片保存在用户消息的侧车字段中，正文仍为文本，会话、JSONL 导出和重新打开都保留图片，旧文本会话不受影响。图片的发送预算按张数乘以本地保守常量估算，与文件大小、张数上限分开；5 MiB 是本地文件校验上限，不代表任何模型的实际窗口或计费。默认 32000 的有效输入预算下，普通单图和数张图片通常可发送，但真实可接受张数取决于所用服务。超出预算时会给出含图片张数的提示，可减少张数、改用更小图片或提高 `AGENT_CONTEXT_TOKEN_BUDGET`。
 
@@ -564,7 +583,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | `/help` | 查看命令说明 |
 | `/session`、`/sessions` | 当前状态及当前工作区会话 |
 | `/skills`、`/skills refresh` | 查看技能列表（名称、描述、来源、可见性、诊断）；refresh 重新扫描磁盘，均不请求模型 |
-| `/reload` | 空闲时重载 UI 设置、技能与提示模板；内容未变不重复应用，不请求模型 |
+| `/reload` | 空闲时重载 UI 设置、技能、提示模板与受信扩展；内容未变不重复应用，不请求模型 |
 | `/image 路径`、`/image`、`/image clear`、`/paste-image` | 附加/查看/清空待发送图片；剪贴板入口仅 Windows |
 | `/name 名称`、`/new` | 命名当前会话或切到新会话 |
 | `/open ID`、`/open last` | 打开适用的会话 |
@@ -608,7 +627,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | `max_steps` | 原轮请求次数达到上限，检查进展后可提高上限恢复适用会话 |
 | `model_length` | 单次响应达到输出限制；检查输出上限及剩余输入预算，不保证原输出可续接 |
 | `context_overflow` | 固定规则、历史、图片或摘要放不进输入预算；检查规则大小、图片张数及配置，不把预算值当成真实模型窗口 |
-| 图片模型未确认支持 | 会话含图片但当前请求模型不在 `AGENT_IMAGE_MODELS` 白名单；切回已确认模型或新建不含图片的会话，不请求模型、不改动已保存会话 |
+| 图片模型未确认支持 | 会话含图片但当前请求模型不在生效的图片白名单；切回已确认模型或新建不含图片的会话，不请求模型、不改动已保存会话 |
 | `requires_approval` | 命令尚未执行；用 /approval 或 approval ID 查看并明确决定，不能强行 resume |
 | `no_progress` | 检测到重复动作，停止自动继续；核对原因后另开任务并说明已有进展 |
 | `interrupted_tools` 或未决工具 | 工具可能已执行但结果未保存；先检查工作区，禁止自动重放；需要时另开会话说明实际状态 |
@@ -656,11 +675,25 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 
 ## 12. 模型切换与运行指标
 
-在启动目录的 `.env` 或启动进程的环境中设置 `AGENT_FALLBACK_MODELS=GLM-5.3-Flash`（示例 ID，需核对账号权限），然后启动 chat。输入 `/model` 查看当前模型及已配置候选；403 后执行 `/model GLM-5.3-Flash`，再输入 `/resume` 继续原轮。选择本身不请求 API，不自动尝试其他候选。中转站整体拒绝访问时，同站其他模型也可能失败；每次失败均停止，工具不会重放，步数照常计入上限。
+输入 `/model` 可查看当前模型及已配置目录，每项显示图片输入状态和推理级别。目录由当前启动模型、已有 `AGENT_FALLBACK_MODELS`／`fallbackModels`，以及用户 `~/.coding-agent/settings.json` 的顶层 `models` 组成。候选共用启动时的端点和凭据。以下用示例模型 ID 展示配置。
 
-模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择；启动配置必须仍包含这个模型。历史请求的模型记录不被覆盖。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换来绕过保护。已选择模型的原轮 resume 沿用最后主请求记录的步数上限；新追问使用新的轮次预算。跨端点、跨凭据、自动回退、完整模型目录和推理参数尚未交付。
+```json
+{
+  "models": {
+    "reasoning-model": {"reasoningEffort": "high"},
+    "vision-model": {"imageInput": true},
+    "backup-model": {}
+  }
+}
+```
 
-含图片的会话在发送前会按实际请求模型复查图片能力：切到不在 `AGENT_IMAGE_MODELS` 白名单的模型时，`resume` 和 chat 追问都会明确报错，不请求模型，也不改动已保存会话或消费待提交输入；切回已确认模型后继续沿用原轮与图片。纯查看、取消和无需模型的恢复不受影响。
+`reasoningEffort` 支持 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`。省略或填 `null` 时沿用端点默认。为选中模型显式设置后，主请求与摘要请求均发送兼容协议的 `reasoning_effort`。按账号和端点确认可用级别与图片能力。用户设置只声明模型和参数，实际能力由端点决定。
+
+403 后可用 `/model backup-model` 显式切换，再用 `/resume` 继续原轮。切换只保存用户选择，发起请求由恢复或后续输入触发。中转站整体拒绝访问时，同站模型也可能失败，步数照常计入上限。
+
+模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择；启动配置必须仍包含这个模型。历史请求的模型记录不被覆盖。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换来绕过保护。已选择模型的原轮 resume 沿用最后主请求记录的步数上限；新追问使用新的轮次预算。目录与切换仅覆盖单端点下本地配置的模型。
+
+含图片的会话在发送前会按实际请求模型复查图片能力：切到不在生效的图片白名单的模型时，`resume` 和 chat 追问都会明确报错，不请求模型，也不改动已保存会话或消费待提交输入；切回已确认模型后继续沿用原轮与图片。纯查看、取消和无需模型的恢复不受影响。
 
 交互底栏显示运行状态、模型、工作区、会话和已记录请求的指标；窄屏优先显示状态及模型，其余查看 `/session`。`TERM=dumb` 使用终端简化输入，不显示动态底栏；正常支持 ANSI 的终端可设置 `TERM=xterm-256color`。一轮执行后显示本次耗时与平均 TPS（输出 token / 执行时间，包含工具、摘要与等待）。恢复原轮时只统计本次执行片段，不拼造中断期间的耗时；`/session` 可查看保存的最近片段。已完成会话 resume 不新增指标或日志。
 

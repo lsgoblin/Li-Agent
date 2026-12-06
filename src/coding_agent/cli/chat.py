@@ -6,6 +6,7 @@ import signal
 import re
 from dataclasses import replace
 from collections.abc import Callable, Coroutine
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any
 
@@ -19,20 +20,19 @@ from .transcript import Transcript
 
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
-from coding_agent.config import Config
+from coding_agent.config import Config, project_root
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import export_text, redact
 from coding_agent.core.extensions import (
-    ExtensionCommandContext, ExtensionRuntime, format_extension_diagnostic, load_project_extensions,
+    ExtensionCommandContext, WorkspaceExtensions, format_extension_diagnostic, refresh_chat_extension,
 )
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
 from coding_agent.core.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
 from coding_agent.core.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
-from coding_agent.core.tools import build_default_registry
 from coding_agent.core.tools.bash import execute as execute_bash
 from coding_agent.core.tools.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
@@ -222,6 +222,16 @@ async def chat(
     temporary: bool = False,
     configure: Callable[[str | None, SessionStore], Config] | None = None,
 ) -> None:
+    with ExitStack() as cleanup:
+        await _chat(config, session_id=session_id, verbose_tools=verbose_tools,
+                    continue_recent=continue_recent, temporary=temporary, configure=configure, cleanup=cleanup)
+
+
+async def _chat(
+    config: Config, *, session_id: str | None, verbose_tools: bool,
+    continue_recent: bool, temporary: bool,
+    configure: Callable[[str | None, SessionStore], Config] | None, cleanup: ExitStack,
+) -> None:
     if temporary and (session_id is not None or continue_recent):
         raise ValueError("--temporary 需要新建临时会话。")
     store = MemorySessionStore(config.session_dir) if temporary else SessionStore(config.session_dir)
@@ -268,7 +278,8 @@ async def chat(
     share_preview: str | None = None
     status = ChatStatus(config)
     skills = SkillCache(config)
-    extension_runtime = ExtensionRuntime()
+    extension_runtime = WorkspaceExtensions()
+    extension_scope = project_root(Path(config.workspace).resolve())
 
     def current_model() -> str:
         return (store.selected_model(session_id) if session_id is not None else None) or config.model
@@ -350,33 +361,20 @@ async def chat(
         else:
             console.print(text, markup=False, highlight=False, emoji=False)
 
-    def refresh_extensions(*, report: bool = False) -> None:
-        """按当前绑定工作区重建扩展命令；旧运行时先清理，不叠加注册。"""
+    def refresh_extensions(*, reload: bool = False) -> None:
         nonlocal extension_runtime
-        extension_runtime.cleanup()
-        fresh = ExtensionRuntime()
-        workspace = bound_workspace()
-        try:
-            tools = build_default_registry(
-                workspace, bash_path=shell_path(),
-                bash_fallback_encoding=config.bash_fallback_encoding,
-                bash_options=config.bash_options, discovery_tools=config.discovery_tools,
-            )
-            diagnostics = load_project_extensions(
-                tools, config, workspace=workspace, runtime=fresh,
-                reserved_commands=COMMAND_NAMES, activate=False,
-            )
-        except (OSError, ValueError, RuntimeError) as exc:
-            feedback(f"扩展加载失败：{type(exc).__name__}，已跳过", error=True)
-            fresh = ExtensionRuntime()
-            diagnostics = ()
-        extension_runtime = fresh
-        if report:
-            for diagnostic in diagnostics:
-                feedback(format_extension_diagnostic(diagnostic))
+        root = project_root(Path(bound_workspace()).resolve())
+        extension_config = config if root == extension_scope else replace(config, trust_project_extensions=None)
+        extension_runtime, diagnostics = refresh_chat_extension(
+            extension_runtime, extension_config, root=root, reserved_commands=COMMAND_NAMES, reload=reload)
+        for diagnostic in diagnostics:
+            feedback(format_extension_diagnostic(diagnostic))
 
     def shutdown_extensions() -> None:
-        extension_runtime.cleanup()
+        for diagnostic in extension_runtime.cleanup():
+            feedback(format_extension_diagnostic(diagnostic))
+
+    cleanup.callback(shutdown_extensions)
 
     async def run_shell_shortcut(kind: str, command: str) -> None:
         """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
@@ -407,7 +405,7 @@ async def chat(
             return
         add_shell_entry(shell_context, command, result.content, ok=bool(result.ok))
         feedback(f"已加入下一次普通消息的模型上下文（当前 {len(shell_context)} 条）。")
-    refresh_extensions(report=True)
+    refresh_extensions(reload=True)
     console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+X Ctrl+E 外部编辑器 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
     console.print("空闲时 ! 命令进入下一次模型上下文，!! 只本地显示；/image 附加图片，/paste-image 读取 Windows 剪贴板。", markup=False)
@@ -432,7 +430,6 @@ async def chat(
             if inputs.steering or inputs.followups:
                 inputs.pending()
             commit_pending()
-            shutdown_extensions()
             return
         except KeyboardInterrupt:
             # 空闲时 Ctrl+C 清掉当前输入。
@@ -457,6 +454,8 @@ async def chat(
             shown_approval = None
         resume_current = False
         try:
+            if stripped != "/reload":
+                refresh_extensions()
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
                 if command not in COMMANDS:
@@ -479,16 +478,23 @@ async def chat(
                     if len(args) > 1:
                         raise ValueError("用法：/model [已配置名称]")
                     if not args:
-                        current = store.selected_model(session_id) if session_id else None
-                        console.print(f"当前模型：{current or config.model}；候选：{', '.join(dict.fromkeys((config.model, *config.fallback_models)))}", markup=False)
+                        current = current_model()
+                        feedback(f"当前模型：{current}")
+                        for name in config.model_catalog:
+                            selected = replace(config, model=name)
+                            image = "图片已启用" if selected.image_input_supported else "图片未启用"
+                            effort = selected.reasoning_effort or "沿用端点默认"
+                            feedback(f"{name} · {image} · 推理级别：{effort}")
                     elif session_id:
                         await switch_model(session_id, args[0], config, store=store)
                         status.model = args[0]
-                        console.print(f"已选择 {args[0]}；未请求模型。用 /resume 继续未完成轮次。", markup=False)
+                        feedback(f"已选择 {args[0]}。用 /resume 继续未完成轮次。")
                     else:
-                        if args[0] not in (config.model, *config.fallback_models):
-                            raise ValueError("模型未配置，请设置 AGENT_FALLBACK_MODELS。")
+                        if args[0] not in config.model_catalog:
+                            raise ValueError("模型未配置，请设置 AGENT_FALLBACK_MODELS 或用户设置 models。")
                         config = replace(config, model=args[0], fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
+                        status.model = config.model
+                        feedback(f"已选择 {args[0]}。")
                     continue
                 if command == "/prompts":
                     if args:
@@ -552,9 +558,8 @@ async def chat(
                         feedback(f"提示模板 {len(templates)} 个。")
                         for diagnostic in diagnostics:
                             feedback(diagnostic)
-                    # 扩展命令：先清理旧运行时，再按当前工作区重建，不叠加注册。
-                    refresh_extensions(report=True)
-                    console.print("重载在空闲时生效，只读磁盘，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
+                    refresh_extensions(reload=True)
+                    console.print("重载在空闲时生效，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
                     continue
                 if command == "/skills":
                     if len(args) > 1 or (args and args[0] != "refresh"):
@@ -605,7 +610,7 @@ async def chat(
                         continue
                     if not image_supported():
                         feedback(f"当前模型 {current_model()} 未确认支持图片输入；"
-                                 "请设置 AGENT_IMAGE_MODELS 或用 /model 切换后再附加。", error=True)
+                                 "请设置 AGENT_IMAGE_MODELS、用户模型的 imageInput，或用 /model 切换后再附加。", error=True)
                         continue
                     if len(pending_images) >= MAX_IMAGE_COUNT:
                         raise ValueError(f"一次最多附带 {MAX_IMAGE_COUNT} 张图片。")
@@ -687,7 +692,8 @@ async def chat(
                         raise ValueError("尚未提交任务，请先创建会话。")
                     focus = stripped.split(maxsplit=1)[1] if args else ""
                     console.print("正在压缩上下文，Ctrl+C 可中止。")
-                    state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store))
+                    state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store,
+                        extension_runtime=extension_runtime))
                     if state is None:
                         console.print("已中止压缩。")
                     elif state.summary_error:
@@ -730,7 +736,7 @@ async def chat(
                                  + "决定；仍须通过请求绑定与执行前校验。")
                         renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
                         state = await run_interruptibly(inputs.run(decide_approval(session_id, token, choice, config,
-                            store=store, on_event=renderer), prompt))
+                            store=store, on_event=renderer, extension_runtime=extension_runtime), prompt))
                         if state is None:
                             renderer.close()
                             feedback("审批操作已中止；请查看 /session，未决工具禁止重放。")
@@ -744,7 +750,6 @@ async def chat(
                             console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
                         if inputs.exit_requested:
                             commit_pending()
-                            shutdown_extensions()
                             return
                     continue
                 expected = 1 if command == "/open" else 0
@@ -762,7 +767,6 @@ async def chat(
                     raise ValueError(f"用法：{command}" + (" <会话 ID|last> [--summary]" if command == "/open" else ""))
                 if command == "/exit":
                     commit_pending()
-                    shutdown_extensions()
                     return
                 if command == "/help":
                     for name, description in COMMANDS.items():
@@ -795,16 +799,17 @@ async def chat(
                     info = await run_disk(store.branch_info, session_id)
                     if info["source"] and not (info["result"] and info["result"]["text"]):
                         console.print("正在生成分支摘要，Ctrl+C 可中止。")
-                        await run_interruptibly(summarize_branch(session_id, config, store=store))
+                        await run_interruptibly(summarize_branch(session_id, config, store=store,
+                            extension_runtime=extension_runtime))
                     render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/new":
                     clear_pending()
                     config = await config_for(None)
                     session_id = None
+                    refresh_extensions()
                     prompt = make_prompt()
                     bind_status()
                     attach_completions()
-                    refresh_extensions(report=True)
                     console.print("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
@@ -832,7 +837,8 @@ async def chat(
                         console.print("已定位历史节点；用户节点可编辑原文，其他安全节点请提交新的继续要求。不会恢复文件或重放工具。")
                     if with_summary:
                         console.print("正在生成源分支后续探索的摘要，Ctrl+C 可中止；新分支已保留。")
-                        await run_interruptibly(summarize_branch(session_id, config, store=store))
+                        await run_interruptibly(summarize_branch(session_id, config, store=store,
+                            extension_runtime=extension_runtime))
                         render_branch_info(await run_disk(store.branch_info, session_id))
                 elif command == "/open":
                     selected = args[0]
@@ -851,7 +857,10 @@ async def chat(
                             console.print("当前已在该分支。")
                             continue
                         console.print("正在生成离开分支摘要，Ctrl+C 可中止。")
-                        item = await run_interruptibly(summarize_branch(selected, selected_config, store=store, leaving=session_id))
+                        item = await run_interruptibly(summarize_branch(
+                            selected, selected_config, store=store, leaving=session_id,
+                            extension_runtime=extension_runtime,
+                        ))
                         if item is None or item["error"]:
                             reason = "已取消" if item is None else item["error"]
                             feedback(f"切换摘要未完成（{reason}），仍在原分支。可重试或不带 --summary 打开目标。", error=True)
@@ -859,11 +868,11 @@ async def chat(
                         console.print("已携带离开分支摘要。" if item["text"] else "无需要携带的新增历史。")
                     config = selected_config
                     session_id = selected
+                    refresh_extensions()
                     clear_pending()
                     prompt = make_prompt()
                     bind_status()
                     attach_completions()
-                    refresh_extensions(report=True)
                     console.print(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
@@ -909,18 +918,18 @@ async def chat(
                     if resume_current:
                         resume_current = False
                         turn = resume_task(session_id, config, store=store, on_event=observe,
-                                           has_steering=inputs.has_steering)
+                                           has_steering=inputs.has_steering, extension_runtime=extension_runtime)
                     elif session_id is None:
                         turn = run_task(payload, config, store=store, on_event=observe,
                                         has_steering=inputs.has_steering, workspace_references=True,
-                                        images=images)
+                                        images=images, extension_runtime=extension_runtime)
                     else:
                         options = {}
                         if queue is not None:
                             options = {"steering": steering, "on_user_saved": queue.popleft}
                         turn = submit_turn(session_id, payload, config, store=store, on_event=observe,
                                            has_steering=inputs.has_steering, workspace_references=True,
-                                           images=images, **options)
+                                           images=images, extension_runtime=extension_runtime, **options)
                     try:
                         state = await inputs.run(turn, prompt)
                     except FileReferenceError:
@@ -960,7 +969,6 @@ async def chat(
                     inputs.pending()
                 if inputs.exit_requested:
                     commit_pending()
-                    shutdown_extensions()
                     return
                 continue
             session_id = state.session_id

@@ -9,7 +9,7 @@ from openai import NOT_GIVEN, AsyncOpenAI, AsyncStream
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionChunk
 
-from .types import StreamEvent, Usage
+from .types import REASONING_EFFORTS, StreamEvent, Usage
 
 
 class _RawCompletionUsage(CompletionUsage):
@@ -53,6 +53,7 @@ async def stream_chat(
     base_url: str,
     model: str,
     max_tokens: int | None = None,
+    reasoning_effort: str | None = None,
 ) -> AsyncIterator[StreamEvent]:
     """输出单次响应事件，不读取应用配置。"""
     for name, value in (("api_key", api_key), ("base_url", base_url), ("model", model)):
@@ -62,6 +63,8 @@ async def stream_chat(
         type(max_tokens) is not int or max_tokens < 1
     ):
         raise ValueError("max_tokens 必须是正整数。")
+    if reasoning_effort is not None and reasoning_effort not in REASONING_EFFORTS:
+        raise ValueError("reasoning_effort 不受支持。")
 
     finish_reason: str | None = None
     usage: Usage | None = None
@@ -76,6 +79,7 @@ async def stream_chat(
             stream_options={"include_usage": True},
             tools=tools or None,
             max_tokens=max_tokens if max_tokens is not None else NOT_GIVEN,
+            extra_body={"reasoning_effort": reasoning_effort} if reasoning_effort is not None else None,
         ) as raw_response,
     ):
         response = await raw_response.parse(to=AsyncStream[_ChatCompletionChunk])

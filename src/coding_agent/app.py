@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 import asyncio
 from inspect import isawaitable
@@ -17,12 +18,13 @@ from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
+from agent_core.tools import ToolRegistry
 
 from .config import Config
 from .core.context import CompactPolicy, SummaryContext, summarize, should_compact, shorten_latest_tool_results, request_view
 from .core.export import redact
 from .core.disk import run_disk as _disk
-from .core.extensions import ExtensionRuntime, format_extension_diagnostic, load_project_extensions
+from .core.extensions import ExtensionDiagnostic, WorkspaceExtensions, format_extension_diagnostic, load_workspace_extensions
 from .core.builtin_commands import COMMAND_NAMES
 from .core.prompt import build_system_prompt
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
@@ -41,35 +43,60 @@ def session_config(config: Config, store: SessionStore, session_id: str) -> Conf
     model = store.selected_model(session_id)
     if model is None:
         return config
-    if model not in (config.model, *config.fallback_models):
-        raise ValueError("会话所选模型不在当前配置中，请配置 AGENT_FALLBACK_MODELS 或用 /model 重新选择。")
+    if model not in config.model_catalog:
+        raise ValueError("会话所选模型不在当前配置中，请配置 AGENT_FALLBACK_MODELS 或用户设置 models，再用 /model 重新选择。")
     return replace(config, model=model)
 
 
 async def switch_model(session_id: str, model: str, config: Config, *, store: SessionStore | None = None) -> None:
-    if model not in (config.model, *config.fallback_models):
-        raise ValueError("模型未配置；请先设置 AGENT_FALLBACK_MODELS（同一端点和凭据）。")
+    if model not in config.model_catalog:
+        raise ValueError("模型未配置；请设置 AGENT_FALLBACK_MODELS 或用户设置 models（共用端点和凭据）。")
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
         await _disk(store.select_model, session_id, model)
+
+
+@dataclass(frozen=True)
+class _TurnTools:
+    registry: ToolRegistry
+    extensions: WorkspaceExtensions
+    diagnostics: tuple[ExtensionDiagnostic, ...]
+
+
+def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions | None) -> _TurnTools:
+    tools = build_default_registry(
+        config.workspace,
+        bash_path=_shell_path(config),
+        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options,
+        discovery_tools=config.discovery_tools,
+        skill_catalog=catalog,
+    )
+    if extensions is None:
+        extensions, diagnostics = load_workspace_extensions(tools, config, reserved_commands=COMMAND_NAMES, activate=True)
+    else:
+        diagnostics = extensions.add_tools(tools)
+    return _TurnTools(tools, extensions, diagnostics)
+
+
+def _configured_stream(config: Config):
+    level = config.reasoning_effort
+    effort = {"reasoning_effort": level} if level is not None else {}
+    return partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
+                   model=config.model, max_tokens=config.max_output_tokens, **effort)
 
 
 async def _execute(
     task: str, config: Config, store: SessionStore, initial: AgentState, *,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     skill_catalog=None, recover_context: bool = False,
+    extension_runtime: WorkspaceExtensions | None = None,
+    prepared_tools: _TurnTools | None = None,
 ) -> AgentState:
     config = await _disk(session_config, config, store, initial.session_id)
     require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
     if skill_catalog is None:
         skill_catalog = await _disk(discover_skills, config)
-    raw_stream = partial(
-        stream_chat,
-        api_key=config.api_key,
-        base_url=config.base_url,
-        model=config.model,
-        max_tokens=config.max_output_tokens,
-    )
+    raw_stream = _configured_stream(config)
 
     stream = partial(measured_stream, raw_stream, store=store, session_id=initial.session_id, config=config, purpose="summary")
 
@@ -80,16 +107,8 @@ async def _execute(
     )
     context.restore(initial)
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
-    tools = build_default_registry(
-        config.workspace,
-        bash_path=_shell_path(config),
-        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options,
-        discovery_tools=config.discovery_tools,
-        skill_catalog=skill_catalog,
-    )
-    extensions = ExtensionRuntime()
-    extension_diagnostics = load_project_extensions(
-        tools, config, runtime=extensions, reserved_commands=COMMAND_NAMES)
+    active_tools = prepared_tools or _prepare_turn_tools(config, skill_catalog, extension_runtime)
+    tools, extensions, extension_diagnostics = active_tools.registry, active_tools.extensions, active_tools.diagnostics
     rule_files: tuple[str, ...] = ()
     recovered_results: dict[int, dict] = {}
     input_estimate = 0
@@ -199,7 +218,8 @@ async def _execute(
             **options,
         )
     finally:
-        extensions.cleanup()
+        if extension_runtime is None and prepared_tools is None:
+            extensions.cleanup()
     context.flush(state)
     return state
 
@@ -234,7 +254,7 @@ async def approval_details(session_id: str, config: Config | ApprovalConfig, *, 
 
 async def decide_approval(
     session_id: str, token: str, choice: str, config: Config | ApprovalConfig, *, store: SessionStore | None = None,
-    on_event: EventHook | None = None,
+    on_event: EventHook | None = None, extension_runtime: WorkspaceExtensions | None = None,
 ) -> AgentState:
     """只由显式用户入口调用；不放宽普通 resume，也不恢复未决工具。"""
     if choice != "cancel" and isinstance(config, ApprovalConfig):
@@ -290,13 +310,15 @@ async def decide_approval(
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         return await _execute(task, replace(config, workspace=request["workspace"],
-                              max_steps=request["max_steps"] or config.max_steps), store, initial, on_event=on_event)
+                              max_steps=request["max_steps"] or config.max_steps), store, initial,
+                              on_event=on_event, extension_runtime=extension_runtime)
 
 
 async def run_task(
     task: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     workspace_references: bool = False, images: list[ImageAttachment] | None = None,
+    extension_runtime: WorkspaceExtensions | None = None,
 ) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
@@ -304,33 +326,41 @@ async def run_task(
         raise ValueError("工作区不存在或不是目录。")
     config = replace(config, workspace=str(workspace))
     catalog = await _disk(discover_skills, config)
-    task, workspace_files = await _expand_user_input(task, config, catalog, workspace_references=workspace_references)
-    store = store or SessionStore(config.session_dir)
-    metadata = {"workspace_files": True} if workspace_files else {}
-    image_records = [item.to_record() for item in images] if images else None
-    if image_records and not config.image_input_supported:
-        raise ImageCapabilityError(
-            f"当前模型 {config.model} 未确认支持图片输入；"
-            "请设置 AGENT_IMAGE_MODELS 或改用支持图片的模型。"
-        )
-    session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
-    with store.claim(session_id):
-        initial = await _disk(store.load, session_id)
-        options = {"has_steering": has_steering} if has_steering is not None else {}
-        return await _execute(task, replace(config, workspace=str(workspace)), store, initial,
-                              on_event=on_event, skill_catalog=catalog, **options)
+    async with _expand_user_input(task, config, catalog, workspace_references=workspace_references,
+                                  extension_runtime=extension_runtime) as (task, workspace_files, prepared_tools):
+        store = store or SessionStore(config.session_dir)
+        metadata = {"workspace_files": True} if workspace_files else {}
+        image_records = [item.to_record() for item in images] if images else None
+        if image_records and not config.image_input_supported:
+            raise ImageCapabilityError(
+                f"当前模型 {config.model} 未确认支持图片输入；"
+                "请设置 AGENT_IMAGE_MODELS、用户模型的 imageInput，或改用支持图片的模型。"
+            )
+        session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
+        with store.claim(session_id):
+            initial = await _disk(store.load, session_id)
+            options = {"has_steering": has_steering} if has_steering is not None else {}
+            if prepared_tools is not None:
+                options["prepared_tools"] = prepared_tools
+            return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
+                                  extension_runtime=extension_runtime, **options)
 
 
-async def _expand_user_input(raw, config, catalog, history=(), *, workspace_references=False, branch_info=None):
+@asynccontextmanager
+async def _expand_user_input(raw, config, catalog, history=(), *, workspace_references=False, branch_info=None,
+                             extension_runtime: WorkspaceExtensions | None = None):
+    """展开输入，并在预检与执行之间保留同一次激活得到的工具表。"""
     template = raw.strip().startswith(PROMPT_PREFIX)
     expanded = await (_disk(expand_prompt_input, raw, config) if template else _disk(expand_skill_input, raw, catalog))
     with_files = (await _disk(attach_workspace_files, raw, expanded, config.workspace)
                   if workspace_references and not template else expanded)
     workspace_files = with_files != expanded
-    if template or with_files != raw:
-        tools = build_default_registry(config.workspace, bash_path=_shell_path(config),
-            bash_options=config.bash_options, discovery_tools=config.discovery_tools, skill_catalog=catalog)
-        load_project_extensions(tools, config, reserved_commands=COMMAND_NAMES)
+    if not template and with_files == raw:
+        yield with_files, workspace_files, None
+        return
+    prepared = _prepare_turn_tools(config, catalog, extension_runtime)
+    tools = prepared.registry
+    try:
         system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
                                _shell_path(config), config.input_token_budget, catalog)
         first = next((m for m in history if m["role"] == "user"), None)
@@ -344,13 +374,16 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
             if template:
                 raise ValueError("提示模板展开超过输入预算；原始输入未提交，请缩短模板或增加预算。")
             raise ValueError("技能展开及目录超过输入预算；原始输入未提交，请缩小技能或增加预算。")
-    return with_files, workspace_files
+        yield with_files, workspace_files, prepared
+    finally:
+        if extension_runtime is None:
+            prepared.extensions.cleanup()
 
 
 async def resume_task(
     session_id: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
-    recover_context: bool = False,
+    recover_context: bool = False, extension_runtime: WorkspaceExtensions | None = None,
 ) -> AgentState:
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -372,7 +405,8 @@ async def resume_task(
                 config = replace(config, max_steps=request["max_steps"])
         options = {"has_steering": has_steering} if has_steering is not None else {}
         return await _execute(task, replace(config, workspace=workspace), store, initial,
-                              on_event=on_event, recover_context=recover_context, **options)
+                              on_event=on_event, recover_context=recover_context,
+                              extension_runtime=extension_runtime, **options)
 
 
 async def submit_turn(
@@ -380,6 +414,7 @@ async def submit_turn(
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     steering: bool = False, on_user_saved: Callable[[], None] | None = None,
     workspace_references: bool = False, images: list[ImageAttachment] | None = None,
+    extension_runtime: WorkspaceExtensions | None = None,
 ) -> AgentState:
     """保存正常追问或待编辑分支的原文修改后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -392,48 +427,52 @@ async def submit_turn(
         catalog = await _disk(discover_skills, config)
         draft = await _disk(store.draft_prompt, session_id) is not None
         history = initial.messages[:-1] if draft else initial.messages
-        prompt, workspace_files = await _expand_user_input(
+        async with _expand_user_input(
             prompt, config, catalog, history, workspace_references=workspace_references,
-            branch_info=partial(store.branch_info, session_id),
-        )
-        metadata = {"workspace_files": True} if workspace_files else {}
-        image_records = [item.to_record() for item in images] if images else None
-        if image_records:
-            metadata["images"] = image_records
-        if draft:
-            if steering or not isinstance(prompt, str) or not prompt.strip():
-                raise ValueError("分支原文需要非空的普通提交。")
+            branch_info=partial(store.branch_info, session_id), extension_runtime=extension_runtime,
+        ) as (prompt, workspace_files, prepared_tools):
+            metadata = {"workspace_files": True} if workspace_files else {}
+            image_records = [item.to_record() for item in images] if images else None
             if image_records:
-                raise ValueError("分支原文待编辑时暂不支持附带图片；请先提交原文或清空待发送图片。")
-            initial = replace(initial, messages=[*history, {"role": "user", "content": prompt, **metadata}])
-        else:
-            navigation = await _disk(store.navigation_pending, session_id)
-            initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
-            initial.messages[-1].update(metadata)
-        # 在写入新轮之前复查实际请求模型；无能力时不落盘、不消费待处理输入。
-        effective = await _disk(session_config, config, store, session_id)
-        require_image_support(initial.messages, model=effective.model,
-                              supported=effective.image_input_supported)
-        try:
+                metadata["images"] = image_records
             if draft:
-                await _disk(store.submit_draft, session_id, prompt, **metadata)
+                if steering or not isinstance(prompt, str) or not prompt.strip():
+                    raise ValueError("分支原文需要非空的普通提交。")
+                if image_records:
+                    raise ValueError("分支原文待编辑时暂不支持附带图片；请先提交原文或清空待发送图片。")
+                initial = replace(initial, messages=[*history, {"role": "user", "content": prompt, **metadata}])
             else:
-                await _disk(store.append_step, session_id, initial)
-        except BaseException:
-            # 取消或刷盘错误发生时，新消息也可能已完整落盘。
+                navigation = await _disk(store.navigation_pending, session_id)
+                initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
+                initial.messages[-1].update(metadata)
+            # 在写入新轮之前复查实际请求模型；无能力时不落盘、不消费待处理输入。
+            effective = await _disk(session_config, config, store, session_id)
+            require_image_support(initial.messages, model=effective.model,
+                                  supported=effective.image_input_supported)
             try:
-                saved = await _disk(store.load, session_id)
-            except (OSError, ValueError, RuntimeError):
-                saved = None
-            if saved == initial and on_user_saved is not None:
+                if draft:
+                    await _disk(store.submit_draft, session_id, prompt, **metadata)
+                else:
+                    await _disk(store.append_step, session_id, initial)
+            except BaseException:
+                # 取消或刷盘错误发生时，新消息也可能已完整落盘。
+                try:
+                    saved = await _disk(store.load, session_id)
+                except (OSError, ValueError, RuntimeError):
+                    saved = None
+                if saved == initial and on_user_saved is not None:
+                    on_user_saved()
+                raise
+            if on_user_saved is not None:
                 on_user_saved()
-            raise
-        if on_user_saved is not None:
-            on_user_saved()
-        task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"has_steering": has_steering} if has_steering is not None else {}
-        return await _execute(task, replace(config, workspace=workspace), store, initial,
-                              on_event=on_event, skill_catalog=catalog, **options)
+            task = next(m["content"] for m in initial.messages if m["role"] == "user")
+            options = {"has_steering": has_steering} if has_steering is not None else {}
+            if prepared_tools is not None:
+                options["prepared_tools"] = prepared_tools
+            elif extension_runtime is not None:
+                options["extension_runtime"] = extension_runtime
+            return await _execute(task, replace(config, workspace=workspace), store, initial,
+                                  on_event=on_event, skill_catalog=catalog, **options)
 
 
 class CompactSummaryBudgetError(ValueError):
@@ -442,6 +481,7 @@ class CompactSummaryBudgetError(ValueError):
 
 async def compact_session(
     session_id: str, config: Config, *, focus: str = "", store: SessionStore | None = None,
+    extension_runtime: WorkspaceExtensions | None = None,
 ) -> AgentState:
     """在会话锁内生成并保存摘要，沿用原始历史和停止原因。"""
     if not isinstance(focus, str) or len(focus) > 4000:
@@ -463,11 +503,13 @@ async def compact_session(
             workspace, bash_path=_shell_path(config),
             bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
         )
-        load_project_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
+        if extension_runtime is None:
+            load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
+        else:
+            extension_runtime.add_tools(tools)
         context = SummaryContext(
             CompactPolicy(input_token_budget=config.input_token_budget),
-            partial(measured_stream, partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
-                    model=config.model, max_tokens=config.max_output_tokens), store=store, session_id=session_id,
+            partial(measured_stream, _configured_stream(config), store=store, session_id=session_id,
                     config=config, purpose="summary"),
         )
         context.restore(state)
@@ -487,6 +529,7 @@ async def compact_session(
 
 async def summarize_branch(
     session_id: str, config: Config, *, store: SessionStore | None = None, leaving: str | None = None,
+    extension_runtime: WorkspaceExtensions | None = None,
 ) -> dict:
     """为分叉或显式切换的目标保存摘要，不驱动主循环或消费原文。"""
     store = store or SessionStore(config.session_dir)
@@ -507,7 +550,7 @@ async def summarize_branch(
             existing = next((item for item in info["summaries"] if item["source"] == plan), None)
             if existing is not None:
                 return existing
-        item = {"source": plan, "text": "", "error": "", "model": config.model,
+        item = {"source": plan, "text": "", "error": "", "model": redact(config.model, (config.api_key,)),
                 "tokens_in": 0, "tokens_out": 0, "usage_known": False}
 
         def usage_reported(usage):
@@ -520,16 +563,18 @@ async def summarize_branch(
             if not source:
                 item.update(error="no_new_history", usage_known=True)
             else:
-                result = await summarize(source, policy, stream=partial(measured_stream, partial(
-                    stream_chat, api_key=config.api_key, base_url=config.base_url, model=config.model,
-                    max_tokens=config.max_output_tokens), store=store, session_id=session_id, config=config,
+                result = await summarize(source, policy, stream=partial(
+                    measured_stream, _configured_stream(config), store=store, session_id=session_id, config=config,
                     purpose="branch_summary"), on_usage=usage_reported)
                 item.update(text=result.text, error=result.error)
                 if result.text:
                     workspace = await _disk(store.workspace, session_id)
                     tools = build_default_registry(workspace, bash_path=_shell_path(config),
                         bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
-                    load_project_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
+                    if extension_runtime is None:
+                        load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
+                    else:
+                        extension_runtime.add_tools(tools)
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
                     context.branch_summaries = (

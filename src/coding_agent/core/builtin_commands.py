@@ -13,7 +13,7 @@ COMMANDS = {
     "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
     "/image": "附加图片：/image <路径>；/image 查看待发送；/image clear 清空",
     "/paste-image": "从 Windows 剪贴板附加图片（仅 Windows）",
-    "/reload": "重载 UI 设置、技能与提示模板（空闲时生效，不请求模型）",
+    "/reload": "重载 UI 设置、技能、提示模板与受信扩展（空闲时生效，不请求模型）",
     "/name": "命名当前会话：/name <名称>",
     "/fork": "创建分支：/fork [轮次]、/fork --message N 或 /fork --node N，可加 --summary",
     "/branch-summary": "查看已有分支摘要；尚未成功时生成或重试（需要模型）",

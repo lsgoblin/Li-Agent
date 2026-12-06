@@ -28,13 +28,25 @@ from .rpc import run_rpc
 from .rpc_tcp import run_rpc_tcp
 
 app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
-packages_app = typer.Typer(add_completion=False, help="管理 Python 分发静态资源包（skills/prompts）")
+packages_app = typer.Typer(add_completion=False, help="管理本地 wheel 资源包与可执行扩展包")
 app.add_typer(packages_app, name="packages")
 
 
 @app.callback()
 def commands() -> None:
     """执行编程任务。"""
+
+
+@app.command("credentials")
+def credentials_command() -> None:
+    """离线查看 API 凭据来源、作用域和本地配置状态。"""
+    try:
+        source, status = StartupEnv().api_key_status()
+    except (OSError, ValueError):
+        typer.echo("无法读取启动目录的 .env，凭据状态未知。", err=True)
+        raise typer.Exit(code=2) from None
+    typer.echo(f"AGENT_API_KEY source={source} local_status={status} endpoint_status=unknown")
+    typer.echo("作用域为当前启动进程选用的模型端点，同端点下的已配置模型共用该凭据。")
 
 
 def _run_input(task: str | None, task_file: Path | None, stdin: bool) -> str:
@@ -94,7 +106,7 @@ def run_command(
     try:
         task = _run_input(task, task_file, stdin)
     except (ValueError, OSError) as exc:
-        typer.echo(str(exc), err=True)
+        render_error(exc, stderr=True)
         raise typer.Exit(code=2) from exc
 
     renderer = None
@@ -107,8 +119,9 @@ def run_command(
         if image:
             if not config.image_input_supported:
                 typer.echo(
-                    f"当前模型 {config.model} 未确认支持图片输入；"
-                    "请设置 AGENT_IMAGE_MODELS 或改用支持图片的模型。", err=True)
+                    redact(f"当前模型 {config.model} 未确认支持图片输入；"
+                           "请设置 AGENT_IMAGE_MODELS、用户模型的 imageInput，或改用支持图片的模型。",
+                           (config.api_key, *Config.export_secrets_from_env())), err=True)
                 raise typer.Exit(code=2)
             attachments = load_images(image)
         events = JsonEvents(config.api_key) if json_events else None
@@ -650,11 +663,12 @@ def packages_install(
     wheel: str = typer.Argument(..., help="本地 .whl 安装包路径"),
     scope: str = typer.Option("user", "--scope", help="user 或 project"),
     workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+    executable: bool = typer.Option(False, "--executable", help="同时提取扩展入口，安装时不运行"),
 ) -> None:
-    """安装或升级静态资源包；不导入、不执行分发包代码。"""
+    """安装或升级本地 wheel。"""
     from coding_agent.core.packages import PackageError, install
     try:
-        info = install(wheel, scope=scope, workspace=workspace)
+        info = install(wheel, scope=scope, workspace=workspace, executable=executable)
     except (PackageError, OSError, ValueError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
@@ -667,15 +681,32 @@ def packages_update(
     wheel: str = typer.Argument(..., help="本地 .whl 安装包路径"),
     scope: str = typer.Option("user", "--scope", help="user 或 project"),
     workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+    executable: bool = typer.Option(False, "--executable", help="同时提取新版扩展入口"),
 ) -> None:
     """安装新版本；失败时保留原版本。"""
     from coding_agent.core.packages import PackageError, update
     try:
-        info = update(name, wheel, scope=scope, workspace=workspace)
+        info = update(name, wheel, scope=scope, workspace=workspace, executable=executable)
     except (PackageError, OSError, ValueError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
     console.print(f"已更新 {info.name} 到 {info.active}（{info.scope}）", markup=False)
+
+
+@packages_app.command("enable")
+def packages_enable(
+    name: str = typer.Argument(..., help="已安装的可执行包名"),
+    scope: str = typer.Option("user", "--scope", help="user 或 project"),
+    workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
+) -> None:
+    """选择启用包的扩展入口，加载仍需项目扩展授权。"""
+    from coding_agent.core.packages import enable
+    try:
+        info = enable(name, scope=scope, workspace=workspace)
+    except (OSError, ValueError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    console.print(f"已启用 {info.name} {info.active}（{info.scope}）；项目必须另获扩展授权。", markup=False)
 
 
 @packages_app.command("pin")
@@ -714,7 +745,10 @@ def packages_list(
         current = info.version(info.active)
         source = current.source if current is not None else "?"
         missing = "" if current is not None and current.present else "（目录缺失）"
-        console.print(f"{info.name} {info.active} {info.scope} {source}{missing}",
+        executable = ""
+        if current is not None and current.executable:
+            executable = "（可执行，已启用）" if info.enabled else "（可执行，未启用）"
+        console.print(f"{info.name} {info.active} {info.scope} {source}{missing}{executable}",
                       markup=False, highlight=False, soft_wrap=True)
         if len(info.versions) > 1:
             console.print(f"  已安装版本：{'、'.join(item.version for item in info.versions)}",

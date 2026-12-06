@@ -3,6 +3,7 @@
 import asyncio
 import json
 import signal
+from dataclasses import replace
 
 import pytest
 
@@ -12,6 +13,7 @@ from coding_agent.cli import chat as cli
 from coding_agent.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
+from test_extension_runtime import SOURCE, write_extension
 from test_message_fork import history
 
 
@@ -37,7 +39,8 @@ def scripted_prompt(monkeypatch, commands):
 
     class Input:
         async def prompt_async(self, default=""):
-            return next(commands)
+            command = next(commands)
+            return command() if callable(command) else command
 
     monkeypatch.setattr(cli, "new_prompt", Input)
 
@@ -89,6 +92,54 @@ async def test_switch_both_ways_uses_only_active_history_and_needed_summary(bran
     imported = store.import_session(store.export(b, tmp_path / "switch.jsonl"))
     assert store.branch_info(imported)["summaries"] == reopened.branch_info(b)["summaries"]
     assert reopened.branch_info(b)["summaries"][0]["source"]["session_id"] == a
+
+
+@pytest.mark.parametrize("target", ["id", "last"])
+async def test_switch_summary_budget_uses_retained_extension(branches, monkeypatch, tmp_path, capsys, target):
+    config, store = branches
+    config = replace(config, trust_project_extensions=True)
+    a, _, _ = history(store, tmp_path)
+    b = store.fork(a, turn=1)
+    followup(store, b, "target question", "target answer")
+    assert store.summaries(tmp_path)[0]["session_id"] == b
+    log = tmp_path / "extension.log"
+    entry = write_extension(tmp_path, log)
+    candidate = (SOURCE % str(log)).replace('"extension_echo"', '"candidate_echo"').replace(
+        'note("activate")', 'raise RuntimeError("synthetic activation failure")',
+    )
+
+    def reload_failed_candidate():
+        entry.write_text(candidate, encoding="utf-8")
+        return "/reload"
+
+    budgets, main_tools = [], []
+    call_context = app.SummaryContext.__call__
+
+    async def observe_budget(context, messages, tools):
+        if any(item["text"] == "carry source" for item in context.branch_summaries):
+            budgets.append(tools)
+        return await call_context(context, messages, tools)
+
+    async def stream(messages, tools, **options):
+        if tools:
+            main_tools.append(tools)
+            assert "carry source" in json.dumps(messages)
+        yield StreamEvent("text_delta", text="reply" if tools else "carry source")
+        yield StreamEvent("done", finish_reason="stop")
+
+    monkeypatch.setattr(app.SummaryContext, "__call__", observe_budget)
+    monkeypatch.setattr(app, "stream_chat", stream)
+    scripted_prompt(monkeypatch, [reload_failed_candidate, f"/open {b if target == 'id' else 'last'} --summary",
+                                  "land on target", "/exit"])
+    await cli.chat(config, session_id=a)
+
+    assert "保留上一份可用实例" in capsys.readouterr().out
+    assert len(main_tools) == 1
+    assert budgets == [main_tools[0], main_tools[0]]
+    names = {schema["function"]["name"] for schema in main_tools[0]}
+    assert "extension_echo" in names and "candidate_echo" not in names
+    assert store.load(b).messages[-2]["content"] == "land on target"
+    assert store.branch_info(b)["summaries"][0]["source"]["session_id"] == a
 
 
 @pytest.mark.parametrize("outcome", ["model_length", "cancelled", "summary_context_overflow"])

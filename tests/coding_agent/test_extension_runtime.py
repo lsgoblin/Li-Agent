@@ -2,21 +2,34 @@
 
 import asyncio
 import json
+import os
+import sys
 import threading
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
+from prompt_toolkit import PromptSession
+from prompt_toolkit.application import create_app_session
 from prompt_toolkit.document import Document
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
+from typer.testing import CliRunner
 
+from agent_ai.types import StreamEvent
 from agent_core.events import RunEvent
+from agent_core.state import AgentState
 from coding_agent import app as runtime
 from coding_agent.cli import chat as chat_cli
+from coding_agent.cli import main as cli
 from coding_agent.config import Config
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.extensions import (
     ExtensionCommandContext, ExtensionRuntime, load_project_extensions,
 )
 from coding_agent.core.session import SessionStore
+from coding_agent.core.skill_settings import remember_project_trust
 from coding_agent.core.tools import build_default_registry
 
 SOURCE = '''
@@ -315,6 +328,257 @@ def test_chat_dispatches_and_completes_extension_command(monkeypatch, tmp_path, 
     completer = chat_cli.CommandCompleter(commands=lambda: extension_runtime.commands)
     names = [item.text for item in completer.get_completions(Document("/hel"), None)]
     assert "/hello" in names and "/help" in names
+
+
+def test_chat_reload_swaps_one_instance_and_rolls_back_failures(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    workspace = tmp_path / "project"
+    log = tmp_path / "extension.log"
+
+    def version(label):
+        return (SOURCE % str(log)).replace('note("activate")', f'note("activate-{label}")').replace(
+            'note("cleanup")', f'note("cleanup-{label}")').replace('"cmd:"', f'"cmd-{label}:"').replace(
+            '"hook1:"', f'"hook-{label}:"').replace('"extension_echo"', f'"extension_{label}"').replace(
+            '"扩展变换标记"', f'"transform-{label}"')
+
+    entry = write_extension(workspace, log, version("v1"))
+    metadata = entry.stat()
+    requests = []
+
+    async def stream(messages, schemas, **kwargs):
+        requests.append((messages, schemas))
+        yield StreamEvent(kind="text_delta", text="local")
+        yield StreamEvent(kind="done", finish_reason="stop")
+
+    def revise(source):
+        entry.write_text(source, encoding="utf-8")
+        return "/reload"
+
+    def next_version():
+        revise(version("v2"))
+        os.utime(entry, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+        assert entry.stat().st_size == metadata.st_size
+        return "/reload"
+
+    failed_activation = version("v3").replace('note("activate-v3")',
+        'note("activate-v3")\n    raise RuntimeError("private detail")')
+    bad_register = version("v3") + '\n    raise ValueError("private detail")\n'
+    messages = iter([
+        "/hello before", "/reload", lambda: revise("def register(:\n"), "/hello syntax", "old run",
+        lambda: revise(bad_register), "/hello register", lambda: revise(failed_activation),
+        "/hello activate", next_version, "/reload", "/hello after", "new run", "/exit",
+    ])
+
+    class Prompt:
+        async def prompt_async(self, **kwargs):
+            item = next(messages)
+            return item() if callable(item) else item
+
+    modules_before = set(sys.modules)
+    monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
+    monkeypatch.setattr(runtime, "stream_chat", stream)
+    config = config_for(workspace, session_dir=str(tmp_path / "sessions"),
+                        trust_project_extensions=True, use_summary=False)
+    asyncio.run(chat_cli.chat(config))
+
+    output = capsys.readouterr().out
+    for message in ("cmd-v1:before", "cmd-v1:syntax", "cmd-v1:register", "cmd-v1:activate", "cmd-v2:after"):
+        assert message in output
+    assert output.count("项目扩展无变化") == 2
+    assert output.count("保留上一份可用实例") == 3
+    assert "SyntaxError" in output and "private detail" not in output
+    assert len(requests) == 2
+    for version_name, (messages, schemas) in zip(("v1", "v2"), requests):
+        assert {schema["function"]["name"] for schema in schemas if schema["function"]["name"].startswith("extension_")} == {
+            f"extension_{version_name}"}
+        assert any(message.get("content") == f"transform-{version_name}" for message in messages)
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert [line for line in lines if line.startswith(("activate", "cleanup"))] == [
+        "activate-v1", "activate-v3", "cleanup-v3", "activate-v2", "cleanup-v1", "cleanup-v2"]
+    assert [line for line in lines if line.startswith("hook-v")] == ["hook-v1:run_start", "hook-v2:run_start"]
+    assert not any(name.startswith("_coding_agent_project_extension_") for name in set(sys.modules) - modules_before)
+
+
+def test_chat_reload_respects_revocation_and_workspace_switch(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    a, b = tmp_path / "a", tmp_path / "b"
+    a_log, b_log = tmp_path / "a.log", tmp_path / "b.log"
+    write_extension(a, a_log)
+    write_extension(b, b_log, (SOURCE % str(b_log)).replace('"cmd:"', '"other:"'))
+    config = config_for(a, session_dir=str(tmp_path / "sessions"))
+    store = SessionStore(config.session_dir)
+    b_id = store.new_session("other", workspace=b)
+    store.append_step(b_id, AgentState(session_id=b_id, step=1, finished=True, stop_reason="done",
+        messages=[{"role": "user", "content": "other"}, {"role": "assistant", "content": "done"}]))
+    remember_project_trust(a, True, extensions=True)
+
+    def trust(workspace, allow, command):
+        remember_project_trust(workspace, allow, extensions=True)
+        return command
+
+    messages = iter([
+        "/hello initial", lambda: trust(a, False, "/reload"), "/hello revoked",
+        lambda: trust(a, True, "/reload"), "/hello restored", f"/open {b_id}", "/hello untrusted",
+        lambda: trust(b, True, "/reload"), "/hello switched",
+        lambda: trust(b, False, "/hello revoked-without-reload"), "/new", "/hello returned", "/exit",
+    ])
+
+    class Prompt:
+        async def prompt_async(self, **kwargs):
+            item = next(messages)
+            return item() if callable(item) else item
+
+    monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
+    asyncio.run(chat_cli.chat(config))
+
+    output = capsys.readouterr().out
+    assert "cmd:initial" in output and "cmd:restored" in output and "cmd:returned" in output
+    assert "other:switched" in output and output.count("未知命令") == 3
+    assert a_log.read_text(encoding="utf-8").splitlines() == [
+        "activate", "command:initial", "cleanup", "activate", "command:restored", "cleanup",
+        "activate", "command:returned", "cleanup"]
+    assert b_log.read_text(encoding="utf-8").splitlines() == ["activate", "command:switched", "cleanup"]
+
+    # A's startup grant is still scoped to A when B has no grant.
+    messages = iter([f"/open {b_id}", "/reload", "/hello wrong-project", "/exit"])
+    asyncio.run(chat_cli.chat(config_for(a, session_dir=config.session_dir, trust_project_extensions=True)))
+    assert a_log.read_text(encoding="utf-8").splitlines()[-2:] == ["activate", "cleanup"]
+    assert b_log.read_text(encoding="utf-8").splitlines() == ["activate", "command:switched", "cleanup"]
+
+
+def invoke_chat_cli(monkeypatch, workspace, session_dir, messages):
+    commands = iter(messages)
+
+    class Prompt:
+        async def prompt_async(self, **kwargs):
+            item = next(commands)
+            return item() if callable(item) else item
+
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
+    monkeypatch.setenv("AGENT_API_KEY", "unused")
+    monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
+    monkeypatch.setenv("AGENT_MODEL", "test-model")
+    return CliRunner().invoke(cli.app, ["chat", "-w", str(workspace), "--sessions-dir", str(session_dir)])
+
+
+def deny_extension_metadata(monkeypatch, blocked):
+    original_stat = Path.stat
+
+    def guarded_stat(path, *args, **kwargs):
+        if path in blocked:
+            raise PermissionError("private detail")
+        return original_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", guarded_stat)
+
+
+def test_chat_cli_starts_when_extension_metadata_is_inaccessible(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    workspace = tmp_path / "project"
+    log = tmp_path / "extension.log"
+    entry = write_extension(workspace, log)
+    remember_project_trust(workspace, True, extensions=True)
+    deny_extension_metadata(monkeypatch, {entry})
+
+    result = invoke_chat_cli(monkeypatch, workspace, tmp_path / "sessions", ["/help", "/hello", "/exit"])
+
+    assert result.exit_code == 0, result.output
+    assert "无法读取扩展入口元数据" in result.output and "未知命令" in result.output
+    assert "/reload" in result.output and "private detail" not in result.output
+    assert not log.exists()
+
+
+def test_chat_cli_reload_metadata_failure_preserves_only_authorized_same_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    a, b = tmp_path / "a", tmp_path / "b"
+    a_log, b_log = tmp_path / "a.log", tmp_path / "b.log"
+    entry = write_extension(a, a_log)
+    other_entry = write_extension(b, b_log)
+    for workspace in (a, b):
+        remember_project_trust(workspace, True, extensions=True)
+    session_dir = tmp_path / "sessions"
+    store = SessionStore(session_dir)
+    b_id = store.new_session("other", workspace=b)
+    store.append_step(b_id, AgentState(session_id=b_id, step=1, finished=True, stop_reason="done",
+        messages=[{"role": "user", "content": "other"}, {"role": "assistant", "content": "done"}]))
+    blocked = {other_entry}
+    deny_extension_metadata(monkeypatch, blocked)
+
+    def fail():
+        blocked.add(entry)
+        return "/reload"
+
+    def trust_a(allowed):
+        remember_project_trust(a, allowed, extensions=True)
+        return "/reload"
+
+    def recover():
+        blocked.remove(entry)
+        return "/reload"
+
+    def remove():
+        entry.unlink()
+        blocked.add(entry.parent)
+        return "/reload"
+
+    result = invoke_chat_cli(monkeypatch, a, session_dir, [
+        fail, "/hello retained", lambda: trust_a(False), "/hello revoked",
+        lambda: trust_a(True), "/hello still-unavailable",
+        recover, "/hello recovered", f"/open {b_id}", "/hello wrong-root",
+        "/new", remove, "/hello deleted", "/exit",
+    ])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.count("保留上一份可用实例") == 1
+    assert result.output.count("未知命令") == 4
+    assert "扩展入口缺失" in result.output and "private detail" not in result.output
+    assert a_log.read_text(encoding="utf-8").splitlines() == [
+        "activate", "command:retained", "cleanup", "activate", "command:recovered", "cleanup", "activate", "cleanup"]
+    assert not b_log.exists()
+
+
+async def test_chat_defers_hot_reload_during_a_running_turn(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.cli.run_input.patch_stdout", lambda **kwargs: nullcontext())
+    workspace = tmp_path / "project"
+    log = tmp_path / "extension.log"
+    entry = write_extension(workspace, log)
+    started = asyncio.Event()
+    rejected = asyncio.Event()
+    reload_sent = False
+    idle = iter(["local turn", "/hello before-reload", "/reload", "/hello after-reload", "/exit"])
+
+    async def stream(messages, schemas, **kwargs):
+        started.set()
+        await asyncio.wait_for(rejected.wait(), 5)
+        assert log.read_text(encoding="utf-8").splitlines() == ["activate", "hook1:run_start", "hook2:run_start"]
+        yield StreamEvent(kind="text_delta", text="local")
+        yield StreamEvent(kind="done", finish_reason="stop")
+
+    class Prompt(PromptSession):
+        async def prompt_async(self, *, handle_sigint=True, **kwargs):
+            nonlocal reload_sent
+            if handle_sigint:
+                return next(idle)
+            if not reload_sent:
+                await asyncio.wait_for(started.wait(), 5)
+                entry.write_text((SOURCE % str(log)).replace('"cmd:"', '"new:"'), encoding="utf-8")
+                reload_sent = True
+                return "/reload"
+            rejected.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(runtime, "stream_chat", stream)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
+        await chat_cli.chat(config_for(workspace, session_dir=str(tmp_path / "sessions"),
+                                       trust_project_extensions=True, use_summary=False))
+
+    output = capsys.readouterr().out
+    assert "运行中可输入 /steer" in output
+    assert "cmd:before-reload" in output and "new:after-reload" in output
 
 
 COLLISION_SOURCE = '''

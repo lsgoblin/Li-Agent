@@ -201,6 +201,6 @@ def require_image_support(
         return
     raise ImageCapabilityError(
         f"会话包含 {count} 张图片，但当前模型 {model} 未确认支持图片输入；"
-        "请用 /model 切回已确认支持图片的模型（AGENT_IMAGE_MODELS）后再继续，"
+        "请用 /model 切回已确认支持图片的模型（AGENT_IMAGE_MODELS 或用户模型的 imageInput）后再继续，"
         "或新建不含图片的会话。"
     )

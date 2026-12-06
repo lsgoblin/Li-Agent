@@ -1,9 +1,10 @@
 """实际请求指标；与完整 Agent 快照计数分开，不回灌累计 token。"""
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from time import monotonic
 
+from ..config import Config
 from .disk import run_disk
 from .export import redact
 
@@ -17,8 +18,14 @@ async def measured_stream(stream, messages, schemas, *, store, session_id, confi
         async for event in response:
             if event.kind == "usage":
                 usage = event.usage
-            if event.kind == "done":
-                outcome = event.finish_reason or "incomplete"
+            if event.kind == "done" and event.finish_reason:
+                outcome = event.finish_reason
+                # 保留协议固定值，只有端点提供的额外文本需要脱敏。
+                if outcome not in ("stop", "tool_calls", "length", "content_filter", "function_call"):
+                    secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
+                    outcome = redact(outcome, secrets)
+                    if outcome != event.finish_reason:
+                        event = replace(event, finish_reason=outcome)
             yield event
     except asyncio.CancelledError:
         outcome = "cancelled"

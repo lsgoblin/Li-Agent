@@ -1,7 +1,7 @@
-"""Python 分发静态资源包的安装、固定、更新与移除。
+"""本地 wheel 资源包的安装、启用、固定、更新与移除。
 
-包是本地 wheel，只提取其中的 ``skills/`` 与 ``prompts/`` 静态资源，不导入、
-不执行分发代码或构建脚本。安装结果按用户或项目作用域保存，并以索引记录来源、
+包是本地 wheel，提取 ``skills/``、``prompts/`` 和显式选择的扩展入口。
+安装过程不导入代码或运行构建脚本。安装结果按用户或项目作用域保存，并以索引记录来源、
 版本和资源种类；索引与包目录的写入保持原子或可回滚，失败不影响其他包。
 """
 
@@ -13,6 +13,7 @@ import re
 import shutil
 import uuid
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.parser import Parser
@@ -25,6 +26,8 @@ from .disk import exclusive_file_lock, staged_write
 
 SCOPES = ("user", "project")
 RESOURCE_KINDS = ("skills", "prompts")
+PACKAGE_EXTENSION = "extensions/extension.py"
+MAX_EXTENSION_BYTES = 256 * 1024
 INDEX_VERSION = 1
 MAX_WHEEL_BYTES = 64 * 1024 * 1024
 MAX_INDEX_BYTES = 512 * 1024
@@ -49,6 +52,7 @@ class PackageVersion:
     installed_at: str
     resources: tuple[str, ...]
     present: bool
+    executable: bool = False
 
 
 @dataclass(frozen=True)
@@ -57,9 +61,16 @@ class PackageInfo:
     active: str
     scope: str
     versions: tuple[PackageVersion, ...]
+    enabled: bool = False
 
     def version(self, value: str) -> PackageVersion | None:
         return next((item for item in self.versions if item.version == value), None)
+
+
+@dataclass(frozen=True)
+class PackageEntry:
+    directory: Path
+    fingerprint: str
 
 
 def normalize_name(name: str) -> str:
@@ -100,6 +111,8 @@ def _validate_index(value: object, path: Path) -> dict:
             raise PackageError(f"包索引包含非法名称：{path}")
         if not isinstance(record, dict) or not isinstance(record.get("active"), str):
             raise PackageError(f"包索引条目无效：{name}（{path}）")
+        if type(record.get("enabled", False)) is not bool:
+            raise PackageError(f"包索引启用状态无效：{name}（{path}）")
         versions = record.get("versions")
         if not isinstance(versions, dict) or record["active"] not in versions:
             raise PackageError(f"包索引条目缺少活动版本：{name}（{path}）")
@@ -115,6 +128,15 @@ def _validate_index(value: object, path: Path) -> dict:
             if (not isinstance(resources, list)
                     or any(not isinstance(item, str) or item not in RESOURCE_KINDS for item in resources)):
                 raise PackageError(f"包索引资源种类无效：{name} {version}（{path}）")
+            if "extension_sha256" in meta and (not isinstance(meta["extension_sha256"], str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", meta["extension_sha256"])):
+                raise PackageError(f"包索引扩展入口指纹无效：{name} {version}（{path}）")
+        fallbacks = record.get("fallbacks", [])
+        if not isinstance(fallbacks, list) or any(
+            not isinstance(item, str) or item not in versions or "extension_sha256" not in versions[item]
+            for item in fallbacks
+        ):
+            raise PackageError(f"包索引回退版本无效：{name}（{path}）")
     return value
 
 
@@ -137,12 +159,22 @@ def read_index(root: Path) -> dict:
 
 
 def _write_index(root: Path, index: dict) -> None:
-    root.mkdir(parents=True, exist_ok=True)
     target = root / "index.json"
     content = (json.dumps(index, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
-    with exclusive_file_lock(root / ".index.lock", "包索引正在被另一个进程更新，请重试。"):
-        with staged_write(target, content) as temporary:
-            os.replace(temporary, target)
+    if len(content) > MAX_INDEX_BYTES:
+        raise PackageError(f"包索引超过 {MAX_INDEX_BYTES} 字节：{target}")
+    with staged_write(target, content) as temporary:
+        os.replace(temporary, target)
+
+
+@contextmanager
+def _edit_index(root: Path):
+    root.mkdir(parents=True, exist_ok=True)
+    try:
+        with exclusive_file_lock(root / ".index.lock", "包索引正在被另一个进程更新，请重试。"):
+            yield read_index(root)
+    except RuntimeError as exc:
+        raise PackageError(str(exc)) from exc
 
 
 def _sha256_file(path: Path) -> str:
@@ -159,10 +191,12 @@ class _Wheel:
     version: str
     digest: str
     entries: tuple[zipfile.ZipInfo, ...]
+    extension_sha256: str | None
 
     @property
     def resources(self) -> tuple[str, ...]:
-        return tuple(sorted({PurePosixPath(info.filename).parts[0] for info in self.entries}))
+        return tuple(sorted({PurePosixPath(info.filename).parts[0] for info in self.entries
+                             if info.filename != PACKAGE_EXTENSION}))
 
 
 def _entry_path(name: str) -> tuple[str, ...]:
@@ -176,7 +210,7 @@ def _entry_path(name: str) -> tuple[str, ...]:
     return path.parts
 
 
-def _inspect(path: Path) -> _Wheel:
+def _inspect(path: Path, *, executable: bool) -> _Wheel:
     try:
         stat = path.stat()
     except OSError:
@@ -212,11 +246,13 @@ def _inspect(path: Path) -> _Wheel:
             entries = []
             seen: set[str] = set()
             total = 0
+            extension_sha256 = None
             for info in infos:
                 if info.is_dir():
                     continue
                 parts = _entry_path(info.filename)
-                if parts[0] not in RESOURCE_KINDS:
+                is_extension = executable and info.filename == PACKAGE_EXTENSION
+                if parts[0] not in RESOURCE_KINDS and not is_extension:
                     continue
                 if len(parts) < 2:
                     raise PackageError(f"资源路径缺少文件名：{info.filename}")
@@ -226,12 +262,23 @@ def _inspect(path: Path) -> _Wheel:
                 if key in seen:
                     raise PackageError(f"安装包包含重复资源路径：{info.filename}")
                 seen.add(key)
+                if is_extension:
+                    if info.file_size > MAX_EXTENSION_BYTES:
+                        raise PackageError(f"包扩展入口超过 {MAX_EXTENSION_BYTES} 字节。")
+                    source = archive.read(info)
+                    try:
+                        compile(source, PACKAGE_EXTENSION, "exec", dont_inherit=True)
+                    except (SyntaxError, ValueError, OverflowError) as exc:
+                        raise PackageError(f"包扩展入口无法编译（{type(exc).__name__}）。") from None
+                    extension_sha256 = sha256(source).hexdigest()
                 if info.file_size > MAX_RESOURCE_FILE_BYTES:
                     raise PackageError(f"资源文件过大：{info.filename}")
                 total += info.file_size
                 if total > MAX_RESOURCE_BYTES:
                     raise PackageError(f"静态资源超过 {MAX_RESOURCE_BYTES} 字节：{path}")
                 entries.append(info)
+            if executable and extension_sha256 is None:
+                raise PackageError(f"可执行包缺少入口 {PACKAGE_EXTENSION}。")
             if not entries:
                 raise PackageError("安装包不含受支持的静态资源（skills/ 或 prompts/）。")
             if len(entries) > MAX_RESOURCE_FILES:
@@ -240,7 +287,7 @@ def _inspect(path: Path) -> _Wheel:
         raise
     except (zipfile.BadZipFile, OSError, RuntimeError, ValueError) as exc:
         raise PackageError(f"安装包读取失败：{path}（{type(exc).__name__}）") from exc
-    return _Wheel(normalized, version, digest, tuple(entries))
+    return _Wheel(normalized, version, digest, tuple(entries), extension_sha256)
 
 
 def _extract(wheel: _Wheel, path: Path, destination: Path) -> None:
@@ -254,7 +301,13 @@ def _extract(wheel: _Wheel, path: Path, destination: Path) -> None:
                     raise PackageError(f"安装包路径越界：{info.filename}")
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with archive.open(info.filename) as source, target.open("wb") as sink:
-                    shutil.copyfileobj(source, sink, 1024 * 1024)
+                    if info.filename == PACKAGE_EXTENSION:
+                        code = source.read(MAX_EXTENSION_BYTES + 1)
+                        if sha256(code).hexdigest() != wheel.extension_sha256:
+                            raise PackageError("安装时包扩展入口内容已变化。")
+                        sink.write(code)
+                    else:
+                        shutil.copyfileobj(source, sink, 1024 * 1024)
     except PackageError:
         raise
     except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
@@ -270,73 +323,122 @@ def _info(root: Path, name: str, record: dict, scope: str) -> PackageInfo:
             installed_at=meta["installed_at"],
             resources=tuple(meta["resources"]),
             present=(root / name / version).is_dir(),
+            executable="extension_sha256" in meta,
         )
         for version, meta in sorted(record["versions"].items(), key=lambda item: item[0])
     )
-    return PackageInfo(name, record["active"], scope, versions)
+    return PackageInfo(name, record["active"], scope, versions, record.get("enabled", False))
+
+
+def _select_version(record: dict, version: str) -> None:
+    previous = record["active"]
+    if previous == version:
+        return
+    if record.get("enabled"):
+        if "extension_sha256" not in record["versions"][version]:
+            raise PackageError("已启用的可执行包需要选择带扩展入口的版本。")
+        prior = record.get("fallbacks", [])
+        if "extension_sha256" in record["versions"][previous]:
+            prior = [previous, *prior]
+        record["fallbacks"] = [item for item in dict.fromkeys(prior) if item != version]
+    record["active"] = version
 
 
 def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | None = None,
-            expect_name: str | None = None) -> PackageInfo:
+            expect_name: str | None = None, executable: bool = False) -> PackageInfo:
     """安装或升级一个本地 wheel；同版本同内容幂等，其他冲突不改动现有内容。"""
     root = scope_root(scope, Path(workspace) if workspace is not None else None)
     path = Path(wheel).expanduser()
-    package = _inspect(path)
+    package = _inspect(path, executable=executable)
     if expect_name is not None and normalize_name(expect_name) != package.name:
         raise PackageError(f"安装包名称 {package.name} 与指定的 {normalize_name(expect_name)} 不一致。")
-    index = read_index(root)
-    record = index["packages"].get(package.name)
-    target = root / package.name / package.version
-    if record is not None and package.version in record["versions"]:
-        existing = record["versions"][package.version]
-        if existing["sha256"] != package.digest:
-            raise PackageError(f"{package.name} {package.version} 已安装且内容不同；请使用新版本或先移除。")
-        if target.is_dir():
-            if record["active"] != package.version:
-                record["active"] = package.version
-                _write_index(root, index)
-            return _info(root, package.name, record, scope)
-        if target.exists():
-            raise PackageError(f"包目录异常，无法修复：{target}；请检查后移除。")
-    elif target.exists():
-        raise PackageError(f"包目录已存在但未登记：{target}；请检查后移除。")
-    staging = root / ".staging" / uuid.uuid4().hex
-    try:
-        _extract(package, path, staging)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        os.replace(staging, target)
-    except PackageError:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise
-    except OSError as exc:
-        shutil.rmtree(staging, ignore_errors=True)
-        raise PackageError(f"安装包写入失败：{path}（{type(exc).__name__}）") from exc
+    source_path = str(path.resolve())
+    with _edit_index(root) as index:
+        record = index["packages"].get(package.name)
+        if expect_name is not None and record is None:
+            raise PackageError(f"未安装扩展包：{package.name}")
+        if record is not None and record.get("enabled") and not executable:
+            raise PackageError("已启用的可执行包需要使用 --executable 更新或重装。")
+        target = root / package.name / package.version
+        if record is not None and package.version in record["versions"]:
+            existing = record["versions"][package.version]
+            if existing["sha256"] != package.digest:
+                raise PackageError(f"{package.name} {package.version} 已安装且内容不同；请使用新版本或先移除。")
+            if existing.get("extension_sha256") != package.extension_sha256:
+                raise PackageError("同版本的安装模式不同；请使用新版本或先移除。")
+            if target.is_dir():
+                if record["active"] != package.version:
+                    _select_version(record, package.version)
+                    _write_index(root, index)
+                return _info(root, package.name, record, scope)
+            if target.exists():
+                raise PackageError(f"包目录异常，无法修复：{target}；请检查后移除。")
+        elif target.exists():
+            raise PackageError(f"包目录已存在但未登记：{target}；请检查后移除。")
+        staging = root / ".staging" / uuid.uuid4().hex
+        try:
+            _extract(package, path, staging)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(staging, target)
+        except PackageError:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        except OSError as exc:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise PackageError(f"安装包写入失败：{path}（{type(exc).__name__}）") from exc
 
-    versions = dict(record["versions"]) if record is not None else {}
-    versions[package.version] = {
-        "source": str(path.resolve()),
-        "sha256": package.digest,
-        "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "resources": list(package.resources),
-    }
-    updated = {"active": package.version, "versions": versions}
-    index["packages"][package.name] = updated
-    try:
-        _write_index(root, index)
-    except (OSError, ValueError, RuntimeError) as exc:
-        shutil.rmtree(target, ignore_errors=True)
-        raise PackageError(f"包索引写入失败，已回滚本次安装：{exc}") from exc
-    return _info(root, package.name, updated, scope)
+        versions = dict(record["versions"]) if record is not None else {}
+        versions[package.version] = {
+            "source": source_path,
+            "sha256": package.digest,
+            "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "resources": list(package.resources),
+        }
+        if package.extension_sha256 is not None:
+            versions[package.version]["extension_sha256"] = package.extension_sha256
+        updated = {**(record or {"active": package.version}), "versions": versions}
+        _select_version(updated, package.version)
+        index["packages"][package.name] = updated
+        try:
+            _write_index(root, index)
+        except (OSError, ValueError, RuntimeError) as exc:
+            shutil.rmtree(target, ignore_errors=True)
+            raise PackageError(f"包索引写入失败，已回滚本次安装：{exc}") from exc
+        return _info(root, package.name, updated, scope)
 
 
 def update(name: str, wheel: str | Path, *, scope: str = "user",
-           workspace: Path | str | None = None) -> PackageInfo:
+           workspace: Path | str | None = None, executable: bool = False) -> PackageInfo:
+    return install(wheel, scope=scope, workspace=workspace, expect_name=name, executable=executable)
+
+
+def enable(name: str, *, scope: str = "user", workspace: Path | str | None = None) -> PackageInfo:
     key = normalize_name(name)
     root = scope_root(scope, Path(workspace) if workspace is not None else None)
-    index = read_index(root)
-    if key not in index["packages"]:
-        raise PackageError(f"未安装扩展包：{key}")
-    return install(wheel, scope=scope, workspace=workspace, expect_name=key)
+    with _edit_index(root) as index:
+        record = index["packages"].get(key)
+        if record is None:
+            raise PackageError(f"未安装扩展包：{key}")
+        meta = record["versions"][record["active"]]
+        if "extension_sha256" not in meta:
+            raise PackageError(f"{key} 的活动版本没有已安装的可执行入口。")
+        if not record.get("enabled"):
+            record["enabled"] = True
+            _write_index(root, index)
+        return _info(root, key, record, scope)
+
+
+def enabled_extensions(root: Path) -> dict[str, tuple[PackageEntry, ...]]:
+    """返回已启用包的活动入口及此前已启用的回退版本。"""
+    found = {}
+    for name, record in sorted(read_index(root)["packages"].items()):
+        if not record.get("enabled"):
+            continue
+        candidates = dict.fromkeys((record["active"], *record.get("fallbacks", ())))
+        versions = record["versions"]
+        found[name] = tuple(PackageEntry(root / name / version, versions[version]["extension_sha256"])
+                            for version in candidates if "extension_sha256" in versions[version])
+    return found
 
 
 def pin(name: str, version: str, *, scope: str = "user",
@@ -346,49 +448,49 @@ def pin(name: str, version: str, *, scope: str = "user",
         raise PackageError(f"版本号不合法：{version!r}")
     version = version.strip()
     root = scope_root(scope, Path(workspace) if workspace is not None else None)
-    index = read_index(root)
-    record = index["packages"].get(key)
-    if record is None:
-        raise PackageError(f"未安装扩展包：{key}")
-    if version not in record["versions"]:
-        available = "、".join(sorted(record["versions"])) or "无"
-        raise PackageError(f"{key} 未安装版本 {version}；可用版本：{available}")
-    if not (root / key / version).is_dir():
-        raise PackageError(f"{key} {version} 的包目录缺失，请重新安装。")
-    record["active"] = version
-    _write_index(root, index)
-    return _info(root, key, record, scope)
+    with _edit_index(root) as index:
+        record = index["packages"].get(key)
+        if record is None:
+            raise PackageError(f"未安装扩展包：{key}")
+        if version not in record["versions"]:
+            available = "、".join(sorted(record["versions"])) or "无"
+            raise PackageError(f"{key} 未安装版本 {version}；可用版本：{available}")
+        if not (root / key / version).is_dir():
+            raise PackageError(f"{key} {version} 的包目录缺失，请重新安装。")
+        _select_version(record, version)
+        _write_index(root, index)
+        return _info(root, key, record, scope)
 
 
 def remove(name: str, *, scope: str = "user",
            workspace: Path | str | None = None) -> PackageInfo:
     key = normalize_name(name)
     root = scope_root(scope, Path(workspace) if workspace is not None else None)
-    index = read_index(root)
-    record = index["packages"].get(key)
-    if record is None:
-        raise PackageError(f"未安装扩展包：{key}")
-    info = _info(root, key, record, scope)
-    package_dir = root / key
-    trash = root / ".trash" / uuid.uuid4().hex
-    moved = False
-    if package_dir.exists():
-        trash.parent.mkdir(parents=True, exist_ok=True)
+    with _edit_index(root) as index:
+        record = index["packages"].get(key)
+        if record is None:
+            raise PackageError(f"未安装扩展包：{key}")
+        info = _info(root, key, record, scope)
+        package_dir = root / key
+        trash = root / ".trash" / uuid.uuid4().hex
+        moved = False
+        if package_dir.exists():
+            trash.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                os.replace(package_dir, trash)
+                moved = True
+            except OSError as exc:
+                raise PackageError(f"包目录无法移走：{package_dir}（{type(exc).__name__}）") from exc
+        del index["packages"][key]
         try:
-            os.replace(package_dir, trash)
-            moved = True
-        except OSError as exc:
-            raise PackageError(f"包目录无法移走：{package_dir}（{type(exc).__name__}）") from exc
-    del index["packages"][key]
-    try:
-        _write_index(root, index)
-    except (OSError, ValueError, RuntimeError) as exc:
+            _write_index(root, index)
+        except (OSError, ValueError, RuntimeError) as exc:
+            if moved:
+                os.replace(trash, package_dir)
+            raise PackageError(f"包索引写入失败，已保留原包：{exc}") from exc
         if moved:
-            os.replace(trash, package_dir)
-        raise PackageError(f"包索引写入失败，已保留原包：{exc}") from exc
-    if moved:
-        shutil.rmtree(trash, ignore_errors=True)
-    return info
+            shutil.rmtree(trash, ignore_errors=True)
+        return info
 
 
 def list_packages(*, scope: str = "user",

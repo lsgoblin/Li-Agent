@@ -192,10 +192,11 @@ CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别�
 ## UI 定制的实现边界
 
 - `core/ui_settings.py`：读取用户与可信项目 `ui` 子节，解析主题预设/单项覆盖、快捷键动作与展示选项；字段级错误回退默认并留诊断，设置文件无法解析时置 `load_failed` 供调用方保留上一份可用配置。契约见 [UI 定制契约](../spec/ui.md)。
-- `core/packages.py`：本地 wheel 静态资源包的安装、固定、更新与移除，按用户/项目作用域保存版本目录与索引，只提取 `skills/` 与 `prompts/`，不导入或执行分发代码；`resource_dirs` 把活动版本资源接入现有 Skills 与提示模板发现。契约见 [扩展包契约](../spec/packages.md)。
+- `core/packages.py`：本地 wheel 的安装、启用、固定、更新与移除，按用户/项目作用域保存索引，提取静态资源及显式选择的扩展入口。`resource_dirs` 接入 Skills 与提示模板，`enabled_extensions` 提供已启用包的候选入口及指纹。契约见 [扩展包契约](../spec/packages.md)。
 - `cli/keys.py`：按快捷键覆盖构建输入区绑定，某动作按键无效时回退默认序列并记录诊断；跨动作同键（含别名）检测冲突并把引入覆盖的动作回退默认，不静默覆盖；默认绑定与历史 `new_prompt` 内联绑定一致。
 - `cli/transcript.py`：展示快照持有主题与展示选项，工具面板配色、代码主题、reasoning 展示与工具预览行数由此读取；默认值等价历史硬编码样式。
-- `cli/chat.py`：启动时按会话绑定工作区解析 UI 设置并传给实际 `PromptSession`；`/reload` 在两条轮次之间重载 UI 设置、Skills 与提示模板，并把主题/展示/绑定重绑到实际输入区（保留草稿、历史与默认动作），UI 按内容指纹去重，技能按快照差异判断是否变化。运行中的输入由 `cli/run_input.py` 拒绝 `/reload`，保持安全空闲边界。
+- `cli/chat.py`：启动时按会话绑定工作区解析 UI 设置并传给实际 `PromptSession`；`/reload` 在两条轮次之间重载 UI 设置、Skills、提示模板及受信项目扩展，重绑实际输入区并保留草稿、历史和默认动作。运行中的输入由 `cli/run_input.py` 拒绝 `/reload`。
+- `core/extensions.py`：按项目根校验可执行扩展授权与入口，组合项目入口及已启用的本地包。chat 为各来源独立注册、激活和替换实例；普通轮次与交互命令共享当前实例。独立运行保留单次加载和清理。
 
 ## 当前实现状态
 

@@ -1,5 +1,6 @@
 """Python 分发静态资源包：安装、固定、更新、移除、信任与发现集成。"""
 
+import asyncio
 import json
 import os
 import subprocess
@@ -11,13 +12,18 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from agent_ai.types import StreamEvent
+from coding_agent import app as runtime
 from coding_agent.cli.main import app
+from coding_agent.cli import chat as chat_cli
 from coding_agent.cli.skill_view import SkillCache
 from coding_agent.config import Config
 from coding_agent.core.packages import (
     PackageError, install, list_packages, pin, remove, resource_dirs, update,
 )
 from coding_agent.core.prompt_templates import discover_prompt_templates
+from coding_agent.core.session import SessionStore
+from coding_agent.core.skill_settings import remember_project_trust
 from coding_agent.core.skills import discover_skills
 
 runner = CliRunner()
@@ -289,6 +295,210 @@ def test_reload_picks_up_install_and_remove(environment, tmp_path):
     assert names(cache.reload(str(workspace))) == {"alpha"}
     remove("demo-pkg", scope="user")
     assert names(cache.reload(str(workspace))) == set()
+
+
+def executable_wheel(directory, log, version, *, broken=False, description="local package echo"):
+    code = f'''
+from pathlib import Path
+from agent_core.tools import Tool, ToolResult
+
+def note(text):
+    with Path({str(log)!r}).open("a", encoding="utf-8") as stream:
+        stream.write(text + "\\n")
+
+note("import {version}")
+
+def activate():
+    note("activate {version}")
+    {"raise RuntimeError('local fixture')" if broken else "pass"}
+
+async def echo(**kwargs):
+    return ToolResult(ok=True, content="package echo {version}")
+
+def register(registry):
+    registry.register(Tool("package_echo", {description!r}, {{"type": "object", "properties": {{}}}}, echo))
+    registry.register_command("pkg-demo", "demo command", lambda ctx: "demo {version} " + ctx.args)
+    registry.on_activate(activate)
+    registry.on_cleanup(lambda: note("cleanup {version}"))
+'''
+    return make_wheel(directory, name="demo-app", version=version, extra={"extensions/extension.py": code})
+
+
+@pytest.mark.parametrize("scope", ["user", "project"])
+def test_executable_package_cli_and_chat_lifecycle(environment, tmp_path, monkeypatch, capsys, scope):
+    _, workspace, config = environment
+    config = replace(config, session_dir=str(tmp_path / "sessions"))
+    log = tmp_path / "package.log"
+    v1 = executable_wheel(tmp_path / "v1", log, "1.0")
+    v2 = executable_wheel(tmp_path / "v2", log, "2.0")
+    v3 = executable_wheel(tmp_path / "v3", log, "3.0", broken=True)
+    v4 = executable_wheel(tmp_path / "v4", log, "4.0", broken=True)
+    static = make_wheel(tmp_path / "static", name="other-resources", skills={"keep": skill_body("keep")})
+    install(static)
+
+    def package(*arguments, succeeds=True):
+        result = runner.invoke(app, ["packages", *map(str, arguments), "--scope", scope, "-w", str(workspace)])
+        assert result.exit_code == (0 if succeeds else 2), result.output
+        return result.output
+
+    def chat(*messages):
+        commands = iter(messages)
+
+        class Prompt:
+            async def prompt_async(self, **kwargs):
+                item = next(commands)
+                return item() if callable(item) else item
+
+        monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
+        asyncio.run(chat_cli.chat(config))
+        return capsys.readouterr().out
+
+    package("install", v1, succeeds=False)
+    package("install", v1, "--executable")
+    assert "未启用" in package("list") and not log.exists()
+    remember_project_trust(workspace, True, extensions=True)
+    assert "未知命令" in chat("/pkg-demo", "/exit") and not log.exists()
+    remember_project_trust(workspace, False, extensions=True)
+    package("enable", "demo-app")
+    assert "已启用" in package("list") and not log.exists()
+    assert "未知命令" in chat("/pkg-demo", "/exit") and not log.exists()
+    remember_project_trust(workspace, True, extensions=True)
+
+    def upgrade(wheel):
+        package("update", "demo-app", wheel, "--executable")
+        return "/reload"
+
+    output = chat("/pkg-demo before", lambda: upgrade(v2), "/pkg-demo updated", "/reload",
+                  lambda: upgrade(v3), "/pkg-demo retained", lambda: upgrade(v4), "/pkg-demo still-retained", "/exit")
+    assert "demo 1.0 before" in output and "demo 2.0 updated" in output
+    assert "demo 2.0 retained" in output and "demo 2.0 still-retained" in output
+    assert output.count("保留上一份可用实例") == 2
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        "import 1.0", "activate 1.0", "import 2.0", "activate 2.0", "cleanup 1.0",
+        "import 3.0", "activate 3.0", "cleanup 3.0", "import 4.0", "activate 4.0", "cleanup 4.0", "cleanup 2.0",
+    ]
+    listed = package("list")
+    assert f"demo-app 4.0 {scope}" in listed and str(v4.resolve()) in listed
+    assert "1.0、2.0、3.0、4.0" in listed
+
+    def uninstall():
+        package("remove", "demo-app")
+        return "/reload"
+
+    output = chat("/pkg-demo restarted", uninstall, "/pkg-demo removed", "/exit")
+    assert "demo 2.0 restarted" in output and "未知命令" in output
+    assert "已回退到此前启用的版本" in output
+    assert log.read_text(encoding="utf-8").splitlines()[-9:] == [
+        "import 4.0", "activate 4.0", "cleanup 4.0", "import 3.0", "activate 3.0", "cleanup 3.0",
+        "import 2.0", "activate 2.0", "cleanup 2.0"]
+    assert names(discover_skills(config)) == {"keep"}
+
+
+def test_executable_package_update_rolls_back_index_and_files(environment, tmp_path, monkeypatch):
+    home, _, _ = environment
+    log = tmp_path / "package.log"
+    v1 = executable_wheel(tmp_path / "v1", log, "1.0")
+    v2 = executable_wheel(tmp_path / "v2", log, "2.0")
+    invalid = make_wheel(tmp_path / "invalid", name="demo-app", version="3.0",
+                         extra={"extensions/extension.py": "def register(:\n"})
+    from coding_agent.core import packages
+    install(v1, executable=True)
+    packages.enable("demo-app")
+    root = home / ".coding-agent/packages"
+    index = root / "index.json"
+    original = index.read_bytes()
+
+    with pytest.raises(PackageError, match="无法编译"):
+        update("demo-app", invalid, executable=True)
+
+    def broken_write(*args):
+        raise OSError("local fixture")
+
+    monkeypatch.setattr(packages, "_write_index", broken_write)
+    with pytest.raises(PackageError, match="已回滚"):
+        update("demo-app", v2, executable=True)
+    assert index.read_bytes() == original
+    assert list_packages()[0].active == "1.0"
+    assert not (root / "demo-app/2.0").exists() and not (root / "demo-app/3.0").exists()
+    assert not log.exists()
+
+
+def test_run_uses_authorized_package_tool(environment, tmp_path, monkeypatch):
+    _, workspace, config = environment
+    from coding_agent.core.packages import enable
+    log = tmp_path / "package.log"
+    install(executable_wheel(tmp_path / "v1", log, "1.0"), executable=True)
+    enable("demo-app")
+    remember_project_trust(workspace, True, extensions=True)
+    config = replace(config, session_dir=str(tmp_path / "sessions"), use_summary=False)
+
+    async def stream(messages, schemas, **kwargs):
+        assert [item["function"]["name"] for item in schemas].count("package_echo") == 1
+        if not any(message["role"] == "tool" for message in messages):
+            yield StreamEvent(kind="tool_call", tool_call_id="one", tool_name="package_echo", tool_args_raw="{}")
+            yield StreamEvent(kind="done", finish_reason="tool_calls")
+        else:
+            yield StreamEvent(kind="text_delta", text="local")
+            yield StreamEvent(kind="done", finish_reason="stop")
+
+    monkeypatch.setattr(runtime, "stream_chat", stream)
+    state = asyncio.run(runtime.run_task("local package test", config))
+    assert state.finished
+    assert [message["content"] for message in state.messages if message["role"] == "tool"] == ["package echo 1.0"]
+    assert log.read_text(encoding="utf-8").splitlines() == ["import 1.0", "activate 1.0", "cleanup 1.0"]
+
+
+async def test_template_budget_uses_activated_package_tools_after_fallback(environment, tmp_path, monkeypatch):
+    home, workspace, config = environment
+    from coding_agent.core.packages import enable
+
+    log = tmp_path / "package.log"
+    large_description = "local field " * 3000
+    good = executable_wheel(tmp_path / "good", log, "1.0")
+    broken = executable_wheel(tmp_path / "broken", log, "2.0", broken=True, description=large_description)
+    large = executable_wheel(tmp_path / "large", log, "3.0", description=large_description)
+    install(good, executable=True)
+    enable("demo-app")
+    update("demo-app", broken, executable=True)
+    remember_project_trust(workspace, True, extensions=True)
+    prompt_dir = home / ".coding-agent/prompts"
+    prompt_dir.mkdir(parents=True, exist_ok=True)
+    (prompt_dir / "short.md").write_text("local short template\n", encoding="utf-8")
+    config = replace(config, session_dir=str(tmp_path / "sessions"), use_summary=False,
+                     context_token_budget=8000, max_output_tokens=1024, context_safety_margin=0)
+    store = SessionStore(config.session_dir)
+    requests = []
+
+    async def stream(messages, schemas, **kwargs):
+        tool, = [item["function"] for item in schemas if item["function"]["name"] == "package_echo"]
+        assert tool["description"] == "local package echo"
+        requests.append(messages[-1]["content"])
+        yield StreamEvent(kind="text_delta", text="local")
+        yield StreamEvent(kind="done", finish_reason="stop")
+
+    monkeypatch.setattr(runtime, "stream_chat", stream)
+    fallback_lifecycle = ["import 2.0", "activate 2.0", "cleanup 2.0", "import 1.0", "activate 1.0", "cleanup 1.0"]
+    plain = await runtime.run_task("local plain task", config, store=store)
+    assert plain.finished and log.read_text(encoding="utf-8").splitlines() == fallback_lifecycle
+
+    templated = await runtime.run_task("/prompt:short", config, store=store)
+    assert templated.finished and log.read_text(encoding="utf-8").splitlines() == fallback_lifecycle * 2
+    followup = await runtime.submit_turn(plain.session_id, "/prompt:short", config, store=store)
+    assert followup.finished and log.read_text(encoding="utf-8").splitlines() == fallback_lifecycle * 3
+
+    pin("demo-app", "1.0")
+    selected = await runtime.run_task("/prompt:short", config, store=store)
+    assert selected.finished
+    expected = [*fallback_lifecycle * 3, "import 1.0", "activate 1.0", "cleanup 1.0"]
+    assert log.read_text(encoding="utf-8").splitlines() == expected
+    assert requests == ["local plain task", "local short template", "local short template", "local short template"]
+
+    update("demo-app", large, executable=True)
+    sessions = set(store.list_sessions())
+    with pytest.raises(ValueError, match="提示模板展开超过输入预算"):
+        await runtime.run_task("/prompt:short", config, store=store)
+    assert set(store.list_sessions()) == sessions and len(requests) == 4
+    assert log.read_text(encoding="utf-8").splitlines() == [*expected, "import 3.0", "activate 3.0", "cleanup 3.0"]
 
 
 def test_cli_commands_and_real_process(environment, tmp_path):

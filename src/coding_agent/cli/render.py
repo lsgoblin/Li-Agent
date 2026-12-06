@@ -130,6 +130,7 @@ def render_diagnostics(
         "context_overflow": "发送视图超出输入预算。",
         "model_length": "单次模型响应达到输出上限；检查输出上限与剩余输入预算。",
         "invalid_response": "模型响应格式或结束标记无效。",
+        "model_error:AuthenticationError": "当次请求的认证被接口拒绝。先用 credentials 检查来源，再核对凭据与端点。",
     }
     reason = messages.get(status, "模型接口调用失败；核对凭据、模型名称、端点和网络。" if status.startswith("model_error:") else "查看保存状态后再决定后续操作。")
     request = info["request"]
@@ -452,6 +453,8 @@ class StreamRenderer:
             view.notice("模型重试：" + data["outcome"])
         elif event.kind == "error":
             view.notice(f"运行错误 · {data['stop_reason']}")
+            if data.get("http_status") == 401:
+                view.notice("HTTP 401 · 当次认证被拒绝，请核对凭据与端点。")
         elif event.kind == "run_end":
             if self.message_index is not None and not self.complete:
                 view.notice("未完成输出：上方分片未保存为完整消息。")
@@ -538,7 +541,9 @@ class StreamRenderer:
             self.status(f"[{label}] {data['tool_name']} id={data['tool_call_id']} {data['elapsed']:.2f}s\n{content}")
         elif event.kind == "error":
             self.status(f"[运行错误] {data['stop_reason']}")
-            if data.get("http_status") == 403:
+            if data.get("http_status") == 401:
+                self.status("HTTP 401：当次认证被拒绝。用 credentials 检查来源，再核对凭据与端点。")
+            elif data.get("http_status") == 403:
                 self.status("HTTP 403：接口拒绝访问。用 /model 查看已配置候选，/model 名称 切换后 /resume；同站模型也可能被拒绝。未自动重试。")
         elif event.kind == "run_end":
             if self.message_index is not None and not self.complete:
@@ -562,18 +567,14 @@ class StreamRenderer:
 
 
 def render_not_implemented(exc: NotImplementedError) -> None:
-    console.print(f"[yellow]尚未实现：{exc}[/yellow]")
+    message = redact(str(exc), Config.export_secrets_from_env())
+    console.print("尚未实现：" + terminal_text(message), style="yellow", markup=False)
     console.print("先实现 src/agent_core/loop.py 的最小闭环，见 README 的实现顺序。")
 
 
-def render_error(exc: Exception, *, redact_credentials: bool = False, stderr: bool = False) -> None:
+def render_error(exc: Exception, *, redact_credentials: bool = True, stderr: bool = False) -> None:
     message = str(exc)
     if redact_credentials:
-        try:
-            secrets = Config.export_secrets_from_env()
-        except (ValueError, OSError):
-            secrets = ()
-        stripped_secrets = tuple(secret.strip() for secret in secrets)
-        message = redact(message, (*secrets, *stripped_secrets))
+        message = redact(message, Config.export_secrets_from_env())
     output = status_console if stderr else console
-    output.print(message, style="red", markup=False, highlight=False, emoji=False)
+    output.print(terminal_text(message), style="red", markup=False, highlight=False, emoji=False)

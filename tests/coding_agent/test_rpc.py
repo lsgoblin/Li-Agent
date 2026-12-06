@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from queue import Empty, Queue
@@ -650,18 +651,28 @@ async def test_tcp_listener_cancellation_saves_run_before_exit(env, monkeypatch)
 async def test_tcp_cancels_run_before_start_on_disconnect(env, monkeypatch, disconnect):
     entered = asyncio.Event()
     cancelled = asyncio.Event()
+    cleaned = asyncio.Event()
     release = asyncio.Event()
+    model_calls = []
 
+    @asynccontextmanager
     async def preflight(*args, **kwargs):
         entered.set()
         try:
             await release.wait()
+            yield "synthetic preflight", False, None
         except asyncio.CancelledError:
             cancelled.set()
             raise
-        raise ValueError("synthetic preflight stopped before model request")
+        finally:
+            cleaned.set()
+
+    def unexpected_model(*args, **kwargs):
+        model_calls.append(True)
+        pytest.fail("cancelled preflight must not call the model")
 
     monkeypatch.setattr(runtime, "_expand_user_input", preflight)
+    monkeypatch.setattr(runtime, "stream_chat", unexpected_model)
     ready = asyncio.Queue()
     monkeypatch.setattr(rpc_tcp, "print", lambda message, **kwargs: ready.put_nowait(message),
                         raising=False)
@@ -698,6 +709,7 @@ async def test_tcp_cancels_run_before_start_on_disconnect(env, monkeypatch, disc
             response = await _socket_record(reader)
             assert response["id"] == 1 and not response["data"]["busy"]
             assert response["data"]["session_id"] is None
+        assert cleaned.is_set() and not model_calls
     finally:
         release.set()
         if not server_task.done() and not server_task.cancelling():

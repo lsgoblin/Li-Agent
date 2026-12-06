@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from agent_ai.types import REASONING_EFFORTS
+
 
 def _dotenv_entries(path: str | Path):
     p = Path(path)
@@ -25,6 +27,10 @@ def _dotenv_entries(path: str | Path):
         yield key, value
 
 
+def _env_name(name: str) -> str:
+    return name.upper() if os.name == "nt" else name
+
+
 def load_dotenv(path: str | Path = ".env") -> None:
     """把 .env 读进环境变量，已存在的变量不覆盖。"""
     StartupEnv(path).load()
@@ -35,17 +41,30 @@ class StartupEnv:
 
     def __init__(self, path: str | Path = ".env") -> None:
         self.path = Path(path).absolute()
-        self._entries = tuple(_dotenv_entries(self.path))
+        self._entries = tuple((_env_name(key), value) for key, value in _dotenv_entries(self.path))
         self._applied: dict[str, str] = {}
 
     def load(self) -> None:
         for key, value in self._entries:
-            key = key.upper() if os.name == "nt" else key
             if key not in os.environ:
                 os.environ.setdefault(key, value)
                 self._applied[key] = value
             elif os.environ[key] != self._applied.get(key):
                 self._applied.pop(key, None)
+
+    def api_key_status(self) -> tuple[str, str]:
+        """按启动优先级检查本地配置，不向进程写入 .env。"""
+        name = "AGENT_API_KEY"
+        value = os.environ.get(name)
+        source = "process_env"
+        if value is None:
+            value = next((value for key, value in self._entries if key == name), None)
+            if value is None:
+                return "none", "missing"
+            source = "dotenv"
+        elif self._applied.get(name) == value:
+            source = "dotenv"
+        return source, "configured" if value.strip() else "blank"
 
     def source(self, key: str) -> str:
         origin = self.path if key in self._applied else "进程环境"
@@ -181,6 +200,33 @@ class _ConfigError(ValueError):
 
 
 @dataclass(frozen=True)
+class ModelProfile:
+    image_input: bool = False
+    reasoning_effort: str | None = None
+
+
+def _model_profiles(path: Path, settings: dict) -> dict[str, ModelProfile]:
+    raw = settings.get("models", {})
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} [models] 必须是模型名称到设置对象的映射。")
+    profiles = {}
+    for index, (model, options) in enumerate(raw.items(), 1):
+        source = f"{path} [models 第 {index} 项]"
+        if not model or any(c.isspace() or not c.isprintable() for c in model):
+            raise ValueError(f"{source} 模型名称必须非空且不含空白或控制字符。")
+        if not isinstance(options, dict) or options.keys() - {"imageInput", "reasoningEffort"}:
+            raise ValueError(f"{source} 只支持 imageInput 和 reasoningEffort。")
+        image_input = options.get("imageInput", False)
+        if type(image_input) is not bool:
+            raise ValueError(f"{source} [imageInput] 必须是布尔值。")
+        effort = options.get("reasoningEffort")
+        if effort is not None and effort not in REASONING_EFFORTS:
+            raise ValueError(f"{source} [reasoningEffort] 必须是 {'、'.join(REASONING_EFFORTS)} 或 null。")
+        profiles[model] = ModelProfile(image_input, effort)
+    return profiles
+
+
+@dataclass(frozen=True)
 class ApprovalConfig:
     """离线查看或取消审批所需的启动配置。"""
 
@@ -218,6 +264,7 @@ class Config:
     trust_project_resources: bool | None = None
     trust_project_extensions: bool | None = None
     image_models: tuple[str, ...] = ()
+    model_profiles: dict[str, ModelProfile] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         if (not isinstance(self.skill_paths, tuple)
@@ -280,6 +327,15 @@ class Config:
         )
 
     @property
+    def model_catalog(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((self.model, *self.fallback_models, *self.model_profiles)))
+
+    @property
+    def reasoning_effort(self) -> str | None:
+        profile = self.model_profiles.get(self.model)
+        return profile.reasoning_effort if profile else None
+
+    @property
     def image_input_supported(self) -> bool:
         """仅当当前模型在已确认的图片模型白名单中才启用图片输入。"""
         return self.model in self.image_models
@@ -287,8 +343,12 @@ class Config:
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
         values = [os.environ.get("AGENT_API_KEY", "")]
-        values.extend(value for key, value in _dotenv_entries(".env") if key == "AGENT_API_KEY")
-        return tuple(value for value in values if value)
+        try:
+            values.extend(value for key, value in _dotenv_entries(".env") if _env_name(key) == "AGENT_API_KEY")
+        except (OSError, ValueError):
+            # 文件读取失败时仍过滤已知的进程凭据。
+            pass
+        return tuple(dict.fromkeys(form for value in values if value.strip() for form in (value, value.strip())))
 
     @classmethod
     def session_dir_from_env(cls) -> str:
@@ -425,10 +485,15 @@ class Config:
             set_value("fallback_models",
                       tuple(dict.fromkeys(m.strip() for m in models)),
                       f"{user_path} [fallbackModels]")
+        profiles = _model_profiles(user_path, user_settings)
+        set_value("model_profiles", profiles, f"{user_path} [models]")
         if "AGENT_IMAGE_MODELS" in os.environ:
             models = (m.strip() for m in os.environ["AGENT_IMAGE_MODELS"].split(","))
             set_value("image_models", tuple(dict.fromkeys(m for m in models if m)),
                       env.source("AGENT_IMAGE_MODELS"))
+        else:
+            set_value("image_models", tuple(name for name, profile in profiles.items() if profile.image_input),
+                      f"{user_path} [models.imageInput]")
         if saved_max_steps is not None:
             set_value("max_steps", saved_max_steps, "已保存的请求 [max_steps]")
         if max_steps is not None:

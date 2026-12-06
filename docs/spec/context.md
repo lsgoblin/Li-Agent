@@ -19,7 +19,7 @@
 
 判定先于项目设置文件的读取，项目文件中的信任字段没有授权效力。允许后仍从有效工作区的 `.coding-agent/settings.json` 取设置。含 `runtime` 的文件必须解析到该工作区内。指向同一 Git 根内其他目录的链接只可提供不含 `runtime` 的配置，Git 根外的链接拒绝。用户设置、启动目录 `.env` 和项目规则文本仍沿用其各自的加载规则。
 
-受信项目的 `runtime` 可覆盖用户设置中的既有安全运行参数：`maxSteps`、`useSummary`、`contextSafetyMargin`、`contextTokenBudget`、`maxOutputTokens`、`modelMaxRetries`、`discoveryTools`。用户文件顶层的 `model`、`fallbackModels`、`bashPath`、`bashFallbackEncoding` 只作为对应环境变量缺失时的默认值；项目文件顶层不读取这些键，Bash 路径与编码仅由用户设置或环境变量控制。
+受信项目的 `runtime` 可覆盖用户设置中的既有安全运行参数：`maxSteps`、`useSummary`、`contextSafetyMargin`、`contextTokenBudget`、`maxOutputTokens`、`modelMaxRetries`、`discoveryTools`。用户文件顶层的 `model`、`fallbackModels`、`bashPath`、`bashFallbackEncoding` 只作为对应环境变量缺失时的默认值；项目文件顶层不读取这些键，Bash 路径与编码仅由用户设置或环境变量控制。模型目录及能力、推理参数使用用户级 `models`，规则见[模型目录与切换](../product/manual.md#12-模型切换与运行指标)。
 
 恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定。chat 切换项目时重新读取对应设置，启动参数的单次决定不转授给其他项目。运行设置会在启动或重新选择工作区时应用。查看和取消审批不加载运行设置，只读取会话目录和用于核对审批的 Bash 启动配置（环境变量优先，其次用户 `bashPath`，损坏的用户设置被忽略）。
 
@@ -27,7 +27,7 @@
 
 ## 可执行项目扩展
 
-项目根内的 `.coding-agent/extensions/extension.py` 是可执行扩展的唯一最小入口，必须提供同步 `register(registry)` 函数。`registry` 继续兼容既有 `ToolRegistry.register(Tool)`、`get`、`names` 和 `schemas`，并新增：
+项目根内的 `.coding-agent/extensions/extension.py` 和[已启用本地 wheel](packages.md#扩展加载) 中的 `extensions/extension.py` 都支持同步 `register(registry)` 入口。`registry` 继续兼容既有 `ToolRegistry.register(Tool)`、`get`、`names` 和 `schemas`，并新增：
 
 - `on_event(kind, callback)`：订阅既有 `RunEvent`；按登记顺序调用，支持同步或 Awaitable 回调。
 - `register_command(name, description, handler)`：注册 chat 命令 `/name`；`handler(context)` 接收 `args`、`workspace`、`session_id`，返回字符串时显示，支持同步或 Awaitable。
@@ -45,12 +45,14 @@
 
 生命周期与失败隔离：
 
-- 每次实际运行加载一次并激活；运行结束、取消或异常退出时清理。chat 在启动、`/reload`、`/new` 和 `/open` 时按当前绑定工作区重建命令能力，先清理旧运行时；同一进程内重复加载或刷新不叠加注册。命令发现使用同一入口但不执行激活回调。
+- 独立运行各自加载、激活和清理。chat 在启动时加载一份实例，供命令、普通轮次、继续运行与审批后续跑共用；已启动的轮次及其排队追问使用该实例直到返回空闲。chat 退出时执行清理。
+- 空闲 `/reload` 重新校验当前项目根、授权和入口，按已解析路径与入口源文件字节去重。变更先独立导入、注册和激活，成功后清理旧实例并替换全部能力。入口元数据或内容暂时不可读、导入、注册或激活失败时报告原因，只有当前项目仍获授权才保留上一份可用实例；首次加载失败时仍可使用基础 chat。失败激活的候选也执行清理。两份实例的激活与清理只在此空闲交换过程中短暂交叠。
+- 删除入口、入口不再是根内普通文件、授权失效或切换到另一项目根时卸载旧实例。授权失效也会在下一条空闲输入交给扩展前检查。切换到同一项目根内的工作区沿用实例；切换到其他根按其授权和当前入口加载，启动授权仅匹配原项目根。持久授权重新授予后可用 `/reload` 加载。
 - 事件 hook 失败只停用该 hook 并记录异常类型；上下文变换抛出异常、返回非消息列表、破坏角色/工具配对或超过输入预算时，保留上一份有效视图并停用该变换。清理失败只记录，不改变主流程；诊断不记录异常正文。
 - 上下文变换只作用于主任务发送给模型的请求视图副本，不写回会话历史；压缩、分支摘要等摘要请求不在本轮变换范围。请求仍受输入预算、消息角色、工具调用与结果配对、持久化/恢复和既有命令审批约束。
 - 生命周期回调必须同步；返回 Awaitable 会在激活时被拒绝并整体跳过。
 
-扩展在 Python 宿主进程内以当前用户权限运行，是用户显式授信代码，不提供沙箱、资源限制或凭据隔离。它不会扩大工具权限：模型调用扩展工具仍遵循原有工具规则，Bash 仍受[审批契约](approval.md)约束。恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定，加载不改变会话历史、工具结果配对或恢复语义。同一进程内同一入口只导入一次；`/reload` 可重建命令能力，但入口代码内容变化仍需下次进程启动后生效。完整热重载、可执行包管理和远程安装不在本轮范围。
+扩展在 Python 宿主进程内以当前用户权限运行，是用户显式授信代码，不提供沙箱、资源限制或凭据隔离。它不会扩大工具权限：模型调用扩展工具仍遵循原有工具规则，Bash 仍受[审批契约](approval.md)约束。恢复、压缩、分支摘要和审批后继续按会话绑定的工作区判定，加载不改变会话历史、工具结果配对或恢复语义。热重载针对入口文件；其普通 Python 依赖遵循解释器导入缓存。扩展自行产生的外部副作用由它的清理回调负责。
 
 ## 输入预算
 

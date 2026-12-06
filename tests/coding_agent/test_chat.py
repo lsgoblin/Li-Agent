@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from coding_agent.cli import chat as cli
 from coding_agent.cli.main import app
-from coding_agent.config import Config
+from coding_agent.config import Config, ModelProfile
 from coding_agent.core.session import SessionStore
 
 
@@ -41,6 +41,23 @@ def test_chat_needs_terminal():
     result = CliRunner().invoke(app, ["chat"])
     assert result.exit_code == 2
     assert "需要交互式终端" in result.output
+
+
+async def test_model_catalog_lists_and_switches_configured_models_offline(monkeypatch, tmp_path, capsys):
+    config = Config(
+        base_url="http://127.0.0.1:1", model="primary", api_key="unused", workspace=str(tmp_path),
+        session_dir=str(tmp_path / "sessions"), fallback_models=("legacy",),
+        model_profiles={"vision": ModelProfile(image_input=True, reasoning_effort="high")},
+        image_models=("vision",),
+    )
+    script_input(monkeypatch, "/model", "/model vision", "/model unknown", "/model", "/exit")
+    await cli.chat(config)
+    output = capsys.readouterr().out
+    assert "当前模型：primary" in output
+    assert "legacy · 图片未启用 · 推理级别：沿用端点默认" in output
+    assert "vision · 图片已启用 · 推理级别：high" in output
+    assert "当前模型：vision" in output and "模型未配置" in output
+    assert SessionStore(config.session_dir).list_sessions() == []
 
 
 async def test_new_session_and_refused_open_leave_history_intact(monkeypatch, tmp_path, capsys):

@@ -6,6 +6,7 @@
 import asyncio
 import json
 import threading
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -15,7 +16,7 @@ from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent import app
 from coding_agent.cli.json_events import encode_line, event_record
-from coding_agent.config import Config
+from coding_agent.config import Config, ModelProfile
 from coding_agent.core.session import SessionStore
 
 
@@ -149,6 +150,39 @@ async def test_loopback_auth_error_fails_fast_without_retry(tmp_path):
     assert not [e for e in events if e.kind == "retry_wait"]
     errors = [e for e in events if e.kind == "error"]
     assert errors and errors[0].data["http_status"] == 401
+
+
+async def test_loopback_403_catalog_switch_resumes_with_model_effort_and_keeps_tool_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    server = LoopbackModel([
+        tool_response("write-once", "write", '{"path":"marker.txt","content":"once"}'),
+        {"status": 403},
+        text_response("resumed"),
+    ])
+    events = []
+    with server:
+        config = _config(tmp_path, server.base_url, max_steps=3, model_max_retries=2,
+                         model_profiles={"backup": ModelProfile(reasoning_effort="high")})
+        store = SessionStore(config.session_dir)
+        first = await app.run_task("write a marker", config, store=store, on_event=events.append)
+        assert first.stop_reason == "model_error:PermissionDeniedError" and first.step == 2
+        assert (tmp_path / "marker.txt").read_text(encoding="utf-8") == "once"
+        assert len(server.requests) == 2
+
+        await app.switch_model(first.session_id, "backup", config, store=store)
+        assert len(server.requests) == 2 and store.load(first.session_id) == first
+        final = await app.resume_task(first.session_id, replace(config, max_steps=100),
+                                      store=store, on_event=events.append)
+
+    requests = [record["body"] for record in server.requests]
+    assert [body["model"] for body in requests] == ["test-model", "test-model", "backup"]
+    assert all("reasoning_effort" not in body for body in requests[:2])
+    assert requests[-1]["reasoning_effort"] == "high"
+    assert requests[-1]["max_tokens"] == requests[0]["max_tokens"] == config.max_output_tokens
+    assert requests[-1]["messages"] == requests[1]["messages"]
+    assert sum(event.kind == "tool_start" for event in events) == 1
+    assert final.finished and final.step == 3 and final.turn_start_step == first.turn_start_step
+    assert final.messages[:len(first.messages)] == first.messages
 
 
 async def test_loopback_cancel_during_wait_makes_no_extra_request(tmp_path):

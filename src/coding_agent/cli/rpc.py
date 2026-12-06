@@ -27,6 +27,7 @@ from typing import Any
 from agent_core.events import RunEvent
 from coding_agent.app import run_task, submit_turn
 from coding_agent.config import Config
+from coding_agent.core.export import redact
 
 from .json_events import encode_line, event_record, neutralize_broken_stdout
 
@@ -75,7 +76,7 @@ class RpcServer:
         self._stdin = stdin
         self._stdout = stdout
         self._writer = None
-        self._secrets = (config.api_key, config.api_key.strip())
+        self._secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
         self.subscribed = True
         self.session_id: str | None = None
         self.previous_session_id: str | None = None
@@ -106,7 +107,9 @@ class RpcServer:
         if data is not None:
             record["data"] = data
         if error is not None:
-            record["error"] = error
+            if command not in COMMANDS and command != "parse":
+                record["command"] = redact(command, self._secrets)
+            record["error"] = redact(error, self._secrets)
         try:
             self._send(record)
         except _OutputClosed:

@@ -11,7 +11,16 @@ from dataclasses import asdict
 import typer
 
 from agent_core.events import RunEvent
+from coding_agent.config import Config
 from coding_agent.core.export import redact
+
+
+_FIXED_STOP_REASONS = frozenset({
+    "approved", "cancelled", "context_overflow", "done", "interrupted_tools", "invalid_response",
+    "max_steps", "model_content_filter", "model_function_call", "model_length", "no_progress",
+    "requires_approval", "steered",
+})
+_FIXED_RETRY_OUTCOMES = frozenset({"请求已恢复", "重试失败", "重试已取消"})
 
 
 def _redact_data(value, secrets: tuple[str, ...]):
@@ -26,7 +35,17 @@ def event_record(event: RunEvent, secrets: tuple[str, ...]) -> dict:
     """把 RunEvent 转成稳定的 JSON 记录；CLI 与 RPC 共用同一载荷与脱敏规则。"""
     record = asdict(event)
     record["version"] = 1
-    record["data"] = _redact_data(record["data"], secrets)
+    data = record["data"]
+    safe = _redact_data(data, secrets)
+    if event.kind in ("turn_end", "error", "run_end"):
+        reason = data.get("stop_reason")
+        if isinstance(reason, str) and reason in _FIXED_STOP_REASONS:
+            safe["stop_reason"] = reason
+    elif event.kind == "retry_end":
+        outcome = data.get("outcome")
+        if isinstance(outcome, str) and outcome in _FIXED_RETRY_OUTCOMES:
+            safe["outcome"] = outcome
+    record["data"] = safe
     return record
 
 
@@ -51,7 +70,7 @@ def neutralize_broken_stdout(stream=None) -> None:
 
 class JsonEvents:
     def __init__(self, api_key: str) -> None:
-        self.secrets = (api_key, api_key.strip())
+        self.secrets = (api_key, api_key.strip(), *Config.export_secrets_from_env())
         self.ended = False
 
     def __call__(self, event: RunEvent) -> None:

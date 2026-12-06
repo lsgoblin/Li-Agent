@@ -551,6 +551,51 @@ def test_project_top_level_model_and_bash_are_not_loaded(settings_environment, m
     assert config.max_steps == 7
 
 
+def test_model_catalog_combines_config_and_uses_explicit_image_policy(settings_environment, monkeypatch):
+    home, _, project, _ = settings_environment
+    user = home / ".coding-agent/settings.json"
+    write_settings(user, {"models": {
+        "primary": {"reasoningEffort": "low"},
+        "vision": {"imageInput": True, "reasoningEffort": "high"},
+        "legacy": {},
+    }})
+    write_settings(project / ".coding-agent/settings.json", {"models": {"project-model": {}}})
+    monkeypatch.setenv("AGENT_MODEL", "primary")
+    monkeypatch.setenv("AGENT_FALLBACK_MODELS", "legacy,legacy,primary")
+    monkeypatch.delenv("AGENT_IMAGE_MODELS", raising=False)
+    config = Config.from_env(workspace=str(project), trust_project_resources=True)
+    assert config.model_catalog == ("primary", "legacy", "vision")
+    assert config.reasoning_effort == "low" and not config.image_input_supported
+    assert replace(config, model="vision").image_input_supported
+    assert replace(config, model="vision").reasoning_effort == "high"
+    assert replace(config, model="legacy").reasoning_effort is None
+
+    # 即使显式空名单，也优先于用户模型目录中的图片声明。
+    monkeypatch.setenv("AGENT_IMAGE_MODELS", "")
+    assert not replace(Config.from_env(workspace=str(project)), model="vision").image_input_supported
+    monkeypatch.setenv("AGENT_IMAGE_MODELS", "legacy")
+    config = Config.from_env(workspace=str(project))
+    assert replace(config, model="legacy").image_input_supported
+    assert not replace(config, model="vision").image_input_supported
+
+
+@pytest.mark.parametrize(("models", "field"), [
+    ([], "models"),
+    ({"bad name": {}}, "模型名称"),
+    ({"ok": {"imageInput": "yes"}}, "imageInput"),
+    ({"ok": {"reasoningEffort": ["high"]}}, "reasoningEffort"),
+    ({"ok": {"reasoningEffort": "synthetic-key"}}, "reasoningEffort"),
+    ({"ok": {"synthetic-key": 1}}, "只支持"),
+])
+def test_invalid_model_catalog_reports_source_without_values(settings_environment, models, field):
+    home, _, project, _ = settings_environment
+    user = write_settings(home / ".coding-agent/settings.json", {"models": models})
+    with pytest.raises(ValueError) as error:
+        Config.from_env(workspace=str(project))
+    assert str(user) in str(error.value) and field in str(error.value)
+    assert "synthetic-key" not in str(error.value)
+
+
 def test_user_bash_defaults_are_behind_environment(settings_environment, monkeypatch):
     home, _, a, _ = settings_environment
     write_settings(home / ".coding-agent/settings.json",

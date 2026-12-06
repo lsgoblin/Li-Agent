@@ -92,6 +92,11 @@
 | [工具批次并发调度](history/log-20261205-parallel-tools.md) | RUN-07 只读工具调度、顺序边界与持久化验收 |
 | [回环 TCP RPC](history/log-20261205-rpc-loopback.md) | API-03 本机监听、鉴权、连接隔离和 stdio 回归 |
 | [Python SDK](history/log-20261206-python-sdk.md) | API-04 进程内会话、订阅和取消验收 |
+| [EXT-04 项目扩展代码重载](history/log-20261205-ext04-reload.md) | 空闲替换、失败保留、授权和工作区边界的本地验证 |
+| [EXT-05 本地可执行扩展包](history/log-20261206-ext05-packages.md) | 安装、启用、更新、卸载与回滚的本机合成包验证 |
+| [已配置模型目录与推理级别](history/log-20261205-model-catalog.md) | MOD-03 模型选择、图片能力配置、推理参数与 403 后恢复验收 |
+| [本地凭据状态与脱敏](history/log-20261206-local-credentials.md) | MOD-04 有效来源、端点作用域、本地状态和认证错误脱敏 |
+| [固定事件状态与结束原因脱敏返修](history/log-20261206-credential-redaction-rework.md) | MOD-04 B1/B2 独立审核返修与回归 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

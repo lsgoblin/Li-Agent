@@ -348,7 +348,8 @@ async def test_explicit_skill_keeps_its_original_arguments_with_reference(tmp_pa
     config = Config(api_key="unused", base_url="http://127.0.0.1:1", model="offline-test",
                     workspace=str(tmp_path), no_skills=True, skill_paths=(str(skill),), trust_project_skills=True)
     raw = "/skill:receipt 归档 @note.txt"
-    expanded, workspace_files = await app._expand_user_input(raw, config, discover_skills(config), workspace_references=True)
+    async with app._expand_user_input(raw, config, discover_skills(config), workspace_references=True) as result:
+        expanded, workspace_files, _ = result
     assert "file-snapshot" in expanded and "Read the supplied note." in expanded
     assert workspace_files is True
     assert parse_skill_message(expanded, workspace_files=workspace_files).arguments == "归档 @note.txt"
