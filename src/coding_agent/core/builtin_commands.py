@@ -20,6 +20,7 @@ COMMANDS = {
     "/history": "列出完成轮次；--messages 列用户消息；--all 列全部节点及可选状态",
     "/tree": "查看当前工作区的会话分支与当前会话位置",
     "/export": "导出当前会话：/export <路径.html 或 路径.jsonl>",
+    "/share": "本地预览会话分享文本：/share；核对后输入 /share copy 复制至 Windows 剪贴板",
     "/import": "导入 JSONL 文件到会话存储：/import <文件路径>",
     "/compact": "主动压缩历史：/compact [保留重点]",
     "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",

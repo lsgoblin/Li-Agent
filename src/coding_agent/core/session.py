@@ -800,6 +800,11 @@ class SessionStore:
             self._publish(new_id, data)
             return new_id
 
+    def render_export_html(self, session_id: str, *, secrets: tuple[str, ...] = ()) -> str:
+        """从会话快照渲染脱敏导出，仅读取原记录。"""
+        state, _, header, pending = self._read(session_id)
+        return render_html(*redact([header, asdict(state), pending], secrets))
+
     def export(self, session_id: str, output: str | Path, *, secrets: tuple[str, ...] = ()) -> Path:
         target = Path(output).resolve()
         suffix = target.suffix.lower()
@@ -808,15 +813,12 @@ class SessionStore:
         if target.is_relative_to(self.root):
             raise ValueError("请选择会话存储目录之外的导出位置。")
         with self.claim(session_id):
-            state, valid_end, header, pending = self._read(session_id)
-            payload = redact({
-                "records": self._records(session_id, valid_end),
-                "state": asdict(state), "header": header, "pending": pending,
-            }, secrets)
             if suffix == ".jsonl":
-                content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in payload["records"])
+                _, valid_end, _, _ = self._read(session_id)
+                records = redact(self._records(session_id, valid_end), secrets)
+                content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
             else:
-                content = render_html(payload["header"], payload["state"], payload["pending"])
+                content = self.render_export_html(session_id, secrets=secrets)
             with staged_write(target, content.encode("utf-8")) as temporary:
                 os.link(temporary, target)
         return target

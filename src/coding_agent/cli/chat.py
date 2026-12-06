@@ -24,7 +24,7 @@ from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.disk import run_disk
-from coding_agent.core.export import redact
+from coding_agent.core.export import export_text, redact
 from coding_agent.core.extensions import (
     ExtensionCommandContext, ExtensionRuntime, format_extension_diagnostic, load_project_extensions,
 )
@@ -38,6 +38,7 @@ from coding_agent.core.tools.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 
 from .clipboard_image import load_clipboard_image
+from .clipboard_text import copy_text
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
 from .keys import build_keybindings
 from .run_input import RunInput
@@ -264,6 +265,7 @@ async def chat(
     shell_pending = False
     images_pending = False
     shown_approval: tuple[str, str] | None = None
+    share_preview: str | None = None
     status = ChatStatus(config)
     skills = SkillCache(config)
     extension_runtime = ExtensionRuntime()
@@ -434,10 +436,13 @@ async def chat(
             return
         except KeyboardInterrupt:
             # 空闲时 Ctrl+C 清掉当前输入。
+            share_preview = None
             continue
         stripped = message.strip()
         if not stripped:
             continue
+        if "\n" in stripped or stripped.split() != ["/share", "copy"]:
+            share_preview = None
         commit_pending()
         shortcut = parse_shell_shortcut(stripped)
         if shortcut is not None:
@@ -647,6 +652,25 @@ async def chat(
                     imported = await run_disk(store.import_session, source, secrets=secrets)
                     console.print(f"已导入会话 {imported}，使用 /open {imported} 打开已完成会话。", markup=False)
                     render_sessions([store.describe(imported)])
+                    continue
+                if command == "/share":
+                    if args == ["copy"]:
+                        if share_preview is None:
+                            raise ValueError("请先用 /share 预览当前会话。")
+                        await run_disk(copy_text, share_preview)
+                        share_preview = None
+                        feedback("已将预览文本复制到剪贴板。")
+                    elif not args:
+                        if session_id is None:
+                            raise ValueError("尚未提交任务，请先创建会话。")
+                        secrets = (config.api_key, *Config.export_secrets_from_env())
+                        html = await run_disk(store.render_export_html, session_id, secrets=secrets)
+                        preview = terminal_text(export_text(html))
+                        console.print(preview, markup=False, highlight=False, emoji=False, soft_wrap=True)
+                        share_preview = preview
+                        feedback("核对上述本地预览后，可输入 /share copy 复制文本。")
+                    else:
+                        raise ValueError("用法：/share 或 /share copy")
                     continue
                 if command == "/export":
                     if session_id is None:

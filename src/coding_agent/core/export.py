@@ -3,6 +3,7 @@
 import json
 import re
 from html import escape
+from html.parser import HTMLParser
 
 from .skill_message import display_meta, display_text, parse_skill_message
 
@@ -18,6 +19,33 @@ def redact(value, secrets: tuple[str, ...]):
     if isinstance(value, list):
         return [redact(item, secrets) for item in value]
     return value
+
+
+def export_text(html: str) -> str:
+    """提取静态 HTML 导出中可见的正文，供终端预览及复制。"""
+    class VisibleText(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.blocks: list[str] = []
+            self.block: list[str] | None = None
+
+        def handle_starttag(self, tag, attrs):
+            if tag in {"h1", "h2", "p", "pre"}:
+                self.block = []
+
+        def handle_data(self, data):
+            if self.block is not None:
+                self.block.append(data)
+
+        def handle_endtag(self, tag):
+            if tag in {"h1", "h2", "p", "pre"} and self.block is not None:
+                self.blocks.append("".join(self.block))
+                self.block = None
+
+    parser = VisibleText()
+    parser.feed(html)
+    parser.close()
+    return "\n\n".join(parser.blocks)
 
 
 def _session_title(header: dict) -> str:
