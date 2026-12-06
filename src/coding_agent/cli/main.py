@@ -10,18 +10,19 @@ import asyncio
 import os
 import sys
 from dataclasses import replace, asdict
+from decimal import DecimalException, Underflow, localcontext
 from pathlib import Path
 
 import typer
 
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
-from coding_agent.config import Config, StartupEnv, project_root
+from coding_agent.config import Config, StartupEnv, load_model_prices, project_root
 from coding_agent.core.images import load_images
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_retention
+from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_retention, render_usage
 from .chat import chat
 from .json_events import JsonEvents
 from .rpc import run_rpc
@@ -496,6 +497,22 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
             console.print(f"pending_step={pending['step']} tools={','.join(names)}；需人工核对，禁止自动重放。", markup=False)
         if state.summary:
             console.print("summary:", state.summary, markup=False, highlight=False, emoji=False)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("usage")
+def usage_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
+    """离线查看会话用量及按用户配置单价估算的成本。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        with localcontext() as decimal_context:
+            decimal_context.traps[Underflow] = True
+            render_usage(store.metrics(session_id), load_model_prices())
+    except DecimalException:
+        render_error(ValueError("成本超出可估算的十进制范围。"), stderr=True)
+        raise typer.Exit(code=2) from None
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

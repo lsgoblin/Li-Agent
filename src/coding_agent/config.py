@@ -9,6 +9,7 @@ import json
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from agent_ai.types import REASONING_EFFORTS
@@ -75,7 +76,7 @@ def project_root(workspace: Path) -> Path:
     return next((p for p in (workspace, *workspace.parents) if (p / ".git").exists()), workspace)
 
 
-def read_settings(path: Path) -> dict:
+def read_settings(path: Path, *, parse_float=float) -> dict:
     try:
         with path.open("rb") as stream:
             data = stream.read(65537)
@@ -86,7 +87,7 @@ def read_settings(path: Path) -> dict:
     if len(data) > 65536:
         raise ValueError(f"{path}：设置文件超过 64 KiB。")
     try:
-        value = json.loads(data.decode("utf-8-sig"))
+        value = json.loads(data.decode("utf-8-sig"), parse_float=parse_float)
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path}：JSON 格式错误（第 {exc.lineno} 行，第 {exc.colno} 列）。") from None
     except (ValueError, RecursionError):
@@ -214,8 +215,8 @@ def _model_profiles(path: Path, settings: dict) -> dict[str, ModelProfile]:
         source = f"{path} [models 第 {index} 项]"
         if not model or any(c.isspace() or not c.isprintable() for c in model):
             raise ValueError(f"{source} 模型名称必须非空且不含空白或控制字符。")
-        if not isinstance(options, dict) or options.keys() - {"imageInput", "reasoningEffort"}:
-            raise ValueError(f"{source} 只支持 imageInput 和 reasoningEffort。")
+        if not isinstance(options, dict) or options.keys() - {"imageInput", "reasoningEffort", "pricing"}:
+            raise ValueError(f"{source} 只支持 imageInput、reasoningEffort 和 pricing。")
         image_input = options.get("imageInput", False)
         if type(image_input) is not bool:
             raise ValueError(f"{source} [imageInput] 必须是布尔值。")
@@ -224,6 +225,52 @@ def _model_profiles(path: Path, settings: dict) -> dict[str, ModelProfile]:
             raise ValueError(f"{source} [reasoningEffort] 必须是 {'、'.join(REASONING_EFFORTS)} 或 null。")
         profiles[model] = ModelProfile(image_input, effort)
     return profiles
+
+
+PRICE_BUCKETS = ("input", "output", "cacheRead", "cacheWrite")
+
+
+@dataclass(frozen=True)
+class ModelPricing:
+    currency: str
+    per_tokens: int
+    rates: dict[str, Decimal]
+
+
+def load_model_prices() -> dict[str, ModelPricing]:
+    """只为离线用量报告读取单价，不要求加载模型连接配置。"""
+    path = Path.home() / ".coding-agent/settings.json"
+    settings = read_settings(path, parse_float=Decimal)
+    profiles = _model_profiles(path, settings)
+    prices = {}
+    for index, model in enumerate(profiles, 1):
+        raw = settings["models"][model].get("pricing")
+        if raw is None:
+            continue
+        source = f"{path} [models 第 {index} 项 pricing]"
+        if not isinstance(raw, dict) or raw.keys() - {"currency", "perTokens", *PRICE_BUCKETS}:
+            raise ValueError(f"{source} 须为含 currency、perTokens 与单价项的对象。")
+        currency = raw.get("currency")
+        if (not isinstance(currency, str) or len(currency) != 3
+                or not currency.isascii() or not currency.isalpha() or not currency.isupper()):
+            raise ValueError(f"{source} [currency] 须为三个大写 ASCII 字母。")
+        unit = raw.get("perTokens")
+        if type(unit) is not int or unit < 1:
+            raise ValueError(f"{source} [perTokens] 须为正整数。")
+        rates = {}
+        for key in PRICE_BUCKETS:
+            value = raw.get(key)
+            if value is None:
+                continue
+            try:
+                rate = Decimal(value) if type(value) in (Decimal, int, str) else Decimal(-1)
+                if not rate.is_finite() or rate < 0:
+                    raise InvalidOperation
+            except InvalidOperation:
+                raise ValueError(f"{source} [{key}] 须为有限非负十进制数。") from None
+            rates[key] = rate
+        prices[model] = ModelPricing(currency, unit, rates)
+    return prices
 
 
 @dataclass(frozen=True)

@@ -15,9 +15,10 @@ from .transcript import Transcript
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
-from coding_agent.config import ApprovalConfig, Config
+from coding_agent.config import PRICE_BUCKETS, ApprovalConfig, Config, ModelPricing
 from coding_agent.core.export import redact
 from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE
+from coding_agent.core.metrics import estimate_model_cost
 from .status import metrics_text
 
 console = Console()
@@ -108,6 +109,38 @@ def approval_text(request: dict, config: Config | ApprovalConfig) -> str:
 
 def render_approval(request: dict, config: Config | ApprovalConfig) -> None:
     console.print(terminal_text(approval_text(request, config)), markup=False, highlight=False, emoji=False)
+
+
+def render_usage(items: list[dict], prices: dict[str, ModelPricing]) -> None:
+    """展示逐请求指标和按币种分组的估算小计。"""
+    by_model = defaultdict(list)
+    for item in items:
+        by_model[item["model"]].append(item)
+    secrets = Config.export_secrets_from_env()
+    lines = ["按当前用户单价估算，实际费用以账单为准。", metrics_text(items)]
+    subtotals = {}
+    covered = 0
+    for model, requests in sorted(by_model.items()):
+        pricing = prices.get(model)
+        amount, estimated, missing = estimate_model_cost(requests, pricing)
+        covered += estimated
+        lines.append(f"模型 {terminal_text(redact(model, secrets))} · {metrics_text(requests)}")
+        if pricing:
+            rates = " ".join(f"{key}={pricing.rates.get(key, '?')}" for key in PRICE_BUCKETS)
+            lines.append(f"  当前单价 {pricing.currency} / {pricing.per_tokens} token · {rates}")
+        if amount is not None and pricing:
+            subtotals[pricing.currency] = subtotals.get(pricing.currency, 0) + amount
+            lines.append(f"  估算小计 {amount:.12g} {pricing.currency} · 覆盖 {estimated}/{len(requests)} 请求")
+        if missing:
+            lines.append("  未估算 · " + "，".join(f"{reason} {count} 请求" for reason, count in missing.items()))
+    lines.append(f"估算覆盖 {covered}/{len(items)} 个已记录请求")
+    if subtotals:
+        amounts = " / ".join(f"{amount:.12g} {currency}" for currency, amount in sorted(subtotals.items()))
+        lines.append(f"按币种估算小计（仅覆盖请求） {amounts}")
+    else:
+        lines.append("费用估算未知")
+    for line in lines:
+        console.print(line, markup=False, highlight=False, emoji=False)
 
 
 def render_diagnostics(
