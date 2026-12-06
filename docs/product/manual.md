@@ -295,6 +295,23 @@ uv run li-agent chat --temporary --workspace D:/test/agent-playground
 
 临时会话中的文件工具仍真实操作工作区。退出前可以显式 `/export` 保存记录；退出后不能通过原内存会话 ID 找回它。
 
+### 归档旧会话与清理归档
+
+会话保留期由手动执行 `prune` 时指定。先用 `--dry-run` 查看候选和受保护的会话，再去掉该参数执行。下例只考虑指定工作区中最后修改时间早于 30 天且正常完成的会话，每次最多归档 20 个。省略 `--workspace` 时扫描所选存储目录的所有工作区，`--sessions-dir` 可指定存储目录。
+
+```powershell
+uv run li-agent prune --older-than 30 --workspace D:/test/agent-playground --limit 20 --dry-run
+uv run li-agent prune --older-than 30 --workspace D:/test/agent-playground --limit 20
+uv run li-agent sessions --archived --workspace D:/test/agent-playground
+uv run li-agent restore SESSION_ID
+```
+
+归档会话可从 `sessions --archived` 查到。恢复后可用 `show` 或 `chat --session` 打开。恢复保留原修改时间，因此同一保留期可能再选中它。待审批、未决、待恢复及无法完整读取的会话保持原位。执行时若遇到活动锁或文件变化，命令会报告该项失败并继续尝试其他候选。
+
+`prune --purge` 永久删除符合保留期的已归档日志。年龄仍按归档前的最后修改时间算，刚归档的旧会话也可能符合阈值。可用同样的选项先预览，例如 `uv run li-agent prune --older-than 90 --purge --limit 20 --dry-run`。这些命令仅处理本地存储，无需模型或 API key。详见[会话保留期与归档契约](../spec/runtime-events.md#会话保留期与归档)。
+
+永久清理目前使用 Windows 的按句柄删除。无法确认文件身份、归档被占用或平台缺少按句柄删除能力时，该项会显示为跳过并保留文件。归档和恢复仍可用。
+
 ### 5.1 人工审批与安全继续
 
 当 Bash 命令被标记为 `requires_approval`，该条命令尚未执行。输入 `/approval` 查看精确命令、参数、工作区、当前 Bash 路径和审批标识，再明确选择：

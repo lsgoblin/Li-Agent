@@ -45,6 +45,49 @@ def exclusive_file_lock(path: Path, busy_message: str):
 
 
 @contextmanager
+def open_for_archive_purge(path: Path):
+    """在 Windows 上用同一文件句柄读取和标记删除，关闭句柄时生效。"""
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = (
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    )
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    kernel.SetFileInformationByHandle.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD,
+    )
+    kernel.SetFileInformationByHandle.restype = wintypes.BOOL
+    generic_read, delete = 0x80000000, 0x00010000
+    share_read, open_existing, open_reparse_point = 1, 3, 0x00200000
+    handle = kernel.CreateFileW(str(path), generic_read | delete, share_read,
+                                None, open_existing, open_reparse_point, None)
+    if handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        kernel.CloseHandle(handle)
+        raise
+
+    def mark_for_deletion() -> None:
+        disposition = ctypes.c_ubyte(1)
+        file_disposition_info = 4
+        if not kernel.SetFileInformationByHandle(
+            handle, file_disposition_info, ctypes.byref(disposition), ctypes.sizeof(disposition),
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    with os.fdopen(descriptor, "rb") as file:
+        yield file, mark_for_deletion
+
+
+@contextmanager
 def staged_write(target: Path, content: bytes):
     """在同一目录准备完整文件，交给调用方替换目标。"""
     path = None

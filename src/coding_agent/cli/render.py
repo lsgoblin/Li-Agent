@@ -279,6 +279,51 @@ def render_sessions(entries: list[dict]) -> None:
         )
 
 
+def render_retention(plan: dict, *, action: str, dry_run: bool,
+                     results: list[dict]) -> None:
+    """展示保留期预览或逐会话结果；不展开会话正文。"""
+    mode = "清理" if action == "purge" else "归档"
+    scope = "已归档" if plan["archived"] else "活动"
+    eligible = sum(entry["eligible"] for entry in plan["entries"])
+    console.print(
+        f"{mode}{'预览' if dry_run else '结果'}：保留期 {plan['older_than_days']} 天，"
+        f"范围={scope}，候选 {eligible}，保护 {len(plan['entries']) - eligible}",
+        markup=False, highlight=False, emoji=False,
+    )
+    outcome = {item["session_id"]: item for item in results}
+    for entry in plan["entries"]:
+        name = json.dumps(entry["name"], ensure_ascii=False)
+        workspace = json.dumps(entry["workspace"], ensure_ascii=False)
+        if not entry["eligible"]:
+            console.print(
+                f"保护 {entry['session_id']} reason={entry['reason']}",
+                markup=False, highlight=False, emoji=False,
+            )
+        elif dry_run:
+            console.print(
+                f"可{mode} {entry['session_id']} name={name} workspace={workspace}",
+                markup=False, highlight=False, emoji=False,
+            )
+        else:
+            item = outcome.get(entry["session_id"])
+            if item is None:
+                reason = "文件已不存在或无法确认归档文件身份" if action == "purge" else "已不存在"
+                console.print(f"跳过 {entry['session_id']} reason={reason}",
+                              markup=False, highlight=False, emoji=False)
+            elif item["ok"]:
+                console.print(
+                    f"已{mode} {entry['session_id']} name={name} workspace={workspace}",
+                    markup=False, highlight=False, emoji=False,
+                )
+            else:
+                console.print(f"失败 {entry['session_id']} reason={item['reason']}",
+                              markup=False, highlight=False, emoji=False)
+    if not dry_run:
+        failed = sum(not item["ok"] for item in results)
+        console.print(f"完成 {len(results) - failed}，失败 {failed}，跳过 {eligible - len(results)}",
+                      markup=False, highlight=False, emoji=False)
+
+
 def render_state(state: AgentState, *, show_content: bool = True, show_bash_results=False, expanded_tools=False) -> None:
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)

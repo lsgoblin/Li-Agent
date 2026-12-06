@@ -20,7 +20,7 @@ from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval
+from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_retention
 from .chat import chat
 from .json_events import JsonEvents
 from .rpc import run_rpc
@@ -345,11 +345,62 @@ def trust_extensions_command(
 def sessions_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="只列出指定工作区的会话"),
+    archived: bool = typer.Option(False, "--archived", help="列出已归档会话"),
 ) -> None:
     """列出本地会话，不需要 API key。"""
     try:
         store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
-        render_sessions(store.summaries(workspace))
+        render_sessions(store.summaries(workspace, archived=archived))
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
+@app.command("prune")
+def prune_command(
+    older_than: float = typer.Option(..., "--older-than", help="按最后活动时间计算的保留天数"),
+    workspace: str | None = typer.Option(None, "--workspace", "-w", help="只处理指定工作区的会话"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="只预览，不移动或删除"),
+    limit: int | None = typer.Option(None, "--limit", help="本次最多处理的会话数"),
+    purge: bool = typer.Option(False, "--purge", help="只清理 archive/ 中超过保留期的会话"),
+    sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """归档旧会话；--purge 只清理已归档会话，不请求模型。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        plan = store.retention_plan(older_than, workspace=workspace, limit=limit, archived=purge)
+        results = []
+        if not dry_run:
+            apply = store.purge if purge else store.archive
+            for entry in plan["entries"]:
+                if not entry["eligible"]:
+                    continue
+                try:
+                    changed = apply(entry["session_id"], cutoff_ns=plan["cutoff_ns"], stamp=entry["stamp"])
+                except (RuntimeError, ValueError, OSError) as exc:
+                    results.append({"session_id": entry["session_id"], "ok": False, "reason": str(exc)})
+                else:
+                    if changed:
+                        results.append({"session_id": entry["session_id"], "ok": True, "reason": ""})
+        render_retention(plan, action="purge" if purge else "archive", dry_run=dry_run,
+                         results=results)
+        failed = any(not item["ok"] for item in results)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+    if failed:
+        raise typer.Exit(code=1)
+
+
+@app.command("restore")
+def restore_command(
+    session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
+) -> None:
+    """把已归档会话恢复到活动目录，不请求模型。"""
+    try:
+        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        store.restore(session_id)
+        console.print(f"已恢复 {session_id}", markup=False, highlight=False)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc

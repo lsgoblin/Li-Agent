@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, fields, replace
 from contextlib import contextmanager
+from datetime import datetime
 from io import BytesIO
 import json
 import hashlib
@@ -12,13 +13,15 @@ import os
 from pathlib import Path
 import re
 import math
+import stat
+import time
 from typing import Any
 from uuid import uuid4
 
 from agent_core.state import AgentState
 
 from .context import group_messages, shorten_latest_tool_results
-from .disk import exclusive_file_lock, staged_write
+from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import approval_request, approved_messages
 from .images import validate_image_records
@@ -219,9 +222,12 @@ class SessionStore:
             ids.add(call_id)
         return data
 
-    def _read(self, session_id: str) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
-        with self._path(session_id).open("rb") as file:
+    def _read_path(self, session_id: str, path: Path) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
+        with path.open("rb") as file:
             return self._replay(session_id, file)
+
+    def _read(self, session_id: str) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
+        return self._read_path(session_id, self._path(session_id))
 
     @staticmethod
     def _file_stamp(stat: os.stat_result) -> tuple[int, ...]:
@@ -890,8 +896,15 @@ class SessionStore:
             _, valid_end, _, _ = self._read(session_id)
             self._append_record(session_id, valid_end, {"name": name})
 
-    def describe(self, session_id: str) -> dict[str, Any]:
-        state, _, header, pending = self._read(session_id)
+    def describe(self, session_id: str, *, archived: bool = False) -> dict[str, Any]:
+        if archived:
+            path = self._archived_path(session_id)
+            info = self._plain_stat(path)
+            state, _, header, pending = self._read_path(session_id, path)
+            modified_ns = info.st_mtime_ns
+        else:
+            state, _, header, pending = self._read(session_id)
+            modified_ns = self._modified_ns(session_id)
         status = "fork_draft" if "draft_prompt" in header else state.stop_reason or "ready"
         if header.get("navigation_pending"):
             status = "navigation"
@@ -906,7 +919,7 @@ class SessionStore:
             "imported_from_session_id": header.get("imported_from_session_id"),
             "step": state.step,
             "stop_reason": "interrupted_tools" if pending else status,
-            "modified_ns": self._modified_ns(session_id),
+            "modified_ns": modified_ns,
         }
 
     @staticmethod
@@ -1048,20 +1061,21 @@ class SessionStore:
                         {"done", "requires_approval", "no_progress", "interrupted_tools", "fork_draft",
                          "navigation", "context_overflow"}}
 
-    def summaries(self, workspace: str | Path | None = None) -> list[dict[str, Any]]:
+    def summaries(self, workspace: str | Path | None = None, *, archived: bool = False) -> list[dict[str, Any]]:
         root = Path(workspace).resolve() if workspace is not None else None
         result = []
-        for session_id in self.list_sessions():
+        for session_id in (self.list_archived() if archived else self.list_sessions()):
             try:
-                entry = self.describe(session_id)
+                entry = self.describe(session_id, archived=archived)
+                if root is not None and (
+                    entry["workspace"] is None or Path(entry["workspace"]).resolve() != root
+                ):
+                    continue
             except (OSError, ValueError, RuntimeError):
                 if root is None:
                     result.append({"session_id": session_id, "error": True, "modified_ns": 0})
                 continue
-            if root is None or (
-                entry["workspace"] is not None and Path(entry["workspace"]).resolve() == root
-            ):
-                result.append(entry)
+            result.append(entry)
         return sorted(result, key=lambda entry: (entry["modified_ns"], entry["session_id"]), reverse=True)
 
     def pending(self, session_id: str) -> dict[str, Any] | None:
@@ -1072,19 +1086,221 @@ class SessionStore:
         path = self._path(session_id)
         if not path.is_file():
             raise FileNotFoundError(f"会话不存在：{session_id}")
-        lock_path = path.with_suffix(".lock")
-        if not lock_path.resolve().is_relative_to(self.root):
-            raise ValueError("锁文件路径超出存储目录。")
-        with exclusive_file_lock(lock_path, "会话正在另一个进程中运行。"):
+        with exclusive_file_lock(self._lock_path(session_id), "会话正在另一个进程中运行。"):
             try:
                 self._write_heads[session_id] = None
                 yield
             finally:
                 self._write_heads.pop(session_id, None)
 
+    def _lock_path(self, session_id: str) -> Path:
+        self._path(session_id)
+        lock_path = self.root / f"{session_id}.lock"
+        if not lock_path.resolve().is_relative_to(self.root):
+            raise ValueError("锁文件路径超出存储目录。")
+        return lock_path
+
+    @contextmanager
+    def _locked(self, session_id: str):
+        """归档/恢复/清理与 claim 共用同一会话锁，不需要活动文件存在。"""
+        lock_path = self._lock_path(session_id)
+        try:
+            self._plain_stat(lock_path)
+        except FileNotFoundError:
+            if not self.root.is_dir():
+                raise
+        with exclusive_file_lock(lock_path, "会话正在另一个进程中运行。"):
+            yield
+
+    @staticmethod
+    def _is_plain_stat(info: os.stat_result, *, directory: bool = False) -> bool:
+        valid_type = stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode)
+        return (valid_type
+                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and (directory or info.st_nlink == 1))
+
+    def _plain_stat(self, path: Path, *, directory: bool = False) -> os.stat_result:
+        info = path.lstat()
+        if not self._is_plain_stat(info, directory=directory):
+            raise ValueError("会话维护路径必须是普通目录或独立的普通文件。")
+        return info
+
     def list_sessions(self) -> list[str]:
+        return self._list_sessions(self.root)
+
+    @staticmethod
+    def _list_sessions(root: Path) -> list[str]:
         return sorted(
-            path.stem for path in self.root.glob("*.jsonl")
+            path.stem for path in root.glob("*.jsonl")
             if path.is_file() and not path.is_symlink()
             and re.fullmatch(r"[0-9a-f]{32}", path.stem)
         )
+
+    def _archive_root(self) -> Path:
+        path = self.root / "archive"
+        try:
+            self._plain_stat(path, directory=True)
+        except FileNotFoundError:
+            pass
+        return path
+
+    def _archived_path(self, session_id: str) -> Path:
+        return self._archive_root() / self._path(session_id).name
+
+    def list_archived(self) -> list[str]:
+        return self._list_sessions(self._archive_root())
+
+    @staticmethod
+    def _retention_cutoff(older_than_days: float, now: datetime | float | None = None) -> int:
+        if type(older_than_days) not in (int, float) or not math.isfinite(older_than_days) or older_than_days < 0:
+            raise ValueError("保留期必须是非负天数。")
+        if now is None:
+            now_seconds = time.time()
+        elif isinstance(now, datetime):
+            now_seconds = now.timestamp()
+        elif type(now) in (int, float) and math.isfinite(now):
+            now_seconds = float(now)
+        else:
+            raise ValueError("now 必须是时间或时间戳。")
+        try:
+            return int((now_seconds - older_than_days * 86_400) * 1_000_000_000)
+        except OverflowError as exc:
+            raise ValueError("保留期超出可计算范围。") from exc
+
+    @staticmethod
+    def _retention_reason(state: AgentState, header: dict[str, Any], pending: dict[str, Any] | None) -> str:
+        if pending is not None:
+            return "存在未决工具结果"
+        if "draft_prompt" in header:
+            return "分支原文待编辑"
+        if header.get("navigation_pending"):
+            return "历史节点待继续"
+        if not state.finished or state.stop_reason != "done":
+            return f"未完成（{state.stop_reason or 'ready'}）"
+        return ""
+
+    def _read_for_retention(self, session_id: str, path: Path, info: os.stat_result):
+        state, valid_end, header, pending = self._read_path(session_id, path)
+        if valid_end != info.st_size:
+            raise ValueError("会话日志有不完整尾行。")
+        if self._file_stamp(self._plain_stat(path)) != self._file_stamp(info):
+            raise ValueError("读取期间会话日志已变化。")
+        return header, self._retention_reason(state, header, pending)
+
+    def retention_plan(
+        self, older_than_days: float, *, workspace: str | Path | None = None,
+        now: datetime | float | None = None, limit: int | None = None, archived: bool = False,
+    ) -> dict[str, Any]:
+        """只读预览：列出超过保留期且可归档/清理的会话及受保护原因。"""
+        if limit is not None and (type(limit) is not int or limit < 1):
+            raise ValueError("limit 必须是正整数。")
+        cutoff_ns = self._retention_cutoff(older_than_days, now)
+        root = Path(workspace).resolve() if workspace is not None else None
+        entries = []
+        archive_root = self._archive_root()
+        scan_root = archive_root if archived else self.root
+        for session_id in self._list_sessions(scan_root):
+            path = scan_root / f"{session_id}.jsonl"
+            name, workspace_path, stamp, modified_ns = "", None, None, 0
+            try:
+                info = self._plain_stat(path)
+                modified_ns = info.st_mtime_ns
+                if modified_ns >= cutoff_ns:
+                    continue
+                header, reason = self._read_for_retention(session_id, path, info)
+                workspace_path = header.get("workspace")
+                if root is not None and (workspace_path is None or Path(workspace_path).resolve() != root):
+                    continue
+                name = header.get("name") or " ".join(header["task"].split())[:80]
+                stamp = self._file_stamp(info)
+            except (OSError, ValueError, RuntimeError) as exc:
+                if root is not None:
+                    continue
+                reason = f"无法读取：{type(exc).__name__}"
+            entries.append({"session_id": session_id, "name": name, "workspace": workspace_path,
+                            "modified_ns": modified_ns, "eligible": not reason, "reason": reason,
+                            "stamp": stamp})
+        entries.sort(key=lambda entry: (entry["modified_ns"], entry["session_id"]))
+        if limit is not None:
+            keep = {entry["session_id"] for entry in [item for item in entries if item["eligible"]][:limit]}
+            entries = [entry for entry in entries if not entry["eligible"] or entry["session_id"] in keep]
+        return {"cutoff_ns": cutoff_ns, "archived": archived,
+                "older_than_days": older_than_days, "entries": entries}
+
+    def _purge_archive(self, session_id: str, source: Path, info: os.stat_result) -> bool:
+        # 普通路径 unlink 无法保证校验后仍指向同一对象。
+        if os.name != "nt" or not (info.st_dev and info.st_ino):
+            return False
+        expected = self._file_stamp(info)
+        try:
+            with open_for_archive_purge(source) as (file, mark_for_deletion):
+                opened = os.fstat(file.fileno())
+                # Windows 的路径与句柄 stat 可能给出不同的 st_ctime 语义。
+                if (not self._is_plain_stat(opened) or not os.path.samestat(opened, info)
+                        or (opened.st_size, opened.st_mtime_ns) != (info.st_size, info.st_mtime_ns)):
+                    return False
+                state, valid_end, header, pending = self._replay(session_id, file)
+                if valid_end != opened.st_size:
+                    raise ValueError("会话日志有不完整尾行。")
+                reason = self._retention_reason(state, header, pending)
+                if reason:
+                    raise ValueError(f"会话受保护：{reason}。")
+
+                self._archive_root()
+                before_delete = os.fstat(file.fileno())
+                current = source.lstat()
+                if (not self._is_plain_stat(before_delete) or not self._is_plain_stat(current)
+                        or self._file_stamp(before_delete) != self._file_stamp(opened)
+                        or self._file_stamp(current) != expected):
+                    return False
+                mark_for_deletion()
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError) or getattr(exc, "winerror", None) == 32:
+                return False
+            raise
+        return True
+
+    def _apply_retention(
+        self, session_id: str, action: str, cutoff_ns: int | None, stamp: tuple[int, ...] | None,
+    ) -> bool:
+        with self._locked(session_id):
+            active, archived = self._path(session_id), self._archived_path(session_id)
+            source, target = (active, archived) if action == "archive" else (archived, active)
+            try:
+                info = self._plain_stat(source)
+            except FileNotFoundError:
+                if action == "restore":
+                    raise
+                return False
+            if cutoff_ns is not None and info.st_mtime_ns >= cutoff_ns:
+                raise ValueError("会话在保留期内。")
+            if stamp is not None and self._file_stamp(info) != stamp:
+                if action == "purge":
+                    return False
+                raise ValueError("预览后会话已变化，请重新运行。")
+            if action != "purge":
+                _, reason = self._read_for_retention(session_id, source, info)
+                if reason:
+                    raise ValueError(f"会话受保护：{reason}。")
+                if action == "archive":
+                    target.parent.mkdir(exist_ok=True)
+            self._archive_root()
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                pass
+            else:
+                raise FileExistsError(f"目标目录已有同 ID 会话：{session_id}")
+            if action == "purge":
+                return self._purge_archive(session_id, source, info)
+            os.replace(source, target)
+            return True
+
+    def archive(self, session_id: str, *, cutoff_ns: int | None = None, stamp: tuple[int, ...] | None = None) -> bool:
+        return self._apply_retention(session_id, "archive", cutoff_ns, stamp)
+
+    def restore(self, session_id: str) -> bool:
+        return self._apply_retention(session_id, "restore", None, None)
+
+    def purge(self, session_id: str, *, cutoff_ns: int | None = None, stamp: tuple[int, ...] | None = None) -> bool:
+        return self._apply_retention(session_id, "purge", cutoff_ns, stamp)
