@@ -43,6 +43,7 @@
 | 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) |
 | 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md)、[UI 定制契约](spec/ui.md)、[扩展包契约](spec/packages.md) |
 | 在脚本中读取运行事件 | [JSONL 输出](spec/runtime-events.md#jsonl-输出)、[验收记录](history/log-20261201-json-events.md) |
+| 从 Python 创建、恢复和控制会话 | [Python SDK](spec/sdk.md) |
 | 自定义常用提示模板 | [提示模板契约](spec/prompt-templates.md)、[验收记录](history/log-20261201-prompt-templates.md) |
 | 安装或移除静态资源扩展包 | [扩展包契约](spec/packages.md)、[验收记录](history/log-20261202-extension-packages.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
@@ -90,6 +91,7 @@
 | [FIX-005 `diagnose` 恢复指引复验](history/log-20261205-fix005-verify.md) | 短结果、自定义/特殊字符目录、真实 PowerShell 生成命令开同一会话；源码无需改，缺陷销项 |
 | [工具批次并发调度](history/log-20261205-parallel-tools.md) | RUN-07 只读工具调度、顺序边界与持久化验收 |
 | [回环 TCP RPC](history/log-20261205-rpc-loopback.md) | API-03 本机监听、鉴权、连接隔离和 stdio 回归 |
+| [Python SDK](history/log-20261206-python-sdk.md) | API-04 进程内会话、订阅和取消验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

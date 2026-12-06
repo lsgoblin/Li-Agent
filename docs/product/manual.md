@@ -729,6 +729,8 @@ Skills 只使用以下 JSON 配置子集；文件为用户 `~/.coding-agent/sett
 
 ## 16. 开发者接口
 
+Python 程序可通过 `from coding_agent.sdk import AgentSession, Config` 调用同一运行时。首次 `await session.submit(message)` 创建持久会话。保存 ID 后，可构造一个绑定该 ID 的句柄，使用 `await session.resume()` 恢复。订阅、取消和完整用法见 [Python SDK](../spec/sdk.md)。
+
 应用可通过 `BashOptions` 注入 Shell 路径、执行后端、命令前缀和纯上下文 hook；契约与纯度要求见 [工具契约的应用注入一节](../spec/tools.md#应用注入bashoptions)。
 
 ## 17. 提示模板

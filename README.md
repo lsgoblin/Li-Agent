@@ -85,6 +85,7 @@ uv run li-agent chat --workspace D:/work/demo
 | [产品说明书](docs/product/manual.md) | 安装、配置、日常操作、命令速查、排障 |
 | [功能清单](docs/product/features.md) | 能力、状态、优先级、验收标准、已知限制 |
 | [实现契约](docs/spec/runtime-events.md) | 事件协议、工具、审批、Skills、上下文、重试 |
+| [Python SDK](docs/spec/sdk.md) | 从 Python 创建、恢复和控制会话 |
 | [架构说明](docs/design/architecture.md) | 模块、依赖、数据流 |
 | [决策记录](docs/design/decisions.md) | 关键取舍与理由 |
 | [评测说明](evals/tasks/README.md) | 任务集、运行方式与统计口径 |

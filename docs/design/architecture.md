@@ -119,6 +119,8 @@ __main__ / coding-agent
 
 `AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、write、bash 及默认工具集的组装属于编程应用。
 
+`coding_agent.sdk.AgentSession` 提供进程内的异步调用入口，使用与 CLI、RPC 相同的应用入口和文件会话锁。句柄负责绑定会话 ID、分发订阅和协调等待中的任务取消。见 [Python SDK](../spec/sdk.md)。
+
 `agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件协议](../spec/runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 已消费事件实时渲染，工具中途更新见同一协议。
 
 运行时的可选 `prepare_messages(messages, schemas)` 回调支持同步结果或 Awaitable，接收完整历史并返回本次发送视图，不覆盖 `AgentState.messages`。应用默认注入 `SummaryContext`，按完整 assistant 与本批全部 tool 结果分组，保留所有 system、初始任务和最新非 system 组，reasoning 随对应消息保留。超预算时对移除范围生成事实摘要，成功与失败范围分别缓存；失败时回退到 `compact()`。固定内容仍无法容纳时以 `context_overflow` 停止，不增加请求步数；取消向上传播。
