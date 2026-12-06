@@ -29,6 +29,7 @@ PrepareMessagesFn = Callable[
 ]
 
 StateHook = Callable[[AgentState], None | Awaitable[None]]
+MAX_PARALLEL_TOOLS = 4
 
 
 async def run(
@@ -89,8 +90,7 @@ async def run(
     stable = True
     checkpoint_failed = False
     turn_active = False
-    active_tool: StreamEvent | None = None
-    tool_started = 0.0
+    active_tools: dict[str, tuple[StreamEvent, float]] = {}
     failure = ""
     run_id = uuid4().hex
     sequence = 0
@@ -120,6 +120,83 @@ async def run(
             except BaseException:
                 checkpoint_failed = True
                 raise
+
+    def can_run_parallel(call: StreamEvent) -> bool:
+        try:
+            tool = tools.get(call.tool_name)
+        except KeyError:
+            return False
+        return tool.parallel_safe is True and not tool.supports_updates
+
+    async def start_tool(call: StreamEvent, *, skipped: bool) -> float:
+        started = monotonic()
+        active_tools[call.tool_call_id] = (call, started)
+        await emit("tool_start", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
+                   arguments=call.tool_args_raw, skipped=skipped)
+        return started
+
+    async def execute_tool(call: StreamEvent, started: float):
+        arguments = {}
+        try:
+            arguments = json.loads(call.tool_args_raw)
+            if not isinstance(arguments, dict):
+                raise ValueError("工具参数必须是 JSON 对象。")
+            tool = tools.get(call.tool_name)
+            if set(arguments) - set(tool.parameters.get("properties", {})):
+                raise ValueError("工具参数包含未声明的字段。")
+
+            async def update(result):
+                await emit("tool_update", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
+                           result=result, elapsed=monotonic() - started)
+
+            result = await tool.execute(**arguments, **({"on_update": update} if tool.supports_updates else {}))
+        except Exception as exc:
+            result = ToolResult(False, f"{type(exc).__name__}: {exc}")
+        return arguments, result
+
+    def append_tool_result(call: StreamEvent, arguments, result: ToolResult, *, skipped: bool = False) -> None:
+        if not skipped:
+            if result.meta.get("requires_approval"):
+                state.stop_reason = "requires_approval"
+            else:
+                signature = (
+                    json.dumps([call.tool_name, arguments], ensure_ascii=False, sort_keys=True)
+                    if result.ok else f"error:{result.meta.get('error_signature', result.content)}"
+                )
+                if state.record_action(signature, no_progress_limit) and not state.stop_reason:
+                    state.stop_reason = "no_progress"
+        state.messages.append({
+            "role": "tool",
+            "tool_call_id": call.tool_call_id,
+            "content": result.to_message(),
+            **({"approval_required": True,
+                **({"approval_contract": result.meta["approval_contract"]}
+                   if "approval_contract" in result.meta else {})}
+               if result.meta.get("requires_approval") else {}),
+        })
+
+    async def end_tool(call: StreamEvent, result: ToolResult, elapsed: float, *, skipped: bool = False) -> None:
+        del active_tools[call.tool_call_id]
+        await emit("tool_end", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
+                   result=result, skipped=skipped, elapsed=elapsed)
+
+    async def run_parallel(group: list[StreamEvent]) -> None:
+        async def execute(call, started):
+            arguments, result = await execute_tool(call, started)
+            return call, arguments, result, monotonic() - started
+
+        completed = {}
+        starts = [(call, await start_tool(call, skipped=False)) for call in group]
+        async with asyncio.TaskGroup() as tasks:
+            jobs = [tasks.create_task(execute(call, started)) for call, started in starts]
+            for ready in asyncio.as_completed(jobs):
+                call, arguments, result, elapsed = await ready
+                completed[call.tool_call_id] = (arguments, result)
+                await end_tool(call, result, elapsed)
+
+        # 完成事件可以乱序，动作签名和持久化消息仍按模型请求顺序写入。
+        for call in group:
+            append_tool_result(call, *completed[call.tool_call_id])
 
     try:
         await emit("run_start", turn_start_step=state.turn_start_step, tokens_out=state.tokens_out)
@@ -269,63 +346,38 @@ async def run(
                 if isawaitable(result):
                     await result
 
-            for call in calls:
-                active_tool = call
-                tool_started = monotonic()
+            index = 0
+            while index < len(calls):
+                call = calls[index]
+                group = [call]
                 skipped = bool(state.stop_reason)
-                await emit("tool_start", tool_call_id=call.tool_call_id,
-                           tool_name=call.tool_name, arguments=call.tool_args_raw, skipped=skipped)
-                if state.stop_reason:
+                if not skipped and can_run_parallel(call):
+                    for following in calls[index + 1:index + MAX_PARALLEL_TOOLS]:
+                        if not can_run_parallel(following):
+                            break
+                        group.append(following)
+                index += len(group)
+                if len(group) > 1:
+                    await run_parallel(group)
+                    continue
+
+                started = await start_tool(call, skipped=skipped)
+                if skipped:
+                    arguments = {}
                     result = ToolResult(
                         False, f"调用未执行：运行已停止（{state.stop_reason}）。"
                     )
                 else:
-                    try:
-                        arguments = json.loads(call.tool_args_raw)
-                        if not isinstance(arguments, dict):
-                            raise ValueError("工具参数必须是 JSON 对象。")
-                        tool = tools.get(call.tool_name)
-                        allowed = set(tool.parameters.get("properties", {}))
-                        if set(arguments) - allowed:
-                            raise ValueError("工具参数包含未声明的字段。")
-                        async def update(result):
-                            await emit("tool_update", tool_call_id=call.tool_call_id,
-                                       tool_name=call.tool_name, result=result,
-                                       elapsed=monotonic() - tool_started)
-                        result = await tool.execute(**arguments, **({"on_update": update} if tool.supports_updates else {}))
-                    except Exception as exc:
-                        result = ToolResult(False, f"{type(exc).__name__}: {exc}")
-
-                    if result.meta.get("requires_approval"):
-                        state.stop_reason = "requires_approval"
-                    else:
-                        signature = (
-                            json.dumps(
-                                [call.tool_name, arguments],
-                                ensure_ascii=False,
-                                sort_keys=True,
-                            )
-                            if result.ok else f"error:{result.meta.get('error_signature', result.content)}"
-                        )
-                        if state.record_action(signature, no_progress_limit):
-                            state.stop_reason = "no_progress"
-
-                state.messages.append({
-                    "role": "tool",
-                    "tool_call_id": call.tool_call_id,
-                    "content": result.to_message(),
-                    **({"approval_required": True,
-                        **({"approval_contract": result.meta["approval_contract"]}
-                           if "approval_contract" in result.meta else {})}
-                       if result.meta.get("requires_approval") else {}),
-                })
-                active_tool = None
-                await emit("tool_end", tool_call_id=call.tool_call_id,
-                           tool_name=call.tool_name, result=result, skipped=skipped,
-                           elapsed=monotonic() - tool_started)
+                    arguments, result = await execute_tool(call, started)
+                append_tool_result(call, arguments, result, skipped=skipped)
+                await end_tool(call, result, monotonic() - started, skipped=skipped)
 
             stable = True
-            await checkpoint()
+            try:
+                await checkpoint()
+            except Exception:
+                stable = False
+                raise
             turn_active = False
             await emit("turn_end", stop_reason=state.stop_reason, persisted=on_checkpoint is not None)
             if state.stop_reason:
@@ -353,10 +405,9 @@ async def run(
             raise
         finally:
             reason = failure or state.stop_reason
-            if active_tool is not None:
-                await emit("tool_end", tool_call_id=active_tool.tool_call_id,
-                           tool_name=active_tool.tool_name, result=None, interrupted=True,
-                           elapsed=monotonic() - tool_started)
+            for call, started in active_tools.values():
+                await emit("tool_end", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
+                           result=None, interrupted=True, elapsed=monotonic() - started)
             if turn_active:
                 await emit("turn_end", stop_reason=reason, persisted=persisted)
             if failure or reason.startswith(("model_", "invalid_response", "context_overflow")):

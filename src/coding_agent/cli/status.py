@@ -30,6 +30,7 @@ class ChatStatus:
         self.workspace = config.workspace
         self.session = "new"
         self.phase = "空闲"
+        self.active_tools = {}
         self.metrics = []
         self.started = None
         self.output_start = 0
@@ -38,6 +39,7 @@ class ChatStatus:
 
     def observe(self, event):
         if event.kind == "run_start":
+            self.active_tools.clear()
             self.model = event.data.get("model", self.model)
             self.metric_offset = len(self.metrics)
             self.started = monotonic()
@@ -53,12 +55,17 @@ class ChatStatus:
         elif event.kind in ("text_delta", "reasoning_delta"):
             self.phase = "模型输出"
         elif event.kind == "tool_start":
+            if not event.data["skipped"]:
+                self.active_tools[event.data["tool_call_id"]] = event.data["tool_name"]
             self.phase = "工具：" + event.data["tool_name"]
         elif event.kind == "tool_end":
-            self.phase = "准备下一请求"
+            self.active_tools.pop(event.data["tool_call_id"], None)
+            active = next(iter(self.active_tools.values()), None)
+            self.phase = "工具：" + active if active else "准备下一请求"
         elif event.kind == "error":
             self.phase = "错误"
         elif event.kind == "run_end":
+            self.active_tools.clear()
             self.phase = "空闲" if event.data["stop_reason"] == "done" else event.data["stop_reason"]
             elapsed = monotonic() - self.started if self.started is not None else 0
             output = event.data["tokens_out"] - self.output_start

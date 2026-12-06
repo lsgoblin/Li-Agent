@@ -1,10 +1,11 @@
 """read 工具：按路径读文件，带行号，支持区间。"""
 from __future__ import annotations
 
-import asyncio
 import os
 from pathlib import Path
+from stat import S_ISREG
 
+from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
 
 from agent_core.tools import Tool, ToolResult
@@ -21,6 +22,8 @@ SCHEMA: dict = {
 
 
 def _read_text(target: Path, offset: int, limit: int, *, skill_catalog=None, requested=None) -> ToolResult:
+    if not S_ISREG(target.stat().st_mode):
+        raise ValueError("只能读取普通文件。")
     selected = []
     total = 0
     end = offset + limit - 1
@@ -84,7 +87,7 @@ async def execute(path: str,offset: int = 1,limit: int = 400,*,workspace_root: s
         target = skill_catalog.resolve_read(requested) if external and skill_catalog is not None else requested.resolve()
         if external and (skill_catalog is None or target is None):
             return ToolResult(False, f"路径不在可访问的工作区或已授权技能目录内：{path}")
-        return await asyncio.to_thread(
+        return await run_disk(
             _read_text, target, offset, limit,
             skill_catalog=skill_catalog if external else None, requested=requested,
         )
@@ -103,4 +106,5 @@ READ = Tool(
     description="读取文件内容，返回带行号的文本。大文件会被截断，截断时会提示剩余行数。",
     parameters=SCHEMA,
     execute=execute,
+    parallel_safe=True,
 )

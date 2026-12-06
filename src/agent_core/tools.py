@@ -30,6 +30,8 @@ class Tool:
     parameters: dict[str, Any]
     execute: Callable[..., Awaitable[ToolResult]] = field(repr=False, default=None)  # type: ignore[assignment]
     supports_updates: bool = False
+    # 仅无副作用、无共享可变状态、无需审批的工具可声明。
+    parallel_safe: bool = False
 
     def schema(self) -> dict[str, Any]:
         """OpenAI 兼容的 function schema。"""

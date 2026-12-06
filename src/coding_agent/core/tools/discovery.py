@@ -228,4 +228,4 @@ FIND = Tool("find", "按 glob 查找文件，返回相对搜索目录的路径�
 
 LS = Tool("ls", "列出一层目录，包含点文件，目录名称以 / 结尾。", {
     "type": "object", "properties": {"path": PATH, "limit": {**LIMIT, "default": 500}},
-}, ls)
+}, ls, parallel_safe=True)

@@ -82,14 +82,14 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 | `text_delta` / `reasoning_delta` | `text`、`message_index`；在模型响应完成前逐片通知，两者分开 |
 | `message_end` | `message`、`message_index`；完整响应通过协议校验后、追加到内存历史前；只通知 assistant 消息 |
 | `tool_start` | `tool_call_id`、`tool_name`、原始 JSON 字符串 `arguments`、`skipped`；应用执行前日志成功后、参数校验与工具调用前 |
-| `tool_end` | 相同调用 ID 与工具名、`result: ToolResult`、`skipped`、`elapsed`（秒）；结果已追加内存但批次未必落盘。中断时为 `result=None, interrupted=True`，不伪造工具结果 |
+| `tool_end` | 相同调用 ID 与工具名、`result: ToolResult`、`skipped`、`elapsed`（秒）。工具已有结果，批次未必已形成内存历史或落盘。中断时为 `result=None, interrupted=True`，不伪造工具结果 |
 | `tool_update` | 支持更新的工具在 `tool_start` 与 `tool_end` 之间的有界快照，见下文 |
 | `retry_wait` / `retry_end` | 重试等待与结束，见下文 |
 | `turn_end` | `stop_reason`、`persisted`；工具批次保存后，或终止时在最终保存尝试后 |
 | `error` | `stop_reason`；模型/协议/上下文错误、运行异常、保存失败或取消。不包含异常正文；正常审批与预算停止由结束原因表达，单个工具错误由 `tool_end.result` 表达 |
 | `run_end` | `stop_reason`、`finished`、`persisted`、累计 `tokens_in/out`、`interrupted_tools`；最终保存尝试和模型流关闭后，作为最后通知 |
 
-`skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从工具阶段开始通知到结果通知的耗时，包含回调时间；不是精确的子进程 CPU 时间。
+`skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从开始通知到工具返回或中断的耗时，可包含开始回调及调度时间。
 
 `persisted=True` 表示本次结束边界的 checkpoint 已成功返回。应用装配的 checkpoint 返回后，已落盘日志可回放出该边界的完整状态。直接调用核心且未提供 checkpoint 时为 False。完成会话只读 resume 只发 `run_start/run_end`，不重复请求或保存，`persisted=False` 表示本次没有写入。
 
@@ -101,6 +101,12 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 - `run_end` 在应用释放会话锁之前发出；等待应用函数返回或抛出后，才表示外围锁作用域也已退出。回调不能把结束通知当成已经释放锁的信号。
 
 ## 工具更新与重试
+
+`Tool.parallel_safe` 默认为 false。只有无需审批、无副作用且无共享可变状态的工具可以显式声明。默认注册表启用 `read` 和 `ls`（后者需启用发现工具）。运行时只并发相邻的可并行调用，每组最多四个。其他调用逐个完成后才进入下一组，包括未知工具、写入、Bash 和声明支持更新的工具。工具 Schema 与参数校验沿用原契约。
+
+同组的 `tool_start` 按请求顺序发出，`tool_end` 按完成顺序发出，消费者以 `tool_call_id` 配对。工具消息与无进展签名按原请求顺序写入。普通工具失败生成结构化结果并参与同一顺序；无进展停止在组尾生效，已启动的只读调用保留其真实结果，后续调用标记跳过。审批工具独占执行，未获审批时后续调用仍标记跳过。
+
+开始任何调用前先保存整批 `pending`。取消后先等待已启动任务收尾，已发出开始但尚无结束通知的调用补发中断事件。批次完成后才写完整结果快照；执行中取消或批次保存失败会保留未确认状态，以磁盘回放结果决定能否继续，禁止自动重放 pending。
 
 `Tool.supports_updates` 默认 false；声明支持的工具由运行时注入 `on_update`，它不进入模型 Schema，额外工具参数仍被拦截。`tool_update` 与 `tool_start/tool_end` 使用相同工具 ID，data 含有界 `ToolResult` 快照和 elapsed；不是新增历史消息，也不是已持久化结果。普通执行仍先 begin_tools，最终保存顺序不变。批准路径在 choose_approval 已落盘后生成独立 run_id 及完整开始/工具/结束事件，结果保存成功后才发布完成；之后模型续跑另有 run_id。回调异常不授予执行权限，不中止保存；取消传播，未确认结果按未决工具处理。
 
