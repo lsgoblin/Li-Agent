@@ -1,6 +1,6 @@
 # 文档导航
 
-本项目现名 **Li-Agent**，命令入口为 `li-agent`。目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品；参照源码位于本地 `D:\test\Pi-Agent`，版本与差异在本地路线中维护，不随仓库发布。
+本项目现名 **Li-Agent**，命令入口为 `li-agent`。目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品。参照源码位于本地 `D:\test\Pi-Agent`，版本与差异记录在[路线图](product/roadmap.md)。
 
 ## 1. 文档规则
 
@@ -18,7 +18,7 @@
 | 事实 | 唯一位置 |
 | --- | --- |
 | 功能编号、状态、优先级、验收标准、已知限制 | [product/features.md](product/features.md) |
-| 任务编号与完成证据 | 本地 `product/roadmap.md`（不入库） |
+| 任务编号与完成证据 | [product/roadmap.md](product/roadmap.md) |
 | 实现契约（参数、协议、阈值、格式） | [spec/](spec/) |
 | 模块结构与设计取舍 | [design/](design/) |
 | 用户操作方式 | [product/manual.md](product/manual.md) |
@@ -30,7 +30,7 @@
 写入规则：
 
 1. 新事实先找“家”，没有家才新建文件，并在本页登记。
-2. 功能状态只改 `features.md` 一处；本地路线只追加任务编号与证据，不复制状态或统计。
+2. 功能状态只在 `features.md` 维护。路线图只追加任务编号与证据。
 3. 实现契约变更只改 `spec/`，其他文档用链接指向，不复制细节。
 4. 按日过程只写进 `tasks/YYYYMMDD-tasks.md`；`history/` 与 `reports/` 写完不改。
 
@@ -41,6 +41,7 @@
 | 安装并使用产品 | [产品说明书](product/manual.md) |
 | 每天开工、查任务与状态 | [每日任务规则与索引](tasks/README.md) |
 | 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) |
+| 查剩余任务、交付顺序和验收记录 | [项目路线图](product/roadmap.md) |
 | 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md)、[UI 定制契约](spec/ui.md)、[扩展包契约](spec/packages.md) |
 | 在脚本中读取运行事件 | [JSONL 输出](spec/runtime-events.md#jsonl-输出)、[验收记录](history/log-20261201-json-events.md) |
 | 从 Python 创建、恢复和控制会话 | [Python SDK](spec/sdk.md) |
