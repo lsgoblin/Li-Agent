@@ -7,8 +7,12 @@ from rich.markdown import Markdown
 from rich.padding import Padding
 from rich.panel import Panel
 from rich.text import Text
+from rich.theme import Theme
 
 from coding_agent.core.ui_settings import DEFAULT_UI
+
+
+TERMINAL_MARKDOWN_THEME = Theme({"markdown.code": "bold cyan"})
 
 
 def safe_text(text):
@@ -221,7 +225,7 @@ class Transcript:
     def _render_lines(self, width, **options):
         stream = StringIO()
         console = Console(file=stream, width=max(1, width), height=1000, force_terminal=True,
-                          color_system="truecolor", legacy_windows=False)
+                          color_system="truecolor", legacy_windows=False, theme=TERMINAL_MARKDOWN_THEME)
         console.print(self.renderable(width, **options))
         return stream.getvalue().splitlines()
 

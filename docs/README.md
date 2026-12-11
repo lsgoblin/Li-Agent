@@ -104,6 +104,7 @@
 | [交互式 Bash 审批](history/log-20261211-chat-approval.md) | LOCAL-01.4 自动展示、单次决定与请求绑定验收 |
 | [聊天完成后的终端正文](history/log-20261212-chat-output.md) | UI-03.2 长正文的终端滚动、顺序及重复输出验收 |
 | [全屏聊天侧栏](history/log-20261212-chat-sidebar.md) | UI-03.3 / UI-04.5 分栏操作、工具时间线与真实请求用量验收 |
+| [Markdown 行内代码底色](history/log-20261212-inline-code-background.md) | FIX-013 行内代码背景与终端输出验证 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

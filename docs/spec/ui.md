@@ -22,6 +22,7 @@
 - `ui.keybindings` 接受动作名到按键字符串或非空字符串数组的映射。已知动作包括 `toggleTool`、`reviewDiff`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt` 和 `externalEditor`。`reviewDiff` 默认 `f4`，`externalEditor` 默认 `c-x c-e`。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
 - `ui.display.toolPreviewLines`：大于等于 1 的整数，默认 12。
 - `ui.display.showReasoning`：布尔值，默认 `true`。
+- Markdown 行内代码以青色粗体显示，沿用正文背景。`codeTheme` 用于多行代码块的语法高亮。
 
 ## 输入快捷入口
 

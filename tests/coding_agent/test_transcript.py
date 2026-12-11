@@ -9,7 +9,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from coding_agent.cli.transcript import Transcript
-from coding_agent.cli.render import StreamRenderer
+from coding_agent.cli.render import StreamRenderer, console
 from coding_agent.cli.chat import new_prompt
 from agent_core.events import RunEvent
 from agent_core.tools import ToolResult
@@ -40,6 +40,20 @@ def test_markdown_styles_and_tool_update_toggle_resize(monkeypatch):
         for line in view.ansi_lines(width):
             from rich.text import Text
             assert Text.from_ansi(line).cell_len <= width
+
+
+def test_inline_code_uses_terminal_background_in_live_and_saved_output(monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    view = Transcript()
+    view.delta("text_delta", "普通正文 `style.css` 普通正文", 1)
+
+    live_line = next(line for line in view.ansi_lines(80) if "style.css" in line)
+    assert "\x1b[1;36mstyle.css\x1b[0m" in live_line
+
+    saved = next(segment for segment in console.render(view.renderable(80))
+                 if segment.text == "style.css")
+    assert saved.style.bold and saved.style.color.name == "cyan"
+    assert saved.style.bgcolor is None
 
 
 async def test_control_o_and_page_keys_preserve_draft():

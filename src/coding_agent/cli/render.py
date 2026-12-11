@@ -11,7 +11,7 @@ from rich.text import Text
 from rich.tree import Tree
 from rich.markdown import Markdown
 from rich.live import Live
-from .transcript import Transcript
+from .transcript import TERMINAL_MARKDOWN_THEME, Transcript
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
@@ -21,7 +21,7 @@ from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE
 from coding_agent.core.metrics import estimate_model_cost
 from .status import metrics_text
 
-console = Console()
+console = Console(theme=TERMINAL_MARKDOWN_THEME)
 status_console = Console(stderr=True)
 
 
