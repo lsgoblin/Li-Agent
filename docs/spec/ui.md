@@ -19,7 +19,7 @@
 ## 字段
 
 - `ui.theme`：预设名字符串，或含 `preset` 的对象。预设为 `default`、`light`、`mono`；对象可在预设上覆盖 `userStyle`、`reasoningStyle`、`codeTheme`、`toolStyle`、`toolStyleOk`、`toolStyleError`。默认预设等价历史硬编码样式（`codeTheme` 为 `monokai`）。
-- `ui.keybindings`：动作名到按键字符串或非空字符串数组。已知动作：`toggleTool`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt`、`externalEditor`。默认序列与历史输入区绑定一致；`externalEditor` 默认 `c-x c-e`。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
+- `ui.keybindings` 接受动作名到按键字符串或非空字符串数组的映射。已知动作包括 `toggleTool`、`reviewDiff`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt` 和 `externalEditor`。`reviewDiff` 默认 `f4`，`externalEditor` 默认 `c-x c-e`。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
 - `ui.display.toolPreviewLines`：大于等于 1 的整数，默认 12。
 - `ui.display.showReasoning`：布尔值，默认 `true`。
 
@@ -32,6 +32,12 @@
 ## 本地分享预览
 
 `/share` 在空闲时只读当前会话，复用脱敏 HTML 导出的可见正文。终端控制码转为可见文本，预览以纯文本保留在当前进程。紧接着执行 `/share copy` 才将该文本写入 Windows 剪贴板。其他提交或空闲时 Ctrl+C 使预览失效，剪贴板失败可直接重试。临时会话沿用同一个只读入口。
+
+## 全屏 chat
+
+- `chat --full-screen` 使用备用屏幕绘制滚动历史、原输入框与独立侧栏。对话和标签滚动位置分别保存，正在流入的新内容不抢回手动浏览的位置。
+- 至少 80 列时显示双栏，分隔线可拖动。缩窄后保留双栏宽度，提供同一套标签和指标的单栏侧栏。F2、F3、F6 在全屏模式中保留，配置冲突遵循默认回退。Tab 继续用于输入补全。
+- 最近主请求的指标固定在侧栏底部。上下文构成在侧栏内独立滚动，退出后恢复原标签和滚动位置。分类口径见[输入预算](context.md#输入预算)。
 
 ## 校验与回退
 

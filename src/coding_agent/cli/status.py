@@ -36,6 +36,8 @@ class ChatStatus:
         self.output_start = 0
         self.last_run = ""
         self.metric_offset = 0
+        self.request = None
+        self.request_usage = None
 
     def observe(self, event):
         if event.kind == "run_start":
@@ -52,6 +54,11 @@ class ChatStatus:
             self.phase = "等待模型"
         elif event.kind == "turn_start":
             self.phase = "等待模型"
+            if "request" in event.data:
+                self.request = event.data["request"]
+                self.request_usage = None
+        elif event.kind in ("message_end", "turn_end") and "request_usage" in event.data:
+            self.request_usage = event.data["request_usage"]
         elif event.kind in ("text_delta", "reasoning_delta"):
             self.phase = "模型输出"
         elif event.kind == "tool_start":

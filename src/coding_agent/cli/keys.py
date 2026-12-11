@@ -11,6 +11,9 @@ from coding_agent.core.ui_settings import DEFAULT_KEYBINDINGS
 from .editor import open_in_editor
 
 
+_SIDEBAR_ACTIONS = {"toggle": ("f2",), "toggle_context": ("f3",), "cycle_focus": ("f6",)}
+
+
 def _parse_key(spec: str):
     # 复用 prompt_toolkit 的解析，确保别名（tab/c-i、enter/c-m）得到同一规范键。
     from prompt_toolkit.key_binding.key_bindings import _parse_key as parse
@@ -18,7 +21,7 @@ def _parse_key(spec: str):
     return parse(spec)
 
 
-def resolve_bindings(overrides=None, diagnostics=None) -> dict[str, tuple[str, ...]]:
+def resolve_bindings(overrides=None, diagnostics=None, *, full_screen=False) -> dict[str, tuple[str, ...]]:
     """返回动作名到最终按键序列，保证没有两个动作抢同一键。
 
     - 单个动作按键无效时回退该动作默认序列。
@@ -27,8 +30,9 @@ def resolve_bindings(overrides=None, diagnostics=None) -> dict[str, tuple[str, .
     """
     overrides = overrides or {}
     diagnostics = diagnostics if diagnostics is not None else []
+    defaults = {**DEFAULT_KEYBINDINGS, **_SIDEBAR_ACTIONS} if full_screen else DEFAULT_KEYBINDINGS
     resolved: dict[str, tuple[str, ...]] = {}
-    for action, default in DEFAULT_KEYBINDINGS.items():
+    for action, default in defaults.items():
         specs = overrides.get(action) or default
         try:
             for spec in specs:
@@ -53,7 +57,7 @@ def resolve_bindings(overrides=None, diagnostics=None) -> dict[str, tuple[str, .
         for actions in conflicts.values():
             for action in actions:
                 override = overrides.get(action)
-                if override and tuple(override) != tuple(DEFAULT_KEYBINDINGS[action]):
+                if override and tuple(override) != defaults[action]:
                     revert.add(action)
         if not revert:
             # 默认序列本身冲突（设计上不应出现）；保留默认并明确告警，不静默覆盖。
@@ -65,9 +69,9 @@ def resolve_bindings(overrides=None, diagnostics=None) -> dict[str, tuple[str, .
         for action in sorted(revert):
             diagnostics.append(
                 f"快捷键冲突：{action}={list(resolved[action])} 与其他动作同键，"
-                f"已回退默认 {list(DEFAULT_KEYBINDINGS[action])}。"
+                f"已回退默认 {list(defaults[action])}。"
             )
-            resolved[action] = DEFAULT_KEYBINDINGS[action]
+            resolved[action] = defaults[action]
     return resolved
 
 
@@ -81,22 +85,32 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
     from prompt_toolkit.key_binding import KeyBindings
 
     diagnostics = diagnostics if diagnostics is not None else []
-    resolved = resolve_bindings(overrides, diagnostics)
+    resolved = resolve_bindings(overrides, diagnostics, full_screen=view.full_screen)
     keys = KeyBindings()
+    in_sidebar = Condition(lambda: view.full_screen and get_prompt()._sidebar.focused)
+    in_transcript = Condition(lambda: view.full_screen
+                              and get_prompt().app.layout.current_control is get_prompt()._transcript_control)
+    editing = ~in_sidebar & ~in_transcript
 
-    def bind(action, handler, *, filter=None):
+    def bind(action, handler, *, filter=True):
         for spec in resolved[action]:
-            decorator = keys.add(spec, eager=True, **({"filter": filter} if filter is not None else {}))
-            decorator(handler)
+            keys.add(spec, eager=True, filter=filter)(handler)
 
     def toggle_tool(event):
         view.toggle_tool()
 
     def scroll_up(event):
-        view.offset += max(1, event.app.output.get_size().rows // 2)
+        page(event, -1)
 
     def scroll_down(event):
-        view.offset = max(0, view.offset - max(1, event.app.output.get_size().rows // 2))
+        page(event, 1)
+
+    def page(event, direction):
+        if in_sidebar():
+            sidebar = get_prompt()._sidebar
+            sidebar.scroll(direction * max(1, sidebar.body_height - 1))
+        else:
+            view.scroll(direction * max(1, event.app.output.get_size().rows // 2))
 
     def submit(event):
         buffer = event.current_buffer
@@ -142,11 +156,35 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
     bind("toggleTool", toggle_tool)
     bind("scrollUp", scroll_up)
     bind("scrollDown", scroll_down)
-    bind("submit", submit)
-    bind("complete", complete)
+    bind("submit", submit, filter=editing)
+    bind("complete", complete, filter=editing)
     bind("dismiss", dismiss,
-         filter=Condition(lambda: get_prompt().default_buffer.complete_state is not None))
-    bind("newline", newline)
-    bind("interrupt", interrupt)
-    bind("externalEditor", external_editor)
+         filter=editing & Condition(lambda: get_prompt().default_buffer.complete_state is not None))
+    bind("newline", newline, filter=editing)
+    bind("interrupt", interrupt, filter=True)
+    bind("externalEditor", external_editor, filter=editing)
+
+    if view.full_screen:
+        def sidebar_action(method, *args):
+            def act(event):
+                getattr(get_prompt()._sidebar, method)(*args)
+            return act
+
+        for method in _SIDEBAR_ACTIONS:
+            bind(method, sidebar_action(method))
+        keys.add("escape", filter=in_sidebar, eager=True)(sidebar_action("leave_body"))
+        keys.add("escape", filter=in_transcript, eager=True)(sidebar_action("focus_chat"))
+        for key, direction in (("up", -1), ("down", 1)):
+            keys.add(key, filter=in_sidebar, eager=True)(sidebar_action("scroll", direction))
+            def scroll_chat(event, lines=direction):
+                view.scroll(lines)
+            keys.add(key, filter=in_transcript, eager=True)(scroll_chat)
+
+        @keys.add("left", filter=in_sidebar, eager=True)
+        @keys.add("right", filter=in_sidebar, eager=True)
+        def switch_tab(event):
+            sidebar = get_prompt()._sidebar
+            if not sidebar.show_context:
+                sidebar.select_tab("tools" if sidebar.tab == "session" else "session")
+
     return keys, diagnostics

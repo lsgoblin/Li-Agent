@@ -20,7 +20,7 @@ from uuid import uuid4
 
 from agent_core.state import AgentState
 
-from .context import group_messages, shorten_latest_tool_results
+from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
@@ -262,6 +262,7 @@ class SessionStore:
         header.pop("branch_summary_source", None)
         header.pop("branch_summary_result", None)
         header.pop("request_info", None)
+        header.pop("request_info_usage", None)
         header.pop("selected_model", None)
         header["request_metrics"] = []
         header["execution_metrics"] = []
@@ -328,7 +329,10 @@ class SessionStore:
             elif set(record) == {"execution_metrics"}:
                 header["execution_metrics"].append(self._check_execution(record["execution_metrics"]))
             elif set(record) == {"request_metrics"}:
-                header["request_metrics"].append(self._check_metrics(record["request_metrics"]))
+                item = self._check_metrics(record["request_metrics"])
+                header["request_metrics"].append(item)
+                if item["purpose"] == "main" and "request_info" in header:
+                    header["request_info_usage"] = item["usage"]
             elif set(record) == {"model_selection"}:
                 model = record["model_selection"]
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
@@ -341,6 +345,7 @@ class SessionStore:
                     or header.get("navigation_pending") or item["step"] != state.step + 1):
                     raise ValueError("请求诊断记录不在合法请求边界。")
                 header["request_info"] = item
+                header["request_info_usage"] = None
             elif set(record) == {"pending"}:
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止执行工具。")
@@ -980,11 +985,17 @@ class SessionStore:
     @staticmethod
     def _check_request_info(item: Any) -> dict[str, Any]:
         numbers = {"step", "input_estimate", "input_budget", "max_output_tokens", "max_steps", "message_count"}
-        if (not isinstance(item, dict) or set(item) != numbers | {"model"}
+        if (not isinstance(item, dict) or set(item) - {"context_breakdown"} != numbers | {"model"}
             or not isinstance(item["model"], str) or not item["model"].strip()
             or len(item["model"]) > 256
             or any(type(item[k]) is not int or item[k] < 1 for k in numbers)):
             raise ValueError("请求诊断字段无效。")
+        if "context_breakdown" in item:
+            counts = item["context_breakdown"]
+            if (not isinstance(counts, dict) or set(counts) != set(PROMPT_CATEGORIES)
+                or any(type(value) is not int or value < 0 for value in counts.values())
+                or sum(counts.values()) != item["input_estimate"]):
+                raise ValueError("请求上下文估算明细无效。")
         return item
 
     def record_request(self, session_id: str, item: dict[str, Any]) -> None:
@@ -1041,6 +1052,10 @@ class SessionStore:
 
     def last_request(self, session_id: str) -> dict | None:
         return self._read(session_id)[2].get("request_info")
+
+    def chat_snapshot(self, session_id: str):
+        state, _, header, _ = self._read(session_id)
+        return state, header.get("request_info"), header.get("request_info_usage")
 
     def select_model(self, session_id: str, model: str) -> None:
         state, end, _, pending = self._read(session_id)

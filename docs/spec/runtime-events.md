@@ -103,6 +103,8 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 
 `skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从开始通知到工具返回或中断的耗时，可包含开始回调及调度时间。
 
+应用在主请求的 `turn_start.data.request` 附加步数、模型、输入估算、预算和分类等请求诊断，在 `message_end` 与 `turn_end` 附加 `request_usage`。后者为接口用量字段或 `null`。全屏侧栏按请求更新两份数据，摘要请求的用量独立。核心循环直接调用时不附加这些应用字段。
+
 `persisted=True` 表示本次结束边界的 checkpoint 已成功返回。应用装配的 checkpoint 返回后，已落盘日志可回放出该边界的完整状态。直接调用核心且未提供 checkpoint 时为 False。完成会话只读 resume 只发 `run_start/run_end`，不重复请求或保存，`persisted=False` 表示本次没有写入。
 
 ## 完整性与结束语义

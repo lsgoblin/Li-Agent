@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -21,12 +21,13 @@ from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
 
 from .config import Config
-from .core.context import CompactPolicy, SummaryContext, summarize, should_compact, shorten_latest_tool_results, request_view
+from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
+                           shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown)
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.extensions import ExtensionDiagnostic, WorkspaceExtensions, format_extension_diagnostic, load_workspace_extensions
 from .core.builtin_commands import COMMAND_NAMES
-from .core.prompt import build_system_prompt
+from .core.prompt import build_prompt_sections, build_system_prompt
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
 from .core.skills import discover_skills, expand_skill_input, format_diagnostic
 from .core.file_references import FileReferenceError, attach_workspace_files
@@ -111,16 +112,20 @@ async def _execute(
     tools, extensions, extension_diagnostics = active_tools.registry, active_tools.extensions, active_tools.diagnostics
     rule_files: tuple[str, ...] = ()
     recovered_results: dict[int, dict] = {}
-    input_estimate = 0
+    prompt_sections: list[tuple[str, str]] = []
+    branch_suffix = branch_summary_suffix(context.branch_summaries)
+    request_details: dict = {}
+    request_usage = None
 
     async def prepare_messages(messages, schemas):
-        nonlocal rule_files, input_estimate
+        nonlocal rule_files, prompt_sections, request_details
         if not context.system_prompt:
-            context.system_prompt, rule_files = await _disk(
-                build_system_prompt, Path(config.workspace), tools.names(),
+            prompt_sections, rule_files = await _disk(
+                build_prompt_sections, Path(config.workspace), tools.names(),
                 _shell_path(config), config.input_token_budget,
                 skill_catalog,
             )
+            context.system_prompt = "\n\n".join(text for _, text in prompt_sections)
         view = None
         if not recovered_results:
             try:
@@ -138,6 +143,13 @@ async def _execute(
         # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
         view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas)
         input_estimate = context.main_policy.estimate(view, schemas)
+        request_details = {
+            "model": redact(config.model, (config.api_key,)), "message_count": len(view),
+            "input_estimate": input_estimate, "input_budget": config.input_token_budget,
+            "max_output_tokens": config.max_output_tokens, "max_steps": config.max_steps,
+            "context_breakdown": prompt_breakdown(view, schemas, prompt_sections, input_estimate,
+                                                  summary=context.summary, branch_suffix=branch_suffix),
+        }
         return view
 
     started = monotonic()
@@ -145,6 +157,10 @@ async def _execute(
     async def observe(event: RunEvent):
         if event.kind == "run_start":
             event = replace(event, data={**event.data, "model": redact(config.model, (config.api_key,))})
+        if event.kind == "turn_start":
+            event = replace(event, data={**event.data, "request": {"step": event.step, **request_details}})
+        if event.kind in ("message_end", "turn_end"):
+            event = replace(event, data={**event.data, "request_usage": request_usage})
         if event.kind == "turn_start" and event.step == initial.step + 1:
             event = replace(event, data={**event.data, "rule_files": rule_files,
                 "skill_diagnostics": tuple(format_diagnostic(d) for d in skill_catalog.diagnostics),
@@ -175,12 +191,9 @@ async def _execute(
     request_step = initial.step + 1
 
     async def task_stream(messages, schemas):
-        await _disk(store.record_request, initial.session_id, {
-            "step": request_step, "model": redact(config.model, (config.api_key,)),
-            "input_estimate": input_estimate,
-            "input_budget": config.input_token_budget, "max_output_tokens": config.max_output_tokens,
-            "max_steps": config.max_steps, "message_count": len(messages),
-        })
+        nonlocal request_usage
+        request_usage = None
+        await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
         response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")
         prompt_tokens = None
@@ -192,6 +205,7 @@ async def _execute(
                     usage_events += 1
                     if event.usage is not None:
                         prompt_tokens = event.usage.prompt_tokens
+                        request_usage = asdict(event.usage)
                 elif event.kind == "done":
                     finish_reason = event.finish_reason
                 yield event

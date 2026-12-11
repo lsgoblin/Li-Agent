@@ -11,10 +11,13 @@ from typing import Any
 
 from prompt_toolkit import PromptSession
 from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.filters import Condition
+from prompt_toolkit.filters import Always, Condition
 from prompt_toolkit.layout import Window, ConditionalContainer
-from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.formatted_text import to_formatted_text
+from prompt_toolkit.formatted_text.utils import split_lines
+from prompt_toolkit.layout.controls import UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
+from rich.text import Text
 from .transcript import Transcript
 
 from agent_core.state import AgentState
@@ -45,6 +48,7 @@ from .keys import build_keybindings
 from .run_input import RunInput
 from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
+from .sidebar import ChatSidebar, viewport_mouse
 from .welcome import chat_banner, choose_start
 from prompt_toolkit.application.current import get_app
 
@@ -99,9 +103,9 @@ class CommandCompleter(Completer):
                 yield Completion(name, start_position=-len(text), display_meta=description)
 
 
-def new_prompt(ui=None) -> PromptSession[str]:
+def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
     ui = ui or DEFAULT_UI
-    view = Transcript(interactive=True, ui=ui)
+    view = Transcript(interactive=True, full_screen=full_screen, ui=ui)
     holder: dict[str, Any] = {}
 
     def get_prompt():
@@ -113,6 +117,7 @@ def new_prompt(ui=None) -> PromptSession[str]:
         "你 > ", multiline=True, key_bindings=keys,
         completer=CommandCompleter(lambda: getattr(prompt, "_stop_running", None) is not None),
         complete_while_typing=True, erase_when_done=True,
+        mouse_support=full_screen, reserve_space_for_menu=0 if full_screen else 8,
     )
     holder["prompt"] = prompt
     prompt._transcript = view
@@ -120,14 +125,31 @@ def new_prompt(ui=None) -> PromptSession[str]:
     def area_height():
         size = prompt.app.output.get_size()
         return max(1, min(len(view.ansi_lines(size.columns)), size.rows - 8))
-    class TranscriptControl(FormattedTextControl):
-        def create_content(self, width, height):
-            self.text = view.formatted(width, height)
-            return super().create_content(width, height)
+    class TranscriptControl(UIControl):
+        def is_focusable(self):
+            return True
 
-    area = Window(TranscriptControl(), height=lambda: Dimension(min=1, preferred=area_height()),
-        dont_extend_height=True, wrap_lines=False)
-    prompt.layout.container.children.insert(0, ConditionalContainer(area, Condition(view.has_visible_content)))
+        def create_content(self, width, height):
+            lines = list(split_lines(to_formatted_text(view.formatted(width, height))))
+            return UIContent(get_line=lines.__getitem__, line_count=len(lines), show_cursor=False)
+
+        def mouse_handler(self, event):
+            if full_screen:
+                return viewport_mouse(event, lambda: prompt.layout.focus(self), view.scroll)
+            return NotImplemented
+
+    control = TranscriptControl()
+    prompt._transcript_control = control
+    conversation = prompt.layout.container
+    if full_screen:
+        prompt.layout.current_control.focus_on_click = Always()
+        conversation.children.insert(0, Window(control, height=Dimension(min=1, preferred=1, weight=100),
+                                               wrap_lines=False))
+        prompt._sidebar = ChatSidebar(prompt, conversation, control)
+    else:
+        area = Window(control, height=lambda: Dimension(min=1, preferred=area_height()),
+                      dont_extend_height=True, wrap_lines=False)
+        conversation.children.insert(0, ConditionalContainer(area, Condition(view.has_visible_content)))
     return prompt
 
 
@@ -160,7 +182,7 @@ def apply_ui(prompt, ui) -> list[str]:
     return diagnostics
 
 
-def _create_prompt(ui):
+def _create_prompt(ui, *, full_screen=False):
     """构建输入区并把 UI 应用到实际 PromptSession。
 
     真实 ``new_prompt`` 接受 ``ui`` 参数，直接以目标主题/绑定创建；测试替身
@@ -170,6 +192,8 @@ def _create_prompt(ui):
         accepts = len(inspect.signature(new_prompt).parameters) > 0
     except (TypeError, ValueError):
         accepts = False
+    if full_screen:
+        return new_prompt(ui, full_screen=True)
     if accepts:
         return new_prompt(ui)
     created = new_prompt()
@@ -222,18 +246,20 @@ async def chat(
     config: Config, *, session_id: str | None = None, verbose_tools: bool = False,
     continue_recent: bool = False,
     temporary: bool = False,
+    full_screen: bool = False,
     configure: Callable[[str | None, SessionStore], Config] | None = None,
     configure_workspace: Callable[[str], Config] | None = None,
 ) -> None:
     with ExitStack() as cleanup:
         await _chat(config, session_id=session_id, verbose_tools=verbose_tools,
-                    continue_recent=continue_recent, temporary=temporary, configure=configure,
+                    continue_recent=continue_recent, temporary=temporary, full_screen=full_screen, configure=configure,
                     configure_workspace=configure_workspace, cleanup=cleanup)
 
 
 async def _chat(
     config: Config, *, session_id: str | None, verbose_tools: bool,
     continue_recent: bool, temporary: bool,
+    full_screen: bool,
     configure: Callable[[str | None, SessionStore], Config] | None,
     configure_workspace: Callable[[str], Config] | None, cleanup: ExitStack,
 ) -> None:
@@ -251,6 +277,8 @@ async def _chat(
         opened = check_open(store, session_id)
         offer_approval = opened.stop_reason == "requires_approval"
     rich_terminal = console.is_terminal and not console.is_dumb_terminal
+    if full_screen and not rich_terminal:
+        raise ValueError("全屏 chat 需要支持终端交互的 TTY。")
     startup_workspace = None
     default_model = config.model
     if session_id is None and rich_terminal and configure_workspace is not None:
@@ -283,11 +311,13 @@ async def _chat(
         return list(fresh.diagnostics)
 
     def make_prompt():
-        for diagnostic in resolve_current_ui():
-            console.print(diagnostic, markup=False, highlight=False, emoji=False)
-        created = _create_prompt(ui)
-        for diagnostic in getattr(created, "_ui_diagnostics", ()):
-            console.print(diagnostic, markup=False, highlight=False, emoji=False)
+        diagnostics = resolve_current_ui()
+        created = _create_prompt(ui, full_screen=full_screen)
+        for diagnostic in (*diagnostics, *getattr(created, "_ui_diagnostics", ())):
+            if full_screen:
+                created._transcript.notice(diagnostic)
+            else:
+                console.print(diagnostic, markup=False, highlight=False, emoji=False)
         return created
 
     prompt = make_prompt()
@@ -360,23 +390,37 @@ async def _chat(
             if rich_terminal:
                 status.transcript = prompt._transcript
                 status.transcript.verbose = verbose_tools
-            prompt.bottom_toolbar = lambda: status.text(get_app().output.get_size().columns)
+                if full_screen:
+                    prompt._sidebar.status = status
+            prompt.bottom_toolbar = lambda: status.text(
+                prompt._sidebar.chat_width if full_screen else get_app().output.get_size().columns)
             prompt.refresh_interval = 0.3
 
+    async def restore_history():
+        if not full_screen:
+            return
+        status.request = status.request_usage = None
+        if session_id is not None:
+            saved, status.request, status.request_usage = await run_disk(store.chat_snapshot, session_id)
+            status.transcript.restore_history(saved.messages)
+
     bind_status()
+    await restore_history()
     attach_completions()
 
     def commit_pending(*, keep_recent_tool: bool = False) -> None:
         """把未提交的记录一次性写入终端滚动区。"""
         view = getattr(status, "transcript", None)
-        if view is None:
+        if view is None or full_screen:
             return
         if view.committed < len(view.blocks):
             console.print(view.renderable(console.width))
         view.commit(keep_recent_tool=keep_recent_tool)
 
     def finish_response(renderer: StreamRenderer, state: AgentState) -> None:
-        if state.finished:
+        if full_screen:
+            status.transcript.freeze_history()
+        elif state.finished:
             commit_pending(keep_recent_tool=True)
         renderer.finish(state)
 
@@ -390,6 +434,21 @@ async def _chat(
             render_error(ValueError(text))
         else:
             console.print(text, markup=False, highlight=False, emoji=False)
+
+    def display(action, *args, **kwargs):
+        if not full_screen:
+            action(*args, **kwargs)
+            return
+        with console.capture() as captured:
+            action(*args, **kwargs)
+        text = Text.from_ansi(captured.get()).plain.rstrip()
+        if text:
+            feedback(text)
+
+    def print_chat(*args, **kwargs):
+        display(console.print, *args, **kwargs)
+
+    inputs.notify = print_chat
 
     async def apply_approval(selected_session: str, token: str, choice: str) -> None:
         nonlocal offer_approval
@@ -410,7 +469,7 @@ async def _chat(
             feedback("本次审批决定已处理；当前状态：" + state.stop_reason + "。")
         if inputs.steering or inputs.followups:
             inputs.pending()
-            console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
+            print_chat("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
 
     def refresh_extensions(*, reload: bool = False) -> None:
         nonlocal extension_runtime
@@ -446,10 +505,10 @@ async def _chat(
             feedback("该命令被安全策略拒绝，未执行。", error=True)
             return
         marker = "!!" if kind == "local" else "!"
-        console.print(f"{marker} {command}", markup=False, highlight=False, emoji=False)
-        console.print(terminal_text(result.content), markup=False, highlight=False, emoji=False)
+        print_chat(f"{marker} {command}", markup=False, highlight=False, emoji=False)
+        print_chat(terminal_text(result.content), markup=False, highlight=False, emoji=False)
         if kind == "local":
-            console.print("!! 仅本地显示，未加入会话或模型上下文。", markup=False, highlight=False, emoji=False)
+            print_chat("!! 仅本地显示，未加入会话或模型上下文。", markup=False, highlight=False, emoji=False)
             return
         if meta.get("cancelled"):
             feedback("命令已中止，结果未确认，未加入下一次模型上下文。", error=True)
@@ -512,6 +571,8 @@ async def _chat(
         stripped = message.strip()
         if not stripped:
             continue
+        if full_screen:
+            status.transcript.top = None
         if "\n" in stripped or stripped.split() != ["/share", "copy"]:
             share_preview = None
         commit_pending()
@@ -630,7 +691,7 @@ async def _chat(
                         for diagnostic in diagnostics:
                             feedback(diagnostic)
                     refresh_extensions(reload=True)
-                    console.print("重载在空闲时生效，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
+                    print_chat("重载在空闲时生效，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
                     continue
                 if command == "/skills":
                     if len(args) > 1 or (args and args[0] != "refresh"):
@@ -646,7 +707,7 @@ async def _chat(
                     if args:
                         previous, previous_workspace = skills.previous, skills.previous_workspace
                     for line in format_skill_list(catalog, console.width, workspace=workspace):
-                        console.print(line, markup=False, highlight=False, emoji=False)
+                        print_chat(line, markup=False, highlight=False, emoji=False)
                     if args and previous is not None and previous_workspace == str(Path(workspace).resolve()):
                         added, removed, changed = catalog_diff(previous, catalog)
                         if added or removed or changed:
@@ -657,10 +718,10 @@ async def _chat(
                                 parts.append("移除 " + "、".join(removed))
                             if changed:
                                 parts.append("正文变化 " + "、".join(changed))
-                            console.print("与上次快照相比：" + "；".join(parts), markup=False, highlight=False, emoji=False)
+                            print_chat("与上次快照相比：" + "；".join(parts), markup=False, highlight=False, emoji=False)
                         else:
-                            console.print("与上次快照一致。", markup=False, highlight=False, emoji=False)
-                    console.print("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
+                            print_chat("与上次快照一致。", markup=False, highlight=False, emoji=False)
+                    print_chat("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
                     continue
                 if command in ("/image", "/paste-image"):
                     if command == "/paste-image" and args:
@@ -714,7 +775,7 @@ async def _chat(
                 if command == "/clear-queue":
                     inputs.steering.clear()
                     inputs.followups.clear()
-                    console.print("排队输入已清空。")
+                    print_chat("排队输入已清空。")
                     continue
                 if command in ("/new", "/open", "/fork", "/exit") and (inputs.steering or inputs.followups):
                     inputs.pending()
@@ -726,8 +787,8 @@ async def _chat(
                         raise ValueError("用法：/import <文件路径.jsonl>")
                     secrets = (config.api_key, *Config.export_secrets_from_env())
                     imported = await run_disk(store.import_session, source, secrets=secrets)
-                    console.print(f"已导入会话 {imported}，使用 /open {imported} 打开已完成会话。", markup=False)
-                    render_sessions([store.describe(imported)])
+                    print_chat(f"已导入会话 {imported}，使用 /open {imported} 打开已完成会话。", markup=False)
+                    display(render_sessions, [store.describe(imported)])
                     continue
                 if command == "/share":
                     if args == ["copy"]:
@@ -742,7 +803,7 @@ async def _chat(
                         secrets = (config.api_key, *Config.export_secrets_from_env())
                         html = await run_disk(store.render_export_html, session_id, secrets=secrets)
                         preview = terminal_text(export_text(html))
-                        console.print(preview, markup=False, highlight=False, emoji=False, soft_wrap=True)
+                        print_chat(preview, markup=False, highlight=False, emoji=False, soft_wrap=True)
                         share_preview = preview
                         feedback("核对上述本地预览后，可输入 /share copy 复制文本。")
                     else:
@@ -756,28 +817,28 @@ async def _chat(
                         raise ValueError("用法：/export <路径.html 或 路径.jsonl>")
                     secrets = (config.api_key, *Config.export_secrets_from_env())
                     path = await run_disk(store.export, session_id, output, secrets=secrets)
-                    console.print(f"已导出 {path}", markup=False)
+                    print_chat(f"已导出 {path}", markup=False)
                     continue
                 if command == "/compact":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
                     focus = stripped.split(maxsplit=1)[1] if args else ""
-                    console.print("正在压缩上下文，Ctrl+C 可中止。")
+                    print_chat("正在压缩上下文，Ctrl+C 可中止。")
                     state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store,
                         extension_runtime=extension_runtime))
                     if state is None:
-                        console.print("已中止压缩。")
+                        print_chat("已中止压缩。")
                     elif state.summary_error:
-                        console.print(f"压缩未完成：{state.summary_error}", markup=False)
+                        print_chat(f"压缩未完成：{state.summary_error}", markup=False)
                     else:
-                        console.print(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
+                        print_chat(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
                     continue
                 if command == "/name":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
                     name = stripped.split(maxsplit=1)[1] if args else ""
                     await run_disk(store.set_name, session_id, name)
-                    console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
+                    print_chat(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
                     continue
                 expected = 1 if command == "/open" else 0
                 with_summary = False
@@ -797,38 +858,38 @@ async def _chat(
                     return
                 if command == "/help":
                     for name, description in COMMANDS.items():
-                        console.print(f"{name}  {description}", markup=False)
+                        print_chat(f"{name}  {description}", markup=False)
                     for name, extension_command in extension_runtime.commands.items():
-                        console.print(f"/{name}  {extension_command.description}", markup=False)
+                        print_chat(f"/{name}  {extension_command.description}", markup=False)
                 elif command == "/session":
                     if session_id is None:
-                        console.print("尚未提交任务。")
+                        print_chat("尚未提交任务。")
                     else:
-                        render_diagnostics(await run_disk(store.diagnostics, session_id), config=config)
+                        display(render_diagnostics, await run_disk(store.diagnostics, session_id), config=config)
                 elif command == "/sessions":
                     workspace = store.workspace(session_id) if session_id is not None else config.workspace
-                    render_sessions(await run_disk(store.summaries, workspace))
+                    display(render_sessions, await run_disk(store.summaries, workspace))
                 elif command == "/tree":
                     workspace = store.workspace(session_id) if session_id is not None else config.workspace
                     entries = await run_disk(store.summaries, workspace)
-                    render_tree(entries, current_session_id=session_id)
-                    console.print("使用 /open <ID> 切换，/history 查看轮次，/fork <轮次> 创建分支。", markup=False)
+                    display(render_tree, entries, current_session_id=session_id)
+                    print_chat("使用 /open <ID> 切换，/history 查看轮次，/fork <轮次> 创建分支。", markup=False)
                 elif command == "/history":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
                     messages = args == ["--messages"]
                     all_nodes = args == ["--all"]
                     read = store.message_nodes if all_nodes else store.user_history if messages else store.history
-                    render_history(await run_disk(read, session_id), messages=messages, nodes=all_nodes)
+                    display(render_history, await run_disk(read, session_id), messages=messages, nodes=all_nodes)
                 elif command == "/branch-summary":
                     if session_id is None:
                         raise ValueError("尚未创建会话。")
                     info = await run_disk(store.branch_info, session_id)
                     if info["source"] and not (info["result"] and info["result"]["text"]):
-                        console.print("正在生成分支摘要，Ctrl+C 可中止。")
+                        print_chat("正在生成分支摘要，Ctrl+C 可中止。")
                         await run_interruptibly(summarize_branch(session_id, config, store=store,
                             extension_runtime=extension_runtime))
-                    render_branch_info(await run_disk(store.branch_info, session_id))
+                    display(render_branch_info, await run_disk(store.branch_info, session_id))
                 elif command == "/new":
                     clear_pending()
                     config = await config_for(None)
@@ -836,8 +897,9 @@ async def _chat(
                     refresh_extensions()
                     prompt = make_prompt()
                     bind_status()
+                    await restore_history()
                     attach_completions()
-                    console.print("已切换到新会话。")
+                    print_chat("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
                         raise ValueError("尚未提交任务，请先创建会话。")
@@ -856,17 +918,18 @@ async def _chat(
                     clear_pending()
                     prompt = make_prompt()
                     bind_status()
+                    await restore_history()
                     attach_completions()
-                    console.print(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
+                    print_chat(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
-                        console.print("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
+                        print_chat("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
                     if selected_node is not None:
-                        console.print("已定位历史节点；用户节点可编辑原文，其他安全节点请提交新的继续要求。不会恢复文件或重放工具。")
+                        print_chat("已定位历史节点；用户节点可编辑原文，其他安全节点请提交新的继续要求。不会恢复文件或重放工具。")
                     if with_summary:
-                        console.print("正在生成源分支后续探索的摘要，Ctrl+C 可中止；新分支已保留。")
+                        print_chat("正在生成源分支后续探索的摘要，Ctrl+C 可中止；新分支已保留。")
                         await run_interruptibly(summarize_branch(session_id, config, store=store,
                             extension_runtime=extension_runtime))
-                        render_branch_info(await run_disk(store.branch_info, session_id))
+                        display(render_branch_info, await run_disk(store.branch_info, session_id))
                 elif command == "/open":
                     selected = args[0]
                     if selected == "last":
@@ -881,9 +944,9 @@ async def _chat(
                         if session_id is None:
                             raise ValueError("当前没有可离开的分支；可不带 --summary 打开目标。")
                         if session_id == selected:
-                            console.print("当前已在该分支。")
+                            print_chat("当前已在该分支。")
                             continue
-                        console.print("正在生成离开分支摘要，Ctrl+C 可中止。")
+                        print_chat("正在生成离开分支摘要，Ctrl+C 可中止。")
                         item = await run_interruptibly(summarize_branch(
                             selected, selected_config, store=store, leaving=session_id,
                             extension_runtime=extension_runtime,
@@ -892,7 +955,7 @@ async def _chat(
                             reason = "已取消" if item is None else item["error"]
                             feedback(f"切换摘要未完成（{reason}），仍在原分支。可重试或不带 --summary 打开目标。", error=True)
                             continue
-                        console.print("已携带离开分支摘要。" if item["text"] else "无需要携带的新增历史。")
+                        print_chat("已携带离开分支摘要。" if item["text"] else "无需要携带的新增历史。")
                     config = selected_config
                     session_id = selected
                     offer_approval = opened.stop_reason == "requires_approval"
@@ -900,8 +963,9 @@ async def _chat(
                     clear_pending()
                     prompt = make_prompt()
                     bind_status()
+                    await restore_history()
                     attach_completions()
-                    console.print(f"已打开会话 {session_id}", markup=False)
+                    print_chat(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
 
@@ -991,11 +1055,11 @@ async def _chat(
             state = await run_interruptibly(execute_messages())
             if state is None:
                 renderer.close()
-                console.print("已停止当前任务，返回输入。")
+                print_chat("已停止当前任务，返回输入。")
                 if session_id is not None and store.pending(session_id) is not None:
-                    console.print("工具可能已执行但结果未落盘。请先核对工作区，输入 /new 开始新任务。")
+                    print_chat("工具可能已执行但结果未落盘。请先核对工作区，输入 /new 开始新任务。")
                 elif session_id is not None:
-                    console.print("输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。")
+                    print_chat("输入 /new 开始新任务，或退出后用 resume 续跑适用的会话。")
                 if inputs.steering or inputs.followups:
                     inputs.pending()
                 if inputs.exit_requested:

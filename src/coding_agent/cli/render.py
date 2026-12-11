@@ -514,6 +514,9 @@ class StreamRenderer:
             self.line_open = False
 
     def status(self, text: str) -> None:
+        if self.transcript is not None and self.transcript.full_screen:
+            self.transcript.notice(text)
+            return
         self.close()
         status_console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
 
@@ -594,6 +597,8 @@ class StreamRenderer:
     def finish(self, state: AgentState) -> None:
         if self.transcript is not None:
             self.close()
+            if self.transcript.full_screen:
+                return
             if self.visual_message:
                 if self.live is not None:
                     render_state(state, show_content=False)

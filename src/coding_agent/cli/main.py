@@ -256,6 +256,7 @@ def chat_command(
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     continue_recent: bool = typer.Option(False, "--continue", "-c", help="打开当前工作区最近会话"),
     temporary: bool = typer.Option(False, "--temporary", help="会话记录仅保存在内存中"),
+    full_screen: bool = typer.Option(False, "--full-screen", help="在全屏中浏览对话、工具时间线和上下文用量"),
     skill: list[str] | None = typer.Option(None, "--skill"),
     no_skills: bool | None = typer.Option(None, "--no-skills/--skills"),
     skill_commands: bool | None = typer.Option(None, "--skill-commands/--no-skill-commands"),
@@ -289,7 +290,7 @@ def chat_command(
         if any(override is not None for override in (trust_project, trust_extensions, trust_skills)):
             trust_scope = project_root(Path(config.workspace).resolve())
         asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools,
-                         continue_recent=continue_recent, temporary=temporary, configure=configure,
+                         continue_recent=continue_recent, temporary=temporary, full_screen=full_screen, configure=configure,
                          configure_workspace=lambda path: configure(None, workspace_override=path)))
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None

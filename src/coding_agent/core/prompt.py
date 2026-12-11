@@ -13,6 +13,14 @@ def build_system_prompt(
     workspace: Path, tool_names: list[str], bash_path: str | None, input_budget: int,
     skill_catalog=None,
 ) -> tuple[str, tuple[str, ...]]:
+    sections, paths = build_prompt_sections(workspace, tool_names, bash_path, input_budget, skill_catalog)
+    return "\n\n".join(text for _, text in sections), paths
+
+
+def build_prompt_sections(
+    workspace: Path, tool_names: list[str], bash_path: str | None, input_budget: int,
+    skill_catalog=None,
+) -> tuple[list[tuple[str, str]], tuple[str, ...]]:
     sections = [
         "你是终端编程助手。按用户要求完成任务，需要检查、修改或验证工作区时使用可用工具。"
         "遵守用户及项目规则指定的回复格式；精确输出要求只返回指定内容。"
@@ -50,6 +58,7 @@ def build_system_prompt(
     user_dir = (Path.home() / ".coding-agent").resolve()
     locations = [(user_dir, user_dir), *((directory, project_root) for directory in reversed(project_dirs))]
 
+    prompt_sections = [("system", "\n\n".join(sections))]
     loaded: list[str] = []
     seen: set[Path] = set()
     remaining = input_budget
@@ -71,11 +80,11 @@ def build_system_prompt(
                 remaining -= len(data)
                 seen.add(path)
                 loaded.append(candidate.as_posix())
-                sections.append(f"## 规则文件 {candidate.as_posix()}\n{content}")
+                prompt_sections.append(("rules", f"## 规则文件 {candidate.as_posix()}\n{content}"))
             break
     if skill_catalog is not None and "read" in tool_names:
         from .skills import format_skills
         directory = format_skills(skill_catalog)
         if directory:
-            sections.append(directory)
-    return "\n\n".join(sections), tuple(loaded)
+            prompt_sections.append(("skills", directory))
+    return prompt_sections, tuple(loaded)

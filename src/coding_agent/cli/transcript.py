@@ -17,15 +17,20 @@ def safe_text(text):
 
 
 class Transcript:
-    def __init__(self, *, verbose=False, interactive=False, ui=None):
+    def __init__(self, *, verbose=False, interactive=False, full_screen=False, ui=None):
         self.blocks = []
         self.committed = 0
         self.verbose = verbose
         self.interactive = interactive
+        self.full_screen = full_screen
         self.ui = ui or DEFAULT_UI
         self.theme = self.ui.theme
         self.display = self.ui.display
         self.offset = 0
+        self.top = None
+        self._screen_start = self._screen_bottom = 0
+        self._stable_end = 0
+        self._stable_cache = None
         self._recent_tool = None
         self._show_recent_tool = False
         self.version = 0
@@ -56,6 +61,53 @@ class Transcript:
         self.blocks.append({"kind": "notice", "text": text})
         self.version += 1
 
+    def freeze_history(self):
+        self._stable_end = len(self.blocks)
+        self._stable_cache = None
+
+    def restore_history(self, messages):
+        from coding_agent.core.skill_message import display_user_message
+
+        pending = {}
+        for message in messages:
+            role = message["role"]
+            if role == "user":
+                self.user(display_user_message(message), images=message.get("images"))
+            elif role == "assistant":
+                for field, kind in (("reasoning_content", "reasoning_delta"), ("content", "text_delta")):
+                    if text := message.get(field):
+                        self.blocks.append({"kind": kind, "text": text})
+                for call in message.get("tool_calls") or ():
+                    function = call["function"]
+                    block = {"kind": "tool", "name": function["name"], "arguments": function["arguments"],
+                             "status": "结果未确认", "text": "无已保存结果", "expanded": self.verbose}
+                    pending[call["id"]] = block
+                    self.blocks.append(block)
+            elif role == "tool" and (block := pending.pop(message["tool_call_id"], None)) is not None:
+                text = message["content"]
+                status = ("待审批·未执行" if message.get("approval_required") else
+                          "失败" if text.startswith("工具执行失败：") else "已记录")
+                block.update(status=status, text=text)
+        self.version += 1
+        self.freeze_history()
+
+    def tool_timeline(self):
+        number = 0
+        for block in self.blocks:
+            if block["kind"] == "tool":
+                number += 1
+                elapsed = f" · {block['elapsed']:.2f}s" if "elapsed" in block else ""
+                yield f"{number:>2}  {block['name']} · {block['status']}{elapsed}"
+        if not number:
+            yield "暂无工具调用"
+
+    def scroll(self, lines):
+        if self.full_screen:
+            top = max(0, self._screen_start + lines)
+            self.top = top if top < self._screen_bottom else None
+        else:
+            self.offset = max(0, self.offset - lines)
+
     def user(self, text, images=None):
         suffix = ""
         if images:
@@ -64,6 +116,7 @@ class Transcript:
         self.blocks.append({"kind": "user", "text": f"你 > {text}{suffix}"})
         self.version += 1
         self.offset = 0
+        self.top = None
 
     def delta(self, kind, text, message_index):
         if not self.blocks or self.blocks[-1].get("key") != (kind, message_index):
@@ -105,11 +158,14 @@ class Transcript:
         block["expanded"] = not block["expanded"]
         self.version += 1
         self.offset = 0
+        self._stable_cache = None
 
-    def renderable(self, width, *, include_recent_tool=False):
+    def renderable(self, width, *, include_recent_tool=False, start=None, stop=None):
         from .render import tool_preview
         parts = []
-        blocks = self.visible_blocks()
+        if start is None:
+            start = self.committed
+        blocks = self.blocks[start:stop]
         if include_recent_tool and self._show_recent_tool:
             blocks.insert(0, self._recent_tool)
         for b in blocks:
@@ -150,14 +206,32 @@ class Transcript:
     def ansi_lines(self, width):
         key = (self.version, width)
         if self._cache is None or self._cache[0] != key:
-            stream = StringIO()
-            c = Console(file=stream, width=max(1, width), height=1000, force_terminal=True, color_system="truecolor", legacy_windows=False)
-            c.print(self.renderable(width, include_recent_tool=True))
-            self._cache = (key, stream.getvalue().splitlines())
+            if self.full_screen and self._stable_end:
+                history_key = (self.ui, width)
+                if self._stable_cache is None or self._stable_cache[0] != history_key:
+                    self._stable_cache = (history_key, self._render_lines(width, start=0, stop=self._stable_end))
+                lines = self._stable_cache[1]
+                if self._stable_end < len(self.blocks):
+                    lines = lines + self._render_lines(width, start=self._stable_end)
+            else:
+                lines = self._render_lines(width, include_recent_tool=True)
+            self._cache = (key, lines)
         return self._cache[1]
+
+    def _render_lines(self, width, **options):
+        stream = StringIO()
+        console = Console(file=stream, width=max(1, width), height=1000, force_terminal=True,
+                          color_system="truecolor", legacy_windows=False)
+        console.print(self.renderable(width, **options))
+        return stream.getvalue().splitlines()
 
     def formatted(self, width, height):
         lines = self.ansi_lines(width)
+        if self.full_screen:
+            bottom = max(0, len(lines) - height)
+            start = bottom if self.top is None else min(bottom, self.top)
+            self._screen_start, self._screen_bottom = start, bottom
+            return ANSI("\n".join(lines[start:start + height]))
         self.offset = min(self.offset, max(0, len(lines) - height))
         end = max(0, len(lines) - self.offset)
         start = max(0, end - height)

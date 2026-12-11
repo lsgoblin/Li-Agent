@@ -17,6 +17,7 @@ class RunInput:
         self.followups = deque()
         self.draft = ""
         self.exit_requested = False
+        self.notify = console.print
 
     def has_steering(self):
         return bool(self.steering)
@@ -24,9 +25,9 @@ class RunInput:
     def pending(self):
         for mode, queue in (("steer", self.steering), ("follow", self.followups)):
             for index, text in enumerate(queue, start=1):
-                console.print(f"{mode}[{index}] {text}", markup=False, highlight=False, emoji=False)
+                self.notify(f"{mode}[{index}] {text}", markup=False, highlight=False, emoji=False)
         if not self.steering and not self.followups:
-            console.print("暂无排队输入。")
+            self.notify("暂无排队输入。")
 
     def take(self, mode=None):
         if mode is None:
@@ -49,25 +50,25 @@ class RunInput:
             self.pending()
         elif command in ("/steer", "/follow"):
             if not parts:
-                console.print(f"用法：{command} <消息>", markup=False)
+                self.notify(f"用法：{command} <消息>", markup=False)
                 return
             if parts[0].strip().startswith("!"):
-                console.print("!/!! 只在空闲时执行，不能排队；请等本轮结束后再输入。", markup=False)
+                self.notify("!/!! 只在空闲时执行，不能排队；请等本轮结束后再输入。", markup=False)
                 return
             queue = self.steering if command == "/steer" else self.followups
             queue.append(parts[0])
-            console.print("方向调整已排队，将在安全边界进入。" if command == "/steer" else "后续消息已排队。")
+            self.notify("方向调整已排队，将在安全边界进入。" if command == "/steer" else "后续消息已排队。")
         elif text.startswith("!"):
-            console.print("运行中不执行 !/!! 本地 shell；请等本轮结束后再输入。", markup=False)
+            self.notify("运行中不执行 !/!! 本地 shell；请等本轮结束后再输入。", markup=False)
         elif text.startswith(("/skill:", PROMPT_PREFIX)):
             self.steering.append(message)
             label = "提示模板" if text.startswith(PROMPT_PREFIX) else "技能"
-            console.print(f"{label}调用已排队，将在安全边界验证并展开。")
+            self.notify(f"{label}调用已排队，将在安全边界验证并展开。")
         elif text.startswith("/"):
-            console.print("运行中可输入 /steer、/follow、/pending 或 /exit；技能列表与刷新请在空闲时使用；/reload 也在空闲时生效。")
+            self.notify("运行中可输入 /steer、/follow、/pending 或 /exit；技能列表与刷新请在空闲时使用；/reload 也在空闲时生效。")
         else:
             self.steering.append(message)
-            console.print("方向调整已排队，将在安全边界进入。")
+            self.notify("方向调整已排队，将在安全边界进入。")
 
     async def run(self, turn, prompt):
         # 原生 PromptSession 提供运行中编辑；其他输入适配器沿用串行读取。
