@@ -26,6 +26,8 @@ class Transcript:
         self.theme = self.ui.theme
         self.display = self.ui.display
         self.offset = 0
+        self._recent_tool = None
+        self._show_recent_tool = False
         self.version = 0
         self._cache = None
 
@@ -33,10 +35,18 @@ class Transcript:
         """已提交给终端滚动区的块不再参与布局内渲染。"""
         return self.blocks[self.committed:]
 
-    def commit(self):
+    def has_visible_content(self):
+        return self.committed < len(self.blocks) or self._show_recent_tool
+
+    def _latest_pending_tool(self):
+        return next((block for block in reversed(self.visible_blocks()) if block["kind"] == "tool"), None)
+
+    def commit(self, *, keep_recent_tool=False):
         """把当前全部块标记为已提交；调用方负责先打印它们。"""
-        if self.committed == len(self.blocks):
+        self._recent_tool = self._latest_pending_tool() if keep_recent_tool else None
+        if self.committed == len(self.blocks) and not self._show_recent_tool:
             return
+        self._show_recent_tool = False
         self.committed = len(self.blocks)
         self.version += 1
         self.offset = 0
@@ -86,17 +96,23 @@ class Transcript:
         self.offset = 0
 
     def toggle_tool(self):
-        for block in reversed(self.visible_blocks()):
-            if block["kind"] == "tool":
-                block["expanded"] = not block["expanded"]
-                self.version += 1
-                self.offset = 0
+        block = self._latest_pending_tool()
+        if block is None:
+            block = self._recent_tool
+            if block is None:
                 return
+            self._show_recent_tool = True
+        block["expanded"] = not block["expanded"]
+        self.version += 1
+        self.offset = 0
 
-    def renderable(self, width):
+    def renderable(self, width, *, include_recent_tool=False):
         from .render import tool_preview
         parts = []
-        for b in self.visible_blocks():
+        blocks = self.visible_blocks()
+        if include_recent_tool and self._show_recent_tool:
+            blocks.insert(0, self._recent_tool)
+        for b in blocks:
             kind = b["kind"]
             if kind == "user":
                 parts.append(Padding(Text(safe_text(b["text"]), style=self.theme.user_style), (1, 0)))
@@ -136,7 +152,7 @@ class Transcript:
         if self._cache is None or self._cache[0] != key:
             stream = StringIO()
             c = Console(file=stream, width=max(1, width), height=1000, force_terminal=True, color_system="truecolor", legacy_windows=False)
-            c.print(self.renderable(width))
+            c.print(self.renderable(width, include_recent_tool=True))
             self._cache = (key, stream.getvalue().splitlines())
         return self._cache[1]
 

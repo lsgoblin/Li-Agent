@@ -127,8 +127,7 @@ def new_prompt(ui=None) -> PromptSession[str]:
 
     area = Window(TranscriptControl(), height=lambda: Dimension(min=1, preferred=area_height()),
         dont_extend_height=True, wrap_lines=False)
-    prompt.layout.container.children.insert(
-        0, ConditionalContainer(area, Condition(lambda: view.committed < len(view.blocks))))
+    prompt.layout.container.children.insert(0, ConditionalContainer(area, Condition(view.has_visible_content)))
     return prompt
 
 
@@ -367,13 +366,19 @@ async def _chat(
     bind_status()
     attach_completions()
 
-    def commit_pending() -> None:
-        """把上一轮记录一次性提交到终端滚动区，布局内只留当前轮。"""
+    def commit_pending(*, keep_recent_tool: bool = False) -> None:
+        """把未提交的记录一次性写入终端滚动区。"""
         view = getattr(status, "transcript", None)
-        if view is None or view.committed >= len(view.blocks):
+        if view is None:
             return
-        console.print(view.renderable(console.width))
-        view.commit()
+        if view.committed < len(view.blocks):
+            console.print(view.renderable(console.width))
+        view.commit(keep_recent_tool=keep_recent_tool)
+
+    def finish_response(renderer: StreamRenderer, state: AgentState) -> None:
+        if state.finished:
+            commit_pending(keep_recent_tool=True)
+        renderer.finish(state)
 
     def feedback(text: str, *, error: bool = False) -> None:
         text = terminal_text(redact(text, (config.api_key, *Config.export_secrets_from_env())))
@@ -400,7 +405,7 @@ async def _chat(
             feedback("审批操作已中止；请查看 /session，未决工具禁止重放。")
         else:
             status.metrics = await run_disk(store.metrics, selected_session)
-            renderer.finish(state)
+            finish_response(renderer, state)
             offer_approval = state.stop_reason == "requires_approval"
             feedback("本次审批决定已处理；当前状态：" + state.stop_reason + "。")
         if inputs.steering or inputs.followups:
@@ -977,7 +982,7 @@ async def _chat(
                             steering = False
                         else:
                             return state
-                        renderer.finish(state)
+                        finish_response(renderer, state)
                         renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
                         message = queue[0]
                     else:
@@ -998,7 +1003,7 @@ async def _chat(
                     return
                 continue
             session_id = state.session_id
-            renderer.finish(state)
+            finish_response(renderer, state)
             if not state.finished:
                 offer_approval = state.stop_reason == "requires_approval"
                 if not offer_approval:

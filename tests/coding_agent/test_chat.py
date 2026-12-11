@@ -1,13 +1,19 @@
 import asyncio
 import signal
 from dataclasses import replace
+from io import StringIO
 from uuid import uuid4
 
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output.vt100 import Vt100_Output
+from rich.console import Console
 from typer.testing import CliRunner
 
+from agent_core.events import RunEvent
+from agent_core.tools import ToolResult
 from coding_agent.cli import chat as cli
 from coding_agent.cli.main import app
 from coding_agent.config import Config, ModelProfile
@@ -41,6 +47,64 @@ def test_chat_needs_terminal():
     result = CliRunner().invoke(app, ["chat"])
     assert result.exit_code == 2
     assert "需要交互式终端" in result.output
+
+
+async def test_chat_prints_a_finished_long_reply_before_next_input(monkeypatch, tmp_path):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    scrollback = StringIO()
+    screen = StringIO()
+    output = Vt100_Output(screen, lambda: Size(rows=24, columns=80), term="xterm-256color", enable_cpr=False)
+    monkeypatch.setattr(cli, "console", Console(file=scrollback, width=80, force_terminal=True, color_system=None))
+    lines = [f"回复第 {n:03d} 段" for n in range(1, 121)]
+    tools = ToolResult(True, "\n".join(f"文件第 {n:03d} 行" for n in range(1, 41)))
+
+    async def run_task(message, config, *, store, on_event, **kwargs):
+        session = store.new_session(message, workspace=config.workspace)
+        state = store.load(session)
+        state.finished = True
+        state.stop_reason = "done"
+
+        def emit(kind, **data):
+            on_event(RunEvent(kind, "run", 1, session, 1, data))
+
+        emit("tool_end", tool_call_id="read", tool_name="read", skipped=False, result=tools, elapsed=0.1)
+        for line in lines:
+            emit("text_delta", text=line + "\n\n", message_index=1)
+        emit("message_end")
+        emit("run_end", stop_reason="done", persisted=True, tokens_out=100)
+        return state
+
+    async def wait_for_text(stream, text):
+        async with asyncio.timeout(4):
+            while text not in stream.getvalue():
+                await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(cli, "run_task", run_task)
+    config = Config(base_url="http://127.0.0.1:1", api_key="unused", model="test-model",
+                    workspace=str(tmp_path), session_dir=str(tmp_path / "sessions"))
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        task = asyncio.create_task(cli.chat(config))
+        try:
+            pipe.send_text("生成长回复\r")
+            await wait_for_text(scrollback, lines[-1])
+            before = scrollback.getvalue()
+            assert [line.strip() for line in before.splitlines() if "回复第" in line] == lines
+            assert before.index(lines[-1]) < before.index("运行结束")
+            assert "文件第 033 行" not in before
+            assert "上方还有" not in before
+            idle = screen.tell()
+            pipe.send_text("\x0f")
+            await wait_for_text(screen, "文件第 033 行")
+            assert "回复第" not in screen.getvalue()[idle:]
+            pipe.send_text("/exit\r")
+            await asyncio.wait_for(task, 4)
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    assert all(scrollback.getvalue().count(line) == 1 for line in lines)
+    assert "文件第 033 行" not in scrollback.getvalue()
 
 
 async def test_model_catalog_lists_and_switches_configured_models_offline(monkeypatch, tmp_path, capsys):
