@@ -3,7 +3,6 @@
 import json
 from contextlib import contextmanager
 from copy import deepcopy
-from pathlib import Path
 from threading import Lock
 from time import time_ns
 from uuid import uuid4
@@ -28,20 +27,10 @@ class MemorySessionStore(SessionStore):
             self._logs[session_id] = records
             self._times[session_id] = time_ns()
 
-    def new_session(self, task, *, workspace=None, workspace_files=False, images=None):
-        if not isinstance(task, str) or not task.strip():
-            raise ValueError("task 必须是非空字符串。")
+    def new_session(self, task, *, workspace=None, workspace_files=False, images=None, initial_model=None):
         session_id = uuid4().hex
-        header = {"version": 2, "session_id": session_id, "task": task}
-        if workspace_files:
-            header["workspace_files"] = True
-        if images:
-            from .images import validate_image_records
-            validate_image_records(images)
-            header["images"] = images
-        if workspace is not None:
-            header["workspace"] = str(Path(workspace).resolve())
-        self._publish(session_id, (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8"))
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model)
+        self._publish(session_id, data)
         return session_id
 
     def _records(self, session_id, valid_end=0):

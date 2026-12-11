@@ -319,17 +319,24 @@ async def run_task(
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     workspace_references: bool = False, images: list[ImageAttachment] | None = None,
     extension_runtime: WorkspaceExtensions | None = None,
+    initial_model: str | None = None,
 ) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
     if not workspace.is_dir():
         raise ValueError("工作区不存在或不是目录。")
     config = replace(config, workspace=str(workspace))
+    if initial_model is not None:
+        if initial_model not in config.model_catalog or any(char.isspace() for char in initial_model):
+            raise ValueError("模型未配置或名称无效。")
+        config = replace(config, model=initial_model)
     catalog = await _disk(discover_skills, config)
     async with _expand_user_input(task, config, catalog, workspace_references=workspace_references,
                                   extension_runtime=extension_runtime) as (task, workspace_files, prepared_tools):
         store = store or SessionStore(config.session_dir)
         metadata = {"workspace_files": True} if workspace_files else {}
+        if initial_model is not None:
+            metadata["initial_model"] = initial_model
         image_records = [item.to_record() for item in images] if images else None
         if image_records and not config.image_input_supported:
             raise ImageCapabilityError(

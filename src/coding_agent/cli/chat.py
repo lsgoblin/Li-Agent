@@ -3,7 +3,6 @@
 import asyncio
 import inspect
 import signal
-import re
 from dataclasses import replace
 from collections.abc import Callable, Coroutine
 from contextlib import ExitStack
@@ -21,6 +20,7 @@ from .transcript import Transcript
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.config import Config, project_root
+from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
@@ -37,6 +37,7 @@ from coding_agent.core.tools.bash import execute as execute_bash
 from coding_agent.core.tools.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 
+from .approval_choice import choose_approval
 from .clipboard_image import load_clipboard_image
 from .clipboard_text import copy_text
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
@@ -44,6 +45,7 @@ from .keys import build_keybindings
 from .run_input import RunInput
 from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
+from .welcome import chat_banner, choose_start
 from prompt_toolkit.application.current import get_app
 
 
@@ -176,7 +178,7 @@ def _create_prompt(ui):
     return created
 
 
-def check_open(store: SessionStore, session_id: str) -> None:
+def check_open(store: SessionStore, session_id: str) -> AgentState:
     with store.claim(session_id):
         state = store.load(session_id)
         workspace = store.workspace(session_id)
@@ -184,6 +186,7 @@ def check_open(store: SessionStore, session_id: str) -> None:
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
+        return state
 
 
 async def run_interruptibly(turn: Coroutine[Any, Any, AgentState | None]) -> AgentState | None:
@@ -221,31 +224,51 @@ async def chat(
     continue_recent: bool = False,
     temporary: bool = False,
     configure: Callable[[str | None, SessionStore], Config] | None = None,
+    configure_workspace: Callable[[str], Config] | None = None,
 ) -> None:
     with ExitStack() as cleanup:
         await _chat(config, session_id=session_id, verbose_tools=verbose_tools,
-                    continue_recent=continue_recent, temporary=temporary, configure=configure, cleanup=cleanup)
+                    continue_recent=continue_recent, temporary=temporary, configure=configure,
+                    configure_workspace=configure_workspace, cleanup=cleanup)
 
 
 async def _chat(
     config: Config, *, session_id: str | None, verbose_tools: bool,
     continue_recent: bool, temporary: bool,
-    configure: Callable[[str | None, SessionStore], Config] | None, cleanup: ExitStack,
+    configure: Callable[[str | None, SessionStore], Config] | None,
+    configure_workspace: Callable[[str], Config] | None, cleanup: ExitStack,
 ) -> None:
     if temporary and (session_id is not None or continue_recent):
         raise ValueError("--temporary 需要新建临时会话。")
     store = MemorySessionStore(config.session_dir) if temporary else SessionStore(config.session_dir)
-    if temporary:
-        console.print("临时会话模式。记录保留在当前进程，可用 /export 显式导出。")
     if continue_recent:
         if session_id is not None:
             raise ValueError("--continue 与 --session 只能选择一个。")
         entries = await run_disk(store.summaries, config.workspace)
         if entries:
             session_id = entries[0]["session_id"]
+    offer_approval = False
     if session_id is not None:
-        check_open(store, session_id)
+        opened = check_open(store, session_id)
+        offer_approval = opened.stop_reason == "requires_approval"
+    rich_terminal = console.is_terminal and not console.is_dumb_terminal
+    startup_workspace = None
+    default_model = config.model
+    if session_id is None and rich_terminal and configure_workspace is not None:
+        selection = await choose_start(config, configure_workspace)
+        if selection is None:
+            return
+        config, model = selection
+        startup_workspace, default_model = config.workspace, config.model
+        if model != default_model:
+            config = replace(config, model=model, fallback_models=tuple(dict.fromkeys((default_model, *config.fallback_models))))
+    if rich_terminal:
+        size = console.size
+        console.print(chat_banner(size.width, size.height), justify="center")
+    if session_id is not None:
         console.print(f"已打开会话 {session_id}", markup=False)
+    if temporary:
+        console.print("临时会话模式。记录保留在当前进程，可用 /export 显式导出。")
     ui = DEFAULT_UI
 
     def bound_workspace() -> str:
@@ -274,7 +297,6 @@ async def _chat(
     shell_context: list[dict] = []
     shell_pending = False
     images_pending = False
-    shown_approval: tuple[str, str] | None = None
     share_preview: str | None = None
     status = ChatStatus(config)
     skills = SkillCache(config)
@@ -299,9 +321,12 @@ async def _chat(
         images_pending = False
 
     async def config_for(selected: str | None) -> Config:
-        if configure is None:
+        if selected is None and startup_workspace is not None and configure_workspace is not None:
+            updated = await run_disk(configure_workspace, startup_workspace)
+        elif configure is not None:
+            updated = await run_disk(configure, selected, store)
+        else:
             return config
-        updated = await run_disk(configure, selected, store)
         return replace(updated, model=config.model, fallback_models=config.fallback_models)
 
     def skill_workspace() -> str:
@@ -333,7 +358,7 @@ async def _chat(
 
     def bind_status():
         if isinstance(prompt, PromptSession):
-            if console.is_terminal and not console.is_dumb_terminal:
+            if rich_terminal:
                 status.transcript = prompt._transcript
                 status.transcript.verbose = verbose_tools
             prompt.bottom_toolbar = lambda: status.text(get_app().output.get_size().columns)
@@ -360,6 +385,27 @@ async def _chat(
             render_error(ValueError(text))
         else:
             console.print(text, markup=False, highlight=False, emoji=False)
+
+    async def apply_approval(selected_session: str, token: str, choice: str) -> None:
+        nonlocal offer_approval
+        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
+        try:
+            state = await run_interruptibly(inputs.run(decide_approval(selected_session, token, choice, config,
+                store=store, on_event=renderer, extension_runtime=extension_runtime), prompt))
+        except BaseException:
+            renderer.close()
+            raise
+        if state is None:
+            renderer.close()
+            feedback("审批操作已中止；请查看 /session，未决工具禁止重放。")
+        else:
+            status.metrics = await run_disk(store.metrics, selected_session)
+            renderer.finish(state)
+            offer_approval = state.stop_reason == "requires_approval"
+            feedback("本次审批决定已处理；当前状态：" + state.stop_reason + "。")
+        if inputs.steering or inputs.followups:
+            inputs.pending()
+            console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
 
     def refresh_extensions(*, reload: bool = False) -> None:
         nonlocal extension_runtime
@@ -389,7 +435,7 @@ async def _chat(
             return
         meta = result.meta or {}
         if meta.get("requires_approval"):
-            feedback("该命令需要审批，未执行；请在普通任务中让模型请求 Bash，再用 /approval 决定。", error=True)
+            feedback("该命令需要审批，未执行。可在普通任务中让模型请求 Bash 并显式决定。", error=True)
             return
         if meta.get("decision") == "deny":
             feedback("该命令被安全策略拒绝，未执行。", error=True)
@@ -406,6 +452,7 @@ async def _chat(
         add_shell_entry(shell_context, command, result.content, ok=bool(result.ok))
         feedback(f"已加入下一次普通消息的模型上下文（当前 {len(shell_context)} 条）。")
     refresh_extensions(reload=True)
+
     console.print("Enter 提交 · Ctrl+J 换行 · Ctrl+X Ctrl+E 外部编辑器 · Ctrl+C 停止当前任务 · /help 查看命令", markup=False)
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
     console.print("空闲时 ! 命令进入下一次模型上下文，!! 只本地显示；/image 附加图片，/paste-image 读取 Windows 剪贴板。", markup=False)
@@ -419,6 +466,28 @@ async def _chat(
             status.session = session_id[:8] if session_id else "new"
             status.workspace = store.workspace(session_id) if session_id else config.workspace
             status.metrics = await run_disk(store.metrics, session_id) if session_id else []
+            if offer_approval:
+                offer_approval = False
+                if not rich_terminal or not isinstance(prompt, PromptSession):
+                    feedback("Bash 请求已暂停。当前终端无法显示审批面板。")
+                elif session_id is not None:
+                    try:
+                        details = await approval_details(session_id, config, store=store)
+                        commit_pending()
+                        status.phase = "等待审批"
+                        choice = await choose_approval(terminal_text(approval_text(details, config, interactive=True)),
+                                                       status.text)
+                        await apply_approval(session_id, details["token"], choice)
+                        if inputs.exit_requested:
+                            commit_pending()
+                            return
+                        continue
+                    except StaleApprovalError:
+                        feedback("审批请求已变化，请核对更新后的命令与工作目录。", error=True)
+                        offer_approval = True
+                        continue
+                    except (RuntimeError, ValueError, OSError) as exc:
+                        feedback(str(exc), error=True)
             if session_id is not None and not inputs.draft:
                 inputs.draft = await run_disk(store.draft_prompt, session_id) or ""
             if inputs.draft:
@@ -449,9 +518,6 @@ async def _chat(
             else:
                 await run_shell_shortcut(kind, command)
             continue
-        if (not stripped.startswith("/") or stripped.split()[0] in
-                ("/new", "/open", "/fork", "/import")):
-            shown_approval = None
         resume_current = False
         try:
             if stripped != "/reload":
@@ -708,50 +774,6 @@ async def _chat(
                     await run_disk(store.set_name, session_id, name)
                     console.print(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
                     continue
-                if command in ("/approval", "/approve", "/reject", "/cancel-approval"):
-                    if session_id is None:
-                        raise ValueError("尚未创建会话。")
-                    if (command == "/approval" and args) or (command != "/approval" and not args):
-                        raise ValueError("用法：" + COMMANDS[command])
-                    value = stripped.split(maxsplit=1)[1].strip() if args else ""
-                    phrases = {"/approve": "同意本次执行", "/reject": "拒绝本次执行",
-                               "/cancel-approval": "取消本次审批"}
-                    shorthand = command != "/approval" and value == phrases[command]
-                    if command != "/approval" and not shorthand and not re.fullmatch(r"[0-9a-f]{64}", value):
-                        raise ValueError("未识别明确的本次决定。用法：" + COMMANDS[command])
-                    details = await approval_details(session_id, config, store=store)
-                    feedback(approval_text(details, config))
-                    if command == "/approval":
-                        feedback("核对上方完整命令与工作区后，可输入 /approve 同意本次执行；也可 /reject 拒绝本次执行 或 /cancel-approval 取消本次审批。")
-                    binding = (session_id, details["token"])
-                    previously_shown = shown_approval
-                    shown_approval = binding
-                    if command != "/approval":
-                        if shorthand and previously_shown != binding:
-                            raise ValueError("尚未确认当前请求或请求已变化；请核对上方命令与工作区后再次输入决定。")
-                        token = details["token"] if shorthand else value
-                        shown_approval = None
-                        choice = {"/approve": "approve", "/reject": "reject", "/cancel-approval": "cancel"}[command]
-                        feedback("正在处理本次" + {"approve": "批准", "reject": "拒绝", "cancel": "取消"}[choice]
-                                 + "决定；仍须通过请求绑定与执行前校验。")
-                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
-                        state = await run_interruptibly(inputs.run(decide_approval(session_id, token, choice, config,
-                            store=store, on_event=renderer, extension_runtime=extension_runtime), prompt))
-                        if state is None:
-                            renderer.close()
-                            feedback("审批操作已中止；请查看 /session，未决工具禁止重放。")
-                        else:
-                            status.metrics = await run_disk(store.metrics, session_id)
-                            renderer.finish(state)
-                            feedback("本次取消已处理：请求仍暂停，未执行命令；如需决定，请重新 /approval 查看。" if choice == "cancel" else
-                                     "本次审批决定已处理；当前状态：" + state.stop_reason + "。")
-                        if inputs.steering or inputs.followups:
-                            inputs.pending()
-                            console.print("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
-                        if inputs.exit_requested:
-                            commit_pending()
-                            return
-                    continue
                 expected = 1 if command == "/open" else 0
                 with_summary = False
                 if command in ("/fork", "/open") and "--summary" in args:
@@ -848,7 +870,7 @@ async def _chat(
                         if not entries:
                             raise ValueError("当前工作区暂无会话。")
                         selected = entries[0]["session_id"]
-                    check_open(store, selected)
+                    opened = check_open(store, selected)
                     selected_config = await config_for(selected)
                     if with_summary:
                         if session_id is None:
@@ -868,6 +890,7 @@ async def _chat(
                         console.print("已携带离开分支摘要。" if item["text"] else "无需要携带的新增历史。")
                     config = selected_config
                     session_id = selected
+                    offer_approval = opened.stop_reason == "requires_approval"
                     refresh_extensions()
                     clear_pending()
                     prompt = make_prompt()
@@ -920,9 +943,12 @@ async def _chat(
                         turn = resume_task(session_id, config, store=store, on_event=observe,
                                            has_steering=inputs.has_steering, extension_runtime=extension_runtime)
                     elif session_id is None:
+                        options = {}
+                        if startup_workspace is not None and config.model != default_model:
+                            options["initial_model"] = config.model
                         turn = run_task(payload, config, store=store, on_event=observe,
                                         has_steering=inputs.has_steering, workspace_references=True,
-                                        images=images, extension_runtime=extension_runtime)
+                                        images=images, extension_runtime=extension_runtime, **options)
                     else:
                         options = {}
                         if queue is not None:
@@ -974,8 +1000,9 @@ async def _chat(
             session_id = state.session_id
             renderer.finish(state)
             if not state.finished:
-                feedback("本轮等待审批，输入 /approval 查看请求并明确决定。" if state.stop_reason == "requires_approval" else
-                              "本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
+                offer_approval = state.stop_reason == "requires_approval"
+                if not offer_approval:
+                    feedback("本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
                 if inputs.steering or inputs.followups:
                     inputs.pending()
         except (RuntimeError, ValueError, OSError) as exc:

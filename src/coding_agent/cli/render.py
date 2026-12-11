@@ -65,17 +65,24 @@ def bash_output(meta, width, *, expanded=False):
     return output, "\n".join(warnings)
 
 
-def approval_text(request: dict, config: Config | ApprovalConfig) -> str:
-    """紧凑展示完整审批绑定；命令只出现一次，避免长参数把关键信息挤出视口。
-
-    仍展示全部可核对字段（工作区、Shell、实际执行参数/绑定与脱敏 env 差异），
-    只是不再把同一命令在 arguments/execution_arguments/execution_binding 中重复三遍。
-    """
+def approval_text(request: dict, config: Config | ApprovalConfig, *, interactive: bool = False) -> str:
+    """展示脱敏的待审批请求。独立 CLI 同时展示完整执行绑定和标识。"""
     safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
     args = safe.get("arguments") or {}
     exec_args = safe.get("execution_arguments") or {}
     binding = safe.get("execution_binding") or {}
     command = str(args.get("command", ""))
+    if interactive:
+        actual = binding.get("command", command)
+        cwd = binding.get("cwd", safe.get("workspace", ""))
+        lines = [f"工作目录  {cwd}", f"命令  {actual}"]
+        if command != actual:
+            lines.append(f"原始命令  {command}")
+        if exec_args.get("timeout") is not None:
+            lines.append(f"超时  {exec_args['timeout']} 秒")
+        if env := safe.get("env_overrides"):
+            lines.append("环境差异  " + "  ".join(f"{k}={v}" for k, v in env.items()))
+        return "\n".join(lines)
     lines = ["待审批请求（仅此命令；不授权同批其他工具或后续命令）"]
     if safe.get("legacy_review_required"):
         lines.append("历史 token 仅供核对；请重新核对此处实际执行上下文，使用当前 approval_token。")
@@ -153,7 +160,7 @@ def render_diagnostics(
         "done": "本轮正常结束；可用 chat 打开后追问。模型结束不等于代码验证通过。",
         "ready": "任务已保存，尚未正常完成。",
         "cancelled": "任务已中止；先核对有无未决工具。",
-        "requires_approval": "命令需要审批，尚未执行；用 /approval 或 approval ID 查看，显式决定；不能用 resume 绕过。",
+        "requires_approval": "命令需要审批，尚未执行。可用 chat 打开会话，或用 approval ID 查看详情。",
         "no_progress": "重复动作导致停止；核对原因后另开任务，不自动重试。",
         "interrupted_tools": "工具可能已执行，结果未确认；先核对工作区，禁止自动重放。",
         "fork_draft": "分支等待编辑原文；用 chat 打开后显式提交，不能 resume。",

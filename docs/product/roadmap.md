@@ -33,7 +33,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| UI-01 | **UI-01.1**：chat 持续输入和追问；[Day 5](../history/archive/day05-log.md) | — |
+| UI-01 | **UI-01.1**：chat 持续输入和追问；[Day 5](../history/archive/day05-log.md)。**UI-01.2** 立体欢迎页接入 `chat`，见 [首次接入记录](../history/log-20261211-chat-welcome.md)。**UI-01.3** 增加启动工作区与模型选择，对话保留字标，见 [选择与绑定验收](../history/log-20261211-chat-startup.md) | — |
 | UI-02 | **UI-02.1**：Enter 提交、Ctrl+J 换行与输入历史；[Day 5](../history/archive/day05-log.md) | — |
 | UI-03 | **UI-03.1**：run / resume / chat 实时正文，最终正文不重复展示；[Day 5](../history/archive/day05-log.md) | **UI-03.2** 已实现并获审核：Rich Markdown 正文、thinking 弱化独立区域、同区域流式定稿；真实 API/PTY 和适用检查见 [任务 20261111-08～11](../tasks/20261111-tasks.md#20261111-11)。独立窗口视觉/缩放、真实 reasoning 未覆盖，不称全边界验收完成 |
 | UI-04 | **UI-04.1**：工具开始/结束、耗时、结果摘要和详情参数；[Day 5](../history/archive/day05-log.md) | **UI-04.2** 已交付并获审核：状态、模型/工作区/会话、已记录用量与本次耗时/TPS；Windows PTY、自动输入及回归见 [Day 9](../history/archive/day09-log.md)，独立终端缩放视觉检查尚未覆盖。**UI-04.3** 已实现并获审核：独立工具背景块、状态/内容/耗时分层、原位更新及 chat 最近工具 Ctrl+O 展开/收起，宽度/行数缩略与完整返回保留；自动检查/真实 PTY 见 [任务 20261111-08～11](../tasks/20261111-tasks.md#20261111-11)，独立窗口视觉仍未覆盖 |
@@ -118,7 +118,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| LOCAL-01 | **LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f` | —；旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。**LOCAL-01.3** 已实现并验证、已获审核：`/approve` 配合明确自然语言简化输入，内部请求绑定、真实用户决定及拒绝边界保持；见 [20261111 台账](../tasks/20261111-tasks.md) |
+| LOCAL-01 | **LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。 |
 
 ## 5. 下一步建议与验收范围
 

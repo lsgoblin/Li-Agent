@@ -99,6 +99,9 @@
 | [本地凭据状态与脱敏](history/log-20261206-local-credentials.md) | MOD-04 有效来源、端点作用域、本地状态和认证错误脱敏 |
 | [固定事件状态与结束原因脱敏返修](history/log-20261206-credential-redaction-rework.md) | MOD-04 B1/B2 独立审核返修与回归 |
 | [本地用量与成本估算](history/log-20261206-usage-cost-estimate.md) | MOD-06 逐请求用量、可估算覆盖与按币种小计 |
+| [终端欢迎页](history/log-20261211-chat-welcome.md) | UI-01.2 字标缩放、首条消息和后续对话验收 |
+| [启动工作区与模型选择](history/log-20261211-chat-startup.md) | UI-01.3 启动配置、会话绑定与对话字标验收 |
+| [交互式 Bash 审批](history/log-20261211-chat-approval.md) | LOCAL-01.4 自动展示、单次决定与请求绑定验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

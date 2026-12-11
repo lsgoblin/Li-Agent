@@ -270,20 +270,27 @@ def chat_command(
         env = StartupEnv()
         trust_scope = None
 
-        def configure(selected: str | None, store: SessionStore | None = None) -> Config:
+        def configure(
+            selected: str | None, store: SessionStore | None = None, *, workspace_override: str | None = None,
+        ) -> Config:
             config = Config.from_env(
-                workspace=workspace, session_dir=sessions_dir, max_steps=max_steps, env=env,
+                workspace=workspace if workspace_override is None else workspace_override,
+                session_dir=sessions_dir, max_steps=max_steps, env=env,
                 session_scope=_session_scope(selected, store=store) if selected is not None else None,
                 trust_project_resources=trust_project, trust_scope=trust_scope,
                 trust_project_extensions=trust_extensions,
             )
-            return _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+            trusted = trust_skills
+            if trust_scope is not None and project_root(Path(config.workspace).resolve()) != trust_scope:
+                trusted = None
+            return _skill_options(config, skill, no_skills, skill_commands, trusted)
 
         config = configure(session_id)
-        if trust_project is not None or trust_extensions is not None:
+        if any(override is not None for override in (trust_project, trust_extensions, trust_skills)):
             trust_scope = project_root(Path(config.workspace).resolve())
         asyncio.run(chat(config, session_id=session_id, verbose_tools=verbose_tools,
-                         continue_recent=continue_recent, temporary=temporary, configure=configure))
+                         continue_recent=continue_recent, temporary=temporary, configure=configure,
+                         configure_workspace=lambda path: configure(None, workspace_override=path)))
     except KeyboardInterrupt:
         raise typer.Exit(code=130) from None
     except (RuntimeError, ValueError, OSError) as exc:

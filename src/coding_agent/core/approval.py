@@ -10,6 +10,10 @@ from .safety import Decision, SafetyPolicy
 from .tools.bash_input import validate_arguments, execution_arguments
 
 
+class StaleApprovalError(ValueError):
+    """决定引用的审批绑定已经失效。"""
+
+
 def approval_request(state: AgentState, workspace: str | None, shell: str, *, check_policy: bool = True, execution_binding: dict | None = None, allow_unbound: bool = False) -> dict:
     if state.stop_reason != "requires_approval" or not workspace or (check_policy and not Path(workspace).is_dir()):
         raise ValueError("当前会话没有可审批的暂停请求或有效工作区。")

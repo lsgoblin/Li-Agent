@@ -23,7 +23,7 @@ from agent_core.state import AgentState
 from .context import group_messages, shorten_latest_tool_results
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
-from .approval import approval_request, approved_messages
+from .approval import StaleApprovalError, approval_request, approved_messages
 from .images import validate_image_records
 from .skill_message import display_text, display_user_message
 
@@ -435,11 +435,24 @@ class SessionStore:
     def new_session(
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
+        initial_model: str | None = None,
     ) -> str:
+        session_id = uuid4().hex
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model)
+        if initial_model is not None:
+            self._publish(session_id, data)
+            return session_id
+        self.root.mkdir(parents=True, exist_ok=True)
+        with self._path(session_id).open("xb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+        return session_id
+
+    @staticmethod
+    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model) -> bytes:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
-        self.root.mkdir(parents=True, exist_ok=True)
-        session_id = uuid4().hex
         header = {"version": 2, "session_id": session_id, "task": task}
         if workspace_files:
             header["workspace_files"] = True
@@ -448,12 +461,12 @@ class SessionStore:
             header["images"] = images
         if workspace is not None:
             header["workspace"] = str(Path(workspace).resolve())
-        data = (json.dumps(header, ensure_ascii=False) + "\n").encode("utf-8")
-        with self._path(session_id).open("xb") as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-        return session_id
+        records = [header]
+        if initial_model is not None:
+            if not isinstance(initial_model, str) or not initial_model or any(c.isspace() for c in initial_model):
+                raise ValueError("模型名称无效。")
+            records.append({"model_selection": initial_model})
+        return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
 
     def append_step(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._write_head(session_id)
@@ -1048,8 +1061,10 @@ class SessionStore:
     def choose_approval(self, session_id: str, token: str, shell: str, choice: str, *, execution_binding=None) -> dict:
         """调用方持有会话锁；批准日志刷盘完成后才允许执行。"""
         request = self.approval(session_id, shell, execution_binding=execution_binding)
-        if token != request["token"] or choice not in ("approve", "reject", "cancel"):
+        if choice not in ("approve", "reject", "cancel"):
             raise ValueError("审批标识已变化或决定无效，请重新查看请求。")
+        if token != request["token"]:
+            raise StaleApprovalError("审批标识已变化，请重新查看请求。")
         _, end, _, _ = self._read(session_id)
         self._append_record(session_id, end, {"approval_choice": {"token": token, "shell": shell, "choice": choice,
                                                                  "binding_session": session_id, "workspace": request["workspace"],
