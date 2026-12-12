@@ -7,6 +7,7 @@ from dataclasses import replace
 from collections.abc import Callable, Coroutine
 from contextlib import ExitStack
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 from prompt_toolkit import PromptSession
@@ -15,8 +16,9 @@ from prompt_toolkit.filters import Always, Condition
 from prompt_toolkit.layout import Window, ConditionalContainer
 from prompt_toolkit.formatted_text import to_formatted_text
 from prompt_toolkit.formatted_text.utils import split_lines
-from prompt_toolkit.layout.controls import UIContent, UIControl
+from prompt_toolkit.layout.controls import FormattedTextControl, UIContent, UIControl
 from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from rich.text import Text
 from .transcript import Transcript
 
@@ -116,16 +118,26 @@ def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
     prompt = PromptSession(
         "你 > ", multiline=True, key_bindings=keys,
         completer=CommandCompleter(lambda: getattr(prompt, "_stop_running", None) is not None),
-        complete_while_typing=True, erase_when_done=True,
-        mouse_support=full_screen, reserve_space_for_menu=0 if full_screen else 8,
+        complete_while_typing=Condition(lambda: view.review_index is None and not view.show_history),
+        erase_when_done=True,
+        mouse_support=Condition(lambda: full_screen or view.show_history or view.has_live_tools()),
+        reserve_space_for_menu=0 if full_screen else 8,
     )
     holder["prompt"] = prompt
     prompt._transcript = view
     prompt._ui_diagnostics = diagnostics
+
     def area_height():
         size = prompt.app.output.get_size()
+        if view.review_index is not None:
+            return max(1, size.rows - 4)
+        if view.show_history:
+            return max(1, size.rows - 5)
         return max(1, min(len(view.ansi_lines(size.columns)), size.rows - 8))
+
     class TranscriptControl(UIControl):
+        last_click = None
+
         def is_focusable(self):
             return True
 
@@ -134,9 +146,27 @@ def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
             return UIContent(get_line=lines.__getitem__, line_count=len(lines), show_cursor=False)
 
         def mouse_handler(self, event):
-            if full_screen:
-                return viewport_mouse(event, lambda: prompt.layout.focus(self), view.scroll)
-            return NotImplemented
+            if view.review_index is not None:
+                return NotImplemented
+
+            def focus_history():
+                if full_screen or view.show_history:
+                    prompt.layout.focus(self)
+
+            if event.event_type == MouseEventType.MOUSE_UP and event.button == MouseButton.LEFT:
+                block = view.tool_at_title(event.position.y)
+                previous, self.last_click = self.last_click, None
+                if block is not None:
+                    focus_history()
+                    now = monotonic()
+                    if previous and previous[0] is block and now - previous[1] <= 0.45:
+                        view.toggle_tool_details(block)
+                    else:
+                        self.last_click = block, now
+                    return None
+            if event.event_type in (MouseEventType.SCROLL_UP, MouseEventType.SCROLL_DOWN):
+                self.last_click = None
+            return viewport_mouse(event, focus_history, view.scroll)
 
     control = TranscriptControl()
     prompt._transcript_control = control
@@ -149,7 +179,12 @@ def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
     else:
         area = Window(control, height=lambda: Dimension(min=1, preferred=area_height()),
                       dont_extend_height=True, wrap_lines=False)
-        conversation.children.insert(0, ConditionalContainer(area, Condition(view.has_visible_content)))
+        history_header = Window(FormattedTextControl(lambda: f" {view.history_key} 交互历史 · Esc 返回"),
+                                height=1, style="reverse")
+        conversation.children[0:0] = [
+            ConditionalContainer(history_header, Condition(lambda: view.show_history)),
+            ConditionalContainer(area, Condition(view.has_visible_content)),
+        ]
     return prompt
 
 
@@ -397,31 +432,32 @@ async def _chat(
             prompt.refresh_interval = 0.3
 
     async def restore_history():
-        if not full_screen:
-            return
         status.request = status.request_usage = None
-        if session_id is not None:
+        view = getattr(status, "transcript", None)
+        if session_id is not None and view is not None:
             saved, status.request, status.request_usage = await run_disk(store.chat_snapshot, session_id)
-            status.transcript.restore_history(saved.messages)
+            view.restore_history(saved.messages)
+            if not full_screen:
+                view.commit()
 
     bind_status()
     await restore_history()
     attach_completions()
 
-    def commit_pending(*, keep_recent_tool: bool = False) -> None:
+    def commit_pending(*, keep_tools: bool = False) -> None:
         """把未提交的记录一次性写入终端滚动区。"""
         view = getattr(status, "transcript", None)
         if view is None or full_screen:
             return
         if view.committed < len(view.blocks):
-            console.print(view.renderable(console.width))
-        view.commit(keep_recent_tool=keep_recent_tool)
+            console.print(view.renderable(console.width, interactive_cards=False))
+        view.commit(keep_tools=keep_tools)
 
     def finish_response(renderer: StreamRenderer, state: AgentState) -> None:
         if full_screen:
             status.transcript.freeze_history()
         elif state.finished:
-            commit_pending(keep_recent_tool=True)
+            commit_pending(keep_tools=True)
         renderer.finish(state)
 
     def feedback(text: str, *, error: bool = False) -> None:
@@ -429,7 +465,6 @@ async def _chat(
         view = getattr(status, "transcript", None)
         if view is not None:
             view.notice(text)
-            view.offset = 0
         elif error:
             render_error(ValueError(text))
         else:
@@ -521,7 +556,9 @@ async def _chat(
     console.print("运行中输入可调整方向；/follow <消息> 排队后续任务；/pending 查看未消费输入。", markup=False)
     console.print("空闲时 ! 命令进入下一次模型上下文，!! 只本地显示；/image 附加图片，/paste-image 读取 Windows 剪贴板。", markup=False)
     if getattr(status, "transcript", None) is not None:
-        console.print("Ctrl+O 展开/收起最近工具 · PageUp/PageDown 浏览消息", markup=False)
+        view = status.transcript
+        history_hint = "" if full_screen else f" · {view.history_key} 交互历史"
+        console.print(f"双击标题展开 / 收起 · PageUp/PageDown 浏览消息{history_hint} · {view.review_key} 审阅编辑 Diff", markup=False)
 
     while True:
         try:

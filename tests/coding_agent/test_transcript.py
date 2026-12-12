@@ -3,8 +3,10 @@ from io import StringIO
 from types import SimpleNamespace
 import asyncio
 
+import pytest
 from rich.console import Console
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
@@ -156,5 +158,135 @@ async def test_ctrl_o_toggles_tool_block_before_commit():
         assert view.blocks[0]["expanded"] is True
         view.commit()
         assert view.visible_blocks()==[]
+
+
+@pytest.mark.parametrize("full_screen", [False, True])
+async def test_double_click_toggles_only_the_target_tool(monkeypatch, full_screen):
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+    class Terminal(DummyOutput):
+        def get_size(self):
+            return Size(rows=37, columns=100)
+
+        def get_rows_below_cursor_position(self):
+            return self.get_size().rows
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=Terminal()):
+        prompt = new_prompt(full_screen=full_screen)
+        view = prompt._transcript
+        first = dict(tool_call_id="first", tool_name="read", arguments="first.txt")
+        second = dict(tool_call_id="second", tool_name="read", arguments="second.txt")
+        view.tool(first)
+        view.tool(second)
+        one, two = view.blocks
+
+        async def wait_for(predicate):
+            async with asyncio.timeout(3):
+                while not predicate():
+                    await asyncio.sleep(0.01)
+
+        def frame():
+            screen = prompt.app.renderer.last_rendered_screen
+            if screen is None:
+                return []
+            return ["".join(screen.data_buffer[y][x].char for x in range(100)) for y in range(screen.height)]
+
+        def click(label, count=1):
+            row = next(y for y, text in enumerate(frame(), 1) if label in text)
+            pipe.send_text((f"\x1b[<0;4;{row}M\x1b[<0;4;{row}m") * count)
+
+        def seen(text):
+            return any(text in row for row in frame())
+
+        async def stop_prompt():
+            if full_screen:
+                pipe.send_text("\x1b")
+                await wait_for(lambda: prompt.layout.current_control is not prompt._transcript_control)
+            pipe.send_text("\r")
+            assert await asyncio.wait_for(task, 3) == "保留草稿"
+
+        task = asyncio.create_task(prompt.prompt_async(default="保留草稿"))
+        try:
+            await wait_for(lambda: seen("second.txt"))
+            click("second.txt")
+            click("first.txt")
+            await wait_for(lambda: prompt._transcript_control.last_click is not None
+                           and prompt._transcript_control.last_click[0] is one)
+            assert not one["expanded"] and not two["expanded"]
+            click("first.txt")
+            await wait_for(lambda: one["expanded"] and seen("first.txt"))
+            assert not two["expanded"]
+
+            for call in (first, second):
+                lines = "\n".join(f"{call['tool_call_id']}-line-{i:02d}" for i in range(19))
+                view.tool({**call, "result": ToolResult(True, lines)}, ended=True)
+            prompt.app.invalidate()
+            await wait_for(lambda: seen("first-line-10") and seen("second.txt"))
+            assert not seen("second-line-10")
+            await stop_prompt()
+
+            if full_screen:
+                view.freeze_history()
+            else:
+                view.commit(keep_tools=True)
+            task = asyncio.create_task(prompt.prompt_async(default="保留草稿"))
+            await wait_for(lambda: seen("second.txt"))
+            click("first.txt", 2)
+            await wait_for(lambda: not one["expanded"] and not seen("first-line-10"))
+            click("second.txt", 2)
+            await wait_for(lambda: two["expanded"] and seen("second-line-10"))
+            assert not one["expanded"]
+            click("second.txt", 2)
+            await wait_for(lambda: not two["expanded"] and not seen("second-line-10"))
+            await stop_prompt()
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_normal_chat_history_opens_saved_tool_and_preserves_draft(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
+        prompt = new_prompt()
+        view = prompt._transcript
+        calls = [{"id": "saved", "function": {"name": "bash", "arguments": "printf 'old data'"}}]
+        view.restore_history([
+            {"role": "assistant", "tool_calls": calls},
+            {"role": "tool", "tool_call_id": "saved", "content": "\n".join(f"old-{i:02d}" for i in range(19))},
+        ])
+        view.commit()
+        assert not view.has_visible_content()
+        task = asyncio.create_task(prompt.prompt_async(default="待发送"))
+
+        async def wait_for_row(label):
+            async with asyncio.timeout(3):
+                while True:
+                    if screen := prompt.app.renderer.last_rendered_screen:
+                        for y in range(screen.height):
+                            row = "".join(screen.data_buffer[y][x].char for x in range(80))
+                            if label in row:
+                                return y + 1
+                    await asyncio.sleep(0.01)
+
+        try:
+            await wait_for_row("待发送")
+            pipe.send_text("\x1b[18~")  # F7
+            row = await wait_for_row("printf 'old data'")
+            assert view.show_history and prompt.layout.current_control is prompt._transcript_control
+            pipe.send_text(f"\x1b[<0;4;{row}M\x1b[<0;4;{row}m" * 2)
+            await wait_for_row("old-10")
+            assert view.blocks[0]["expanded"]
+            pipe.send_text("\x1b")
+            async with asyncio.timeout(3):
+                while view.show_history:
+                    await asyncio.sleep(0.01)
+            assert not view.has_visible_content()
+            pipe.send_text("\r")
+            assert await asyncio.wait_for(task, 3) == "待发送"
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
 
 

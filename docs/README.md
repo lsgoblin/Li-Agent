@@ -102,9 +102,11 @@
 | [终端欢迎页](history/log-20261211-chat-welcome.md) | UI-01.2 字标缩放、首条消息和后续对话验收 |
 | [启动工作区与模型选择](history/log-20261211-chat-startup.md) | UI-01.3 启动配置、会话绑定与对话字标验收 |
 | [交互式 Bash 审批](history/log-20261211-chat-approval.md) | LOCAL-01.4 自动展示、单次决定与请求绑定验收 |
+| [可折叠编辑 Diff](history/log-20261211-edit-diff.md) | UI-04.4 单次编辑差异、焦点和滚动验收 |
 | [聊天完成后的终端正文](history/log-20261212-chat-output.md) | UI-03.2 长正文的终端滚动、顺序及重复输出验收 |
 | [全屏聊天侧栏](history/log-20261212-chat-sidebar.md) | UI-03.3 / UI-04.5 分栏操作、工具时间线与真实请求用量验收 |
 | [Markdown 行内代码底色](history/log-20261212-inline-code-background.md) | FIX-013 行内代码背景与终端输出验证 |
+| [工具卡片双击与交互历史](history/log-20261212-tool-card-history.md) | UI-04.6 普通和全屏聊天的卡片双击、输出和历史浏览验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

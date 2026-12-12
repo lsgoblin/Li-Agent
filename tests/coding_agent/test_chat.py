@@ -55,6 +55,22 @@ async def test_chat_prints_a_finished_long_reply_before_next_input(monkeypatch, 
     screen = StringIO()
     output = Vt100_Output(screen, lambda: Size(rows=24, columns=80), term="xterm-256color", enable_cpr=False)
     monkeypatch.setattr(cli, "console", Console(file=scrollback, width=80, force_terminal=True, color_system=None))
+    new_prompt = cli.new_prompt
+
+    def capture_prompt(ui):
+        nonlocal prompt
+        prompt = new_prompt(ui)
+        return prompt
+
+    def frame():
+        rendered = prompt.app.renderer.last_rendered_screen
+        if rendered is None:
+            return ""
+        return "\n".join("".join(rendered.data_buffer[y][x].char for x in range(80))
+                         for y in range(rendered.height))
+
+    prompt = None
+    monkeypatch.setattr(cli, "new_prompt", capture_prompt)
     lines = [f"回复第 {n:03d} 段" for n in range(1, 121)]
     tools = ToolResult(True, "\n".join(f"文件第 {n:03d} 行" for n in range(1, 41)))
 
@@ -92,10 +108,11 @@ async def test_chat_prints_a_finished_long_reply_before_next_input(monkeypatch, 
             assert before.index(lines[-1]) < before.index("运行结束")
             assert "文件第 033 行" not in before
             assert "上方还有" not in before
-            idle = screen.tell()
             pipe.send_text("\x0f")
-            await wait_for_text(screen, "文件第 033 行")
-            assert "回复第" not in screen.getvalue()[idle:]
+            async with asyncio.timeout(4):
+                while "文件第 033 行" not in frame():
+                    await asyncio.sleep(0.01)
+            assert "回复第" not in frame()
             pipe.send_text("/exit\r")
             await asyncio.wait_for(task, 4)
         finally:

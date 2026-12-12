@@ -19,13 +19,14 @@
 ## 字段
 
 - `ui.theme`：预设名字符串，或含 `preset` 的对象。预设为 `default`、`light`、`mono`；对象可在预设上覆盖 `userStyle`、`reasoningStyle`、`codeTheme`、`toolStyle`、`toolStyleOk`、`toolStyleError`。默认预设等价历史硬编码样式（`codeTheme` 为 `monokai`）。
-- `ui.keybindings` 接受动作名到按键字符串或非空字符串数组的映射。已知动作包括 `toggleTool`、`reviewDiff`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt` 和 `externalEditor`。`reviewDiff` 默认 `f4`，`externalEditor` 默认 `c-x c-e`。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
+- `ui.keybindings` 接受动作名到按键字符串或非空字符串数组的映射。已知动作包括 `toggleTool`、`historyView`、`reviewDiff`、`scrollUp`、`scrollDown`、`submit`、`complete`、`dismiss`、`newline`、`interrupt` 和 `externalEditor`。`historyView` 在普通模式默认 `f7`，`reviewDiff` 默认 `f4`，`externalEditor` 默认 `c-x c-e`。按键按 prompt_toolkit 解析后的规范键比较，`tab`/`c-i`、`enter`/`c-m` 等别名视为同一键。
 - `ui.display.toolPreviewLines`：大于等于 1 的整数，默认 12。
 - `ui.display.showReasoning`：布尔值，默认 `true`。
 - Markdown 行内代码以青色粗体显示，沿用正文背景。`codeTheme` 用于多行代码块的语法高亮。
 
 ## 输入快捷入口
 
+- 聚焦编辑卡片后，Enter 展开或收起，Tab 和 Shift+Tab 切换卡片，方向与翻页键浏览差异，Esc 恢复输入框焦点。这些审阅按键只更新当前卡片的展示状态，输入草稿保留。
 - **外部编辑器**：`externalEditor` 默认 `c-x c-e`。编辑当前输入区文本后写回同一缓冲区，不调用 `validate_and_handle`，因此不会直接提交；编辑器优先 `$VISUAL`、`$EDITOR`，Windows 未设置时回退 `notepad`，其他平台回退可用的 `editor`/`nano`/`vi`。编辑器非零退出、启动失败或读写失败时保留原输入并给出可见提示；编辑器必须阻塞到保存退出，异步编辑器需自行加等待参数。
 - **`!` / `!!` shell**：只在 chat 空闲、用户显式提交且整条消息以标记开头时识别。`!` 复用受控 Bash 执行器、会话工作区、Shell 解析、安全规则和输出截断；成功或失败的有界输出加入下一次普通用户消息。`!!` 只在本终端显示，不进入会话、导出或模型上下文。ASK 返回 `requires_approval` 时不执行，DENY 不执行；该入口不创建审批请求。模型输出、模板展开、运行中方向和排队正文不会触发；`!` 输出中的 `@` 不参与文件引用解析。上下文按总字节上限保留最近条目，命令执行结果被取消时不加入。
 - **图片**：`/image <路径>` 与 Windows `/paste-image` 只把图片挂到下一次普通消息；复用 `core/images.py` 的 MIME 嗅探、单张 5 MiB、最多 10 张、`AGENT_IMAGE_MODELS` 白名单、预算估算与会话 sidecar 校验。当前请求模型未确认支持图片时拒绝附加，不创建会话、不请求模型；附加状态与正文草稿独立，失败、中断或取消保留未发送内容。非 Windows 剪贴板明确报告不支持，不伪造能力。
@@ -34,10 +35,15 @@
 
 `/share` 在空闲时只读当前会话，复用脱敏 HTML 导出的可见正文。终端控制码转为可见文本，预览以纯文本保留在当前进程。紧接着执行 `/share copy` 才将该文本写入 Windows 剪贴板。其他提交或空闲时 Ctrl+C 使预览失效，剪贴板失败可直接重试。临时会话沿用同一个只读入口。
 
+## 工具卡片与交互历史
+
+- 普通和全屏 chat 的工具卡片默认折叠，`--verbose-tools` 可指定默认展开。鼠标连续双击同一卡片的标题行时，只切换该调用的参数和已保留输出。工具更新沿用同一张卡片的展开状态。
+- 普通 chat 在轮次结束时将完成正文写入终端滚动历史，输入区上方保留本轮工具卡片。F7 打开当前会话的交互历史，包含实时记录和重开时恢复的工具调用。退出交互历史时保留输入草稿。展开状态只在当前聊天界面保存。
+
 ## 全屏 chat
 
 - `chat --full-screen` 使用备用屏幕绘制滚动历史、原输入框与独立侧栏。对话和标签滚动位置分别保存，正在流入的新内容不抢回手动浏览的位置。
-- 至少 80 列时显示双栏，分隔线可拖动。缩窄后保留双栏宽度，提供同一套标签和指标的单栏侧栏。F2、F3、F6 在全屏模式中保留，配置冲突遵循默认回退。Tab 继续用于输入补全。
+- 至少 80 列时显示双栏，分隔线可拖动。缩窄后保留双栏宽度，提供同一套标签和指标的单栏侧栏。F2、F3、F6 在全屏模式中保留，配置冲突遵循默认回退。Tab 继续用于输入补全与编辑卡片审阅。
 - 最近主请求的指标固定在侧栏底部。上下文构成在侧栏内独立滚动，退出后恢复原标签和滚动位置。分类口径见[输入预算](context.md#输入预算)。
 
 ## 校验与回退

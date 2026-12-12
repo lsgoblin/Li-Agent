@@ -31,13 +31,14 @@ def terminal_text(text: str) -> str:
                    else ascii(c)[1:-1] for c in text)
 
 
-def tool_preview(text: str, width: int, *, lines: int = 12) -> str:
+def tool_preview(text: str, width: int, *, lines: int = 12, hint: str = "--verbose-tools 查看完整返回") -> str:
     wrapped = Text(terminal_text(text)).wrap(status_console, max(1, width), overflow="fold")
     if len(wrapped) <= lines:
         return "\n".join(line.plain for line in wrapped)
     head = lines * 2 // 3
+    suffix = f"；{hint}" if hint else ""
     return ("\n".join(line.plain for line in wrapped[:head])
-            + f"\n…（省略 {len(wrapped) - lines} 个显示行；--verbose-tools 查看完整返回）\n"
+            + f"\n…（省略 {len(wrapped) - lines} 个显示行{suffix}）\n"
             + "\n".join(line.plain for line in wrapped[-(lines - head):]))
 
 

@@ -30,7 +30,10 @@ def resolve_bindings(overrides=None, diagnostics=None, *, full_screen=False) -> 
     """
     overrides = overrides or {}
     diagnostics = diagnostics if diagnostics is not None else []
-    defaults = {**DEFAULT_KEYBINDINGS, **_SIDEBAR_ACTIONS} if full_screen else DEFAULT_KEYBINDINGS
+    defaults = DEFAULT_KEYBINDINGS
+    if full_screen:
+        defaults = {action: specs for action, specs in defaults.items() if action != "historyView"}
+        defaults.update(_SIDEBAR_ACTIONS)
     resolved: dict[str, tuple[str, ...]] = {}
     for action, default in defaults.items():
         specs = overrides.get(action) or default
@@ -86,13 +89,16 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
 
     diagnostics = diagnostics if diagnostics is not None else []
     resolved = resolve_bindings(overrides, diagnostics, full_screen=view.full_screen)
+    if not view.full_screen:
+        view.history_key = "/".join(key.upper() for key in resolved["historyView"])
+    view.review_key = "/".join(key.upper() for key in resolved["reviewDiff"])
     keys = KeyBindings()
+    reviewing = Condition(lambda: view.review_index is not None)
     in_sidebar = Condition(lambda: view.full_screen and get_prompt()._sidebar.focused)
-    in_transcript = Condition(lambda: view.full_screen
-                              and get_prompt().app.layout.current_control is get_prompt()._transcript_control)
-    editing = ~in_sidebar & ~in_transcript
+    in_transcript = Condition(lambda: get_prompt().app.layout.current_control is get_prompt()._transcript_control)
+    editing = ~reviewing & ~in_sidebar & ~in_transcript
 
-    def bind(action, handler, *, filter=True):
+    def bind(action, handler, *, filter=~reviewing):
         for spec in resolved[action]:
             keys.add(spec, eager=True, filter=filter)(handler)
 
@@ -153,6 +159,25 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
 
         event.app.create_background_task(open_in_editor(event.current_buffer, notify))
 
+    def leave_review(event):
+        view.end_review()
+        if not view.show_history:
+            event.app.layout.focus(get_prompt().default_buffer)
+
+    def toggle_history(event):
+        prompt = get_prompt()
+        view.toggle_history()
+        prompt.default_buffer.cancel_completion()
+        event.app.layout.focus(prompt._transcript_control if view.show_history else prompt.default_buffer)
+
+    def review_diff(event):
+        if view.select_diff():
+            prompt = get_prompt()
+            if view.full_screen:
+                prompt._sidebar.review_in_chat()
+            prompt.default_buffer.cancel_completion()
+            event.app.layout.focus(prompt._transcript_control)
+
     bind("toggleTool", toggle_tool)
     bind("scrollUp", scroll_up)
     bind("scrollDown", scroll_down)
@@ -163,6 +188,42 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
     bind("newline", newline, filter=editing)
     bind("interrupt", interrupt, filter=True)
     bind("externalEditor", external_editor, filter=editing)
+    bind("reviewDiff", review_diff, filter=~reviewing & Condition(view.has_edit_diff))
+
+    for key, direction in (("up", -1), ("down", 1)):
+        def scroll_chat(event, lines=direction):
+            view.scroll(lines)
+        keys.add(key, filter=~reviewing & in_transcript, eager=True)(scroll_chat)
+
+    if not view.full_screen:
+        bind("historyView", toggle_history)
+        keys.add("escape", filter=~reviewing & Condition(lambda: view.show_history), eager=True)(toggle_history)
+
+    @keys.add("enter", filter=reviewing, eager=True)
+    def toggle_focused_diff(event):
+        view.toggle_diff()
+
+    @keys.add("tab", filter=reviewing, eager=True)
+    def next_diff(event):
+        view.select_diff(1)
+
+    @keys.add("s-tab", filter=reviewing, eager=True)
+    def previous_diff(event):
+        view.select_diff(-1)
+
+    keys.add("escape", filter=reviewing, eager=True)(leave_review)
+
+    def bind_diff_motion(key, **displacement):
+        @keys.add(key, filter=reviewing, eager=True)
+        def move(event):
+            view.move_diff(**displacement)
+
+    for key, displacement in (
+        ("up", {"lines": -1}), ("down", {"lines": 1}),
+        ("pageup", {"pages": -1}), ("pagedown", {"pages": 1}),
+        ("left", {"columns": -4}), ("right", {"columns": 4}),
+    ):
+        bind_diff_motion(key, **displacement)
 
     if view.full_screen:
         def sidebar_action(method, *args):
@@ -172,16 +233,13 @@ def build_keybindings(view, get_prompt, overrides=None, diagnostics=None):
 
         for method in _SIDEBAR_ACTIONS:
             bind(method, sidebar_action(method))
-        keys.add("escape", filter=in_sidebar, eager=True)(sidebar_action("leave_body"))
-        keys.add("escape", filter=in_transcript, eager=True)(sidebar_action("focus_chat"))
+        keys.add("escape", filter=~reviewing & in_sidebar, eager=True)(sidebar_action("leave_body"))
+        keys.add("escape", filter=~reviewing & in_transcript, eager=True)(sidebar_action("focus_chat"))
         for key, direction in (("up", -1), ("down", 1)):
-            keys.add(key, filter=in_sidebar, eager=True)(sidebar_action("scroll", direction))
-            def scroll_chat(event, lines=direction):
-                view.scroll(lines)
-            keys.add(key, filter=in_transcript, eager=True)(scroll_chat)
+            keys.add(key, filter=~reviewing & in_sidebar, eager=True)(sidebar_action("scroll", direction))
 
-        @keys.add("left", filter=in_sidebar, eager=True)
-        @keys.add("right", filter=in_sidebar, eager=True)
+        @keys.add("left", filter=~reviewing & in_sidebar, eager=True)
+        @keys.add("right", filter=~reviewing & in_sidebar, eager=True)
         def switch_tab(event):
             sidebar = get_prompt()._sidebar
             if not sidebar.show_context:

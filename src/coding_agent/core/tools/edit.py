@@ -12,15 +12,10 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-from difflib import get_close_matches
+from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
 from coding_agent.core.disk import run_disk, staged_write
 from coding_agent.core.safety import Decision, SafetyPolicy
-
-
-
-
-
 from agent_core.tools import Tool, ToolResult
 
 SCHEMA: dict = {
@@ -37,9 +32,61 @@ SCHEMA: dict = {
 }
 
 
-def _edit_text(
-    target: Path, old_string: str, new_string: str
-) -> ToolResult:
+def _edit_diff(path: str, before: str, after: str) -> dict:
+    def lines(text):
+        chunks = text.split("\n")
+        return [chunk + "\n" for chunk in chunks[:-1]] + ([chunks[-1]] if chunks[-1] else [])
+
+    old, new = lines(before), lines(after)
+    prefix = 0
+    for left, right in zip(old, new):
+        if left != right:
+            break
+        prefix += 1
+    suffix = 0
+    common = min(len(old), len(new)) - prefix
+    while suffix < common and old[-suffix - 1] == new[-suffix - 1]:
+        suffix += 1
+
+    context = 3
+    start = max(0, prefix - context)
+    trailing = max(0, suffix - context)
+    old, new = old[start:len(old) - trailing], new[start:len(new) - trailing]
+
+    def line_range(first, stop):
+        size = stop - first
+        begins = start + first + bool(size)
+        return str(begins) if size == 1 else f"{begins},{size}"
+
+    rows = []
+    added = removed = 0
+
+    def row(mark, old_number, new_number, line):
+        code = line[:-2] if line.endswith("\r\n") else line.removesuffix("\n")
+        rows.append([mark, old_number, new_number, code])
+        if mark != " " and not line.endswith("\n"):
+            rows.append(["@", None, None, "\\ 文件末尾无换行"])
+
+    matcher = SequenceMatcher(None, old, new, autojunk=False)
+    for group in matcher.get_grouped_opcodes(context):
+        old_range = line_range(group[0][1], group[-1][2])
+        new_range = line_range(group[0][3], group[-1][4])
+        rows.append(["@", None, None, f"@@ -{old_range} +{new_range} @@"])
+        for tag, old_start, old_end, new_start, new_end in group:
+            if tag == "equal":
+                for offset, line in enumerate(old[old_start:old_end]):
+                    row(" ", start + old_start + offset + 1, start + new_start + offset + 1, line)
+                continue
+            removed += old_end - old_start
+            added += new_end - new_start
+            for index in range(old_start, old_end):
+                row("-", start + index + 1, None, old[index])
+            for index in range(new_start, new_end):
+                row("+", None, start + index + 1, new[index])
+    return {"path": path, "added": added, "removed": removed, "rows": rows}
+
+
+def _edit_text(target: Path, old_string: str, new_string: str, path: str) -> ToolResult:
     before = target.read_bytes()
     if b"\x00" in before:
         return ToolResult(False, "文件包含二进制内容，无法按文本编辑。")
@@ -79,9 +126,9 @@ def _edit_text(
     if old == new:
         return ToolResult(False, "新旧文本相同，无需修改。")
 
-    updated = (
-        text[:start] + new + text[start + len(old):]
-    ).encode("utf-8")
+    revised = text[:start] + new + text[start + len(old):]
+    updated = revised.encode("utf-8")
+    diff = _edit_diff(path, text, revised)
 
     with staged_write(target, updated) as temp_path:
         shutil.copymode(target, temp_path)
@@ -101,6 +148,7 @@ def _edit_text(
         meta={
             "before_sha256": hashlib.sha256(before).hexdigest(),
             "after_sha256": hashlib.sha256(updated).hexdigest(),
+            "edit_diff": diff,
         },
     )
 
@@ -133,7 +181,7 @@ async def execute(
     try:
         target = (Path(workspace_root).resolve() / path).resolve()
         return await run_disk(
-            _edit_text, target, old_string, new_string
+            _edit_text, target, old_string, new_string, path
         )
     except FileNotFoundError:
         return ToolResult(False, f"文件不存在：{path}")

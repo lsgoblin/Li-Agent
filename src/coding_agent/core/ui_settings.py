@@ -25,6 +25,8 @@ from coding_agent.config import (
 # 快捷键动作名到默认按键序列。名称稳定，供设置文件覆盖。
 DEFAULT_KEYBINDINGS: dict[str, tuple[str, ...]] = {
     "toggleTool": ("c-o",),
+    "historyView": ("f7",),
+    "reviewDiff": ("f4",),
     "scrollUp": ("pageup",),
     "scrollDown": ("pagedown",),
     "submit": ("c-m",),

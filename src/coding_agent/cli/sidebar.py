@@ -180,10 +180,16 @@ class ChatSidebar:
 
     def focus_body(self):
         if self.visible:
+            if self.transcript.review_index is not None:
+                self.transcript.end_review()
             self.app.layout.focus(self.body)
 
     def focus_chat(self):
         self.app.layout.focus(self.editor)
+
+    def review_in_chat(self):
+        if not self.wide:
+            self.narrow_open = False
 
     def repair_focus(self, app):
         if not self.chat_visible:

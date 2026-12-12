@@ -10,6 +10,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from coding_agent.core.ui_settings import DEFAULT_UI
+from .edit_diff import EditDiff
 
 
 TERMINAL_MARKDOWN_THEME = Theme({"markdown.code": "bold cyan"})
@@ -30,13 +31,16 @@ class Transcript:
         self.ui = ui or DEFAULT_UI
         self.theme = self.ui.theme
         self.display = self.ui.display
-        self.offset = 0
+        self.history_key = "F7"
         self.top = None
+        self.show_history = False
         self._screen_start = self._screen_bottom = 0
+        self._screen_titles = {}
+        self._tool_anchor = None
         self._stable_end = 0
         self._stable_cache = None
-        self._recent_tool = None
-        self._show_recent_tool = False
+        self.review_index: int | None = None
+        self._recent_tools = []
         self.version = 0
         self._cache = None
 
@@ -45,21 +49,32 @@ class Transcript:
         return self.blocks[self.committed:]
 
     def has_visible_content(self):
-        return self.committed < len(self.blocks) or self._show_recent_tool
+        return (self.review_index is not None or self.show_history or
+                self.committed < len(self.blocks) or bool(self._recent_tools))
+
+    def has_live_tools(self):
+        return bool(self._recent_tools) or self._latest_pending_tool() is not None
 
     def _latest_pending_tool(self):
         return next((block for block in reversed(self.visible_blocks()) if block["kind"] == "tool"), None)
 
-    def commit(self, *, keep_recent_tool=False):
+    def commit(self, *, keep_tools=False):
         """把当前全部块标记为已提交；调用方负责先打印它们。"""
-        self._recent_tool = self._latest_pending_tool() if keep_recent_tool else None
-        if self.committed == len(self.blocks) and not self._show_recent_tool:
+        if self.committed == len(self.blocks) and (keep_tools or not self._recent_tools):
             return
-        self._show_recent_tool = False
+        self._recent_tools = [b for b in self.visible_blocks() if b["kind"] == "tool"] if keep_tools else []
         self.committed = len(self.blocks)
         self.version += 1
-        self.offset = 0
-        self._cache = None
+        if not self.show_history:
+            self.top = 0 if self._recent_tools else None
+            if not keep_tools:
+                self._tool_anchor = None
+        self.freeze_history()
+
+    def toggle_history(self):
+        self.show_history = not self.show_history
+        self.top = self._tool_anchor = None
+        self.version += 1
 
     def notice(self, text):
         self.blocks.append({"kind": "notice", "text": text})
@@ -106,11 +121,9 @@ class Transcript:
             yield "暂无工具调用"
 
     def scroll(self, lines):
-        if self.full_screen:
-            top = max(0, self._screen_start + lines)
-            self.top = top if top < self._screen_bottom else None
-        else:
-            self.offset = max(0, self.offset - lines)
+        self._tool_anchor = None
+        top = max(0, self._screen_start + lines)
+        self.top = top if top < self._screen_bottom else None
 
     def user(self, text, images=None):
         suffix = ""
@@ -119,15 +132,14 @@ class Transcript:
             suffix = "\n" + display_marker(images)
         self.blocks.append({"kind": "user", "text": f"你 > {text}{suffix}"})
         self.version += 1
-        self.offset = 0
-        self.top = None
+        if not self.show_history:
+            self.top = self._tool_anchor = None
 
     def delta(self, kind, text, message_index):
         if not self.blocks or self.blocks[-1].get("key") != (kind, message_index):
             self.blocks.append({"kind": kind, "key": (kind, message_index), "text": ""})
         self.blocks[-1]["text"] += text
         self.version += 1
-        self.offset = 0
 
     def tool(self, data, *, ended=False):
         key = data.get("display_id", data["tool_call_id"])
@@ -139,6 +151,7 @@ class Transcript:
         block.update(status="跳过" if data.get("skipped") else "运行中")
         if data.get("result") is not None:
             block["meta"] = dict(data["result"].meta)
+            block["meta"].pop("edit_diff", None)
         if not ended and data.get("result") is not None:
             block.update(text=data["result"].content, elapsed=data.get("elapsed", 0))
         if ended:
@@ -149,98 +162,196 @@ class Transcript:
                 "完成" if result.ok else "失败"),
                 text=result.to_message() if result is not None else block.get("text", "") + "\n请核对会话状态，禁止自动重放。",
                 elapsed=data.get("elapsed", 0))
+            if self.interactive and result is not None and result.ok and block["name"] == "edit":
+                if diff := result.meta.get("edit_diff"):
+                    block["diff"] = EditDiff(diff)
         self.version += 1
-        self.offset = 0
 
     def toggle_tool(self):
         block = self._latest_pending_tool()
+        if block is None and self._recent_tools:
+            block = self._recent_tools[-1]
         if block is None:
-            block = self._recent_tool
-            if block is None:
-                return
-            self._show_recent_tool = True
+            return
+        if diff := block.get("diff"):
+            diff.expanded = not diff.expanded
+        else:
+            block["expanded"] = not block["expanded"]
+        self.top = None
+        self._tool_anchor = None
+        self._tool_changed()
+
+    def tool_at_title(self, row):
+        return self._screen_titles.get(row)
+
+    def toggle_tool_details(self, block):
         block["expanded"] = not block["expanded"]
+        self._tool_anchor = block if block["expanded"] else None
+        self._tool_changed()
+
+    def _tool_changed(self):
         self.version += 1
-        self.offset = 0
         self._stable_cache = None
 
-    def renderable(self, width, *, include_recent_tool=False, start=None, stop=None):
-        from .render import tool_preview
-        parts = []
+    def has_edit_diff(self):
+        return any("diff" in block for block in self.blocks)
+
+    def select_diff(self, step=0):
+        cards = [index for index, block in enumerate(self.blocks) if "diff" in block]
+        if not cards:
+            return False
+        if self.review_index is None:
+            self.review_index = cards[-1]
+        else:
+            position = cards.index(self.review_index)
+            self.review_index = cards[(position + step) % len(cards)]
+        self.version += 1
+        return True
+
+    def end_review(self):
+        self.review_index = None
+        self.version += 1
+
+    def toggle_diff(self):
+        diff = self.blocks[self.review_index]["diff"]
+        diff.expanded = not diff.expanded
+        self.version += 1
+        self._stable_cache = None
+
+    def move_diff(self, **displacement):
+        self.blocks[self.review_index]["diff"].move(**displacement)
+        self.version += 1
+
+    def renderable(self, width, *, interactive_cards=None):
+        return Group(*(part for part, _, _ in self._render_blocks(width, interactive_cards=interactive_cards)))
+
+    def _render_blocks(self, width, *, review_height=None, include_recent_tools=False,
+                       start=None, stop=None, interactive_cards=None):
+        if interactive_cards is None:
+            interactive_cards = self.interactive
+        focused_index = self.review_index if review_height is not None else None
         if start is None:
-            start = self.committed
+            start = self.committed if focused_index is None else focused_index
         blocks = self.blocks[start:stop]
-        if include_recent_tool and self._show_recent_tool:
-            blocks.insert(0, self._recent_tool)
-        for b in blocks:
-            kind = b["kind"]
+        if include_recent_tools:
+            blocks = self._recent_tools + blocks
+        for index, block in enumerate(blocks, start):
+            if review_height is not None and index - start >= review_height:
+                break
+            kind = block["kind"]
             if kind == "user":
-                parts.append(Padding(Text(safe_text(b["text"]), style=self.theme.user_style), (1, 0)))
+                part = Padding(Text(safe_text(block["text"]), style=self.theme.user_style), (1, 0))
             elif kind == "text_delta":
-                parts.append(Padding(Markdown(safe_text(b["text"]), code_theme=self.theme.code_theme), (1, 0)))
+                part = Padding(Markdown(safe_text(block["text"]), code_theme=self.theme.code_theme), (1, 0))
             elif kind == "reasoning_delta":
                 if not self.display.show_reasoning:
                     continue
-                parts.append(Padding(Text("thinking\n" + safe_text(b["text"]), style=self.theme.reasoning_style), (1, 1)))
+                part = Padding(Text("thinking\n" + safe_text(block["text"]), style=self.theme.reasoning_style), (1, 1))
             elif kind == "tool":
-                status = b["status"]
-                # 主题样式显式给前景/背景，深浅终端都不依赖默认背景色；默认值等同历史配色。
-                style = (self.theme.tool_style if status in ("运行中", "待审批·未执行")
-                         else self.theme.tool_style_ok if status == "完成"
-                         else self.theme.tool_style_error)
-                content = safe_text(b.get("text", "等待工具返回…"))
-                warnings = ""
-                if b["name"] == "bash" and "output" in b.get("meta", {}):
-                    from .render import bash_output
-                    content, warnings = bash_output(b["meta"], max(1, width - 6), expanded=b["expanded"])
-                elif not b["expanded"]:
-                    content = tool_preview(content, max(1, width - 6), lines=self.display.tool_preview_lines)
-                    if self.interactive:
-                        content = content.replace("--verbose-tools 查看完整返回", "Ctrl+O 最近工具展开/收起")
-                args = safe_text(b["arguments"]) if b["expanded"] else tool_preview(safe_text(b["arguments"]), max(1, width - 6), lines=3)
-                footer = f"{status} · {b['elapsed']:.2f}s" if "elapsed" in b else status
-                footer += " · Ctrl+O 最近工具展开/收起" if self.interactive else " · --verbose-tools 完整返回"
-                parts.append(Padding(Panel(Group(Text(f"{b['name']}  {args}", style="bold"),
-                    Text(content), Text(warnings), Text(footer, style="italic")),
-                    style=style, border_style=style, padding=(1, 1)), (0, 0, 1, 0)))
+                if diff := block.get("diff"):
+                    focused = index == focused_index
+                    height = review_height if focused else 9
+                    details = self._tool_details(block, width, interactive_cards) if block["expanded"] and not focused else ()
+                    footer = self._tool_hint(interactive_cards) if not focused else ""
+                    part = diff.render(width, height, self.theme, focused=focused, details=details, hint=footer)
+                    yield part, block, 1
+                else:
+                    status = block["status"]
+                    style = (self.theme.tool_style if status in ("运行中", "待审批·未执行")
+                             else self.theme.tool_style_ok if status == "完成"
+                             else self.theme.tool_style_error)
+                    details = self._tool_details(block, width, interactive_cards, hint=True)
+                    part = Panel(Group(*details), style=style, border_style=style, padding=(1, 1))
+                    yield Padding(part, (0, 0, 1, 0)), block, 2
+                continue
             else:
-                parts.append(Text(safe_text(b["text"]), style="dim"))
-        return Group(*parts)
+                part = Text(safe_text(block["text"]), style="dim")
+            yield part, None, None
+
+    def _tool_hint(self, interactive_cards):
+        if interactive_cards:
+            return "双击标题展开 / 收起"
+        if self.interactive:
+            return f"{self.history_key} 交互历史"
+        return "--verbose-tools 完整返回"
+
+    def _tool_details(self, block, width, interactive_cards, *, hint=False):
+        from .render import bash_output, tool_preview
+
+        content = safe_text(block.get("text", "等待工具返回…"))
+        inner = max(1, width - 6)
+        expanded = block["expanded"]
+        preview_hint = "" if self.interactive else "--verbose-tools 查看完整返回"
+        warnings = ""
+        if block["name"] == "bash" and "output" in block.get("meta", {}):
+            content, warnings = bash_output(block["meta"], inner, expanded=expanded)
+        elif not expanded:
+            content = tool_preview(content, inner, lines=self.display.tool_preview_lines, hint=preview_hint)
+        args = safe_text(block["arguments"])
+        if not expanded:
+            args = tool_preview(args, inner, lines=3, hint=preview_hint)
+        status = block["status"]
+        footer = f"{status} · {block['elapsed']:.2f}s" if "elapsed" in block else status
+        if hint:
+            footer += " · " + self._tool_hint(interactive_cards)
+        return [Text(f"{block['name']}  {args}", style="bold"), Text(content), Text(warnings),
+                Text(footer, style="italic")]
 
     def ansi_lines(self, width):
-        key = (self.version, width)
+        return self._ansi_frame(width)[0]
+
+    def _ansi_frame(self, width, *, review_height=None):
+        key = (self.version, width, review_height)
         if self._cache is None or self._cache[0] != key:
-            if self.full_screen and self._stable_end:
+            if (self.full_screen or self.show_history) and self._stable_end and review_height is None:
                 history_key = (self.ui, width)
                 if self._stable_cache is None or self._stable_cache[0] != history_key:
                     self._stable_cache = (history_key, self._render_lines(width, start=0, stop=self._stable_end))
-                lines = self._stable_cache[1]
+                lines, titles = self._stable_cache[1]
                 if self._stable_end < len(self.blocks):
-                    lines = lines + self._render_lines(width, start=self._stable_end)
+                    tail, tail_titles = self._render_lines(width, start=self._stable_end)
+                    titles = {**titles, **{len(lines) + row: block for row, block in tail_titles.items()}}
+                    lines = lines + tail
             else:
-                lines = self._render_lines(width, include_recent_tool=True)
-            self._cache = (key, lines)
+                lines, titles = self._render_lines(
+                    width, review_height=review_height,
+                    start=0 if (self.full_screen or self.show_history) and review_height is None else None,
+                    include_recent_tools=not self.show_history and review_height is None)
+            self._cache = key, (lines, titles)
         return self._cache[1]
 
     def _render_lines(self, width, **options):
         stream = StringIO()
         console = Console(file=stream, width=max(1, width), height=1000, force_terminal=True,
                           color_system="truecolor", legacy_windows=False, theme=TERMINAL_MARKDOWN_THEME)
-        console.print(self.renderable(width, **options))
-        return stream.getvalue().splitlines()
+        lines, titles = [], {}
+        for part, tool, title_offset in self._render_blocks(width, **options):
+            console.print(part)
+            if tool is not None:
+                titles[len(lines) + title_offset] = tool
+            lines.extend(stream.getvalue().splitlines())
+            stream.seek(0)
+            stream.truncate()
+        return lines, titles
 
     def formatted(self, width, height):
-        lines = self.ansi_lines(width)
-        if self.full_screen:
-            bottom = max(0, len(lines) - height)
-            start = bottom if self.top is None else min(bottom, self.top)
-            self._screen_start, self._screen_bottom = start, bottom
-            return ANSI("\n".join(lines[start:start + height]))
-        self.offset = min(self.offset, max(0, len(lines) - height))
-        end = max(0, len(lines) - self.offset)
-        start = max(0, end - height)
-        window = lines[start:end]
-        # 交互区默认贴底显示；内容超出视口时明确提示上方仍有内容，可 PageUp 找回。
-        if self.interactive and start > 0 and height > 1:
-            window = [f"… 上方还有 {start} 行，PageUp 浏览"] + window[-(height - 1):]
-        return ANSI("\n".join(window))
+        if self.review_index is not None:
+            self._screen_titles = {}
+            lines, _ = self._ansi_frame(width, review_height=height)
+            return ANSI("\n".join(lines[:height]))
+        lines, titles = self._ansi_frame(width)
+        if self.show_history and not lines:
+            self._screen_titles = {}
+            self._screen_start = self._screen_bottom = 0
+            return ANSI("暂无聊天记录")
+        bottom = max(0, len(lines) - height)
+        top = self.top
+        if self._tool_anchor is not None:
+            title_margin = 1 if height > 1 else 0
+            top = next((max(0, row - title_margin) for row, block in titles.items()
+                        if block is self._tool_anchor), top)
+        start = bottom if top is None else min(bottom, top)
+        end = start + height
+        self._screen_start, self._screen_bottom = start, bottom
+        self._screen_titles = {row - start: tool for row, tool in titles.items() if start <= row < end}
+        return ANSI("\n".join(lines[start:end]))
