@@ -19,6 +19,7 @@ from typing import Any
 from uuid import uuid4
 
 from agent_core.state import AgentState
+from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
@@ -984,12 +985,30 @@ class SessionStore:
 
     @staticmethod
     def _check_request_info(item: Any) -> dict[str, Any]:
-        numbers = {"step", "input_estimate", "input_budget", "max_output_tokens", "max_steps", "message_count"}
-        if (not isinstance(item, dict) or set(item) - {"context_breakdown"} != numbers | {"model"}
+        numbers = {"step", "input_estimate", "input_budget", "max_steps", "message_count"}
+        optional = {"context_breakdown", "budget_sources", "output_token_reserve"}
+        nullable_limits = {"max_output_tokens"}
+        if (not isinstance(item, dict)
+            or set(item) - optional != numbers | {"model"} | nullable_limits
             or not isinstance(item["model"], str) or not item["model"].strip()
             or len(item["model"]) > 256
             or any(type(item[k]) is not int or item[k] < 1 for k in numbers)):
             raise ValueError("请求诊断字段无效。")
+        for field in nullable_limits:
+            limit = item[field]
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise ValueError(f"请求诊断字段 {field} 无效。")
+        budget_fields = set(BUDGET_FIELDS)
+        if "output_token_reserve" in item:
+            reserve = item["output_token_reserve"]
+            if type(reserve) is not int or reserve < 1:
+                raise ValueError("请求诊断字段 output_token_reserve 无效。")
+            budget_fields.add("output_token_reserve")
+        if "budget_sources" in item:
+            sources = item["budget_sources"]
+            if (not isinstance(sources, dict) or set(sources) != budget_fields
+                    or any(not isinstance(source, str) or not source.strip() for source in sources.values())):
+                raise ValueError("请求预算来源无效。")
         if "context_breakdown" in item:
             counts = item["context_breakdown"]
             if (not isinstance(counts, dict) or set(counts) != set(PROMPT_CATEGORIES)

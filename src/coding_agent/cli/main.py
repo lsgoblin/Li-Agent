@@ -22,7 +22,7 @@ from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
 
-from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_retention, render_usage
+from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
 from .chat import chat
 from .json_events import JsonEvents
 from .rpc import run_rpc
@@ -156,6 +156,8 @@ def run_command(
         renderer.finish(state)
     elif not json_events:
         render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
+    if not json_events:
+        render_model_length(state, config, temporary=temporary)
     raise typer.Exit(code=0 if state.finished else 1)
 
 
@@ -180,6 +182,7 @@ def resume_command(
     try:
         config = Config.from_env(session_dir=sessions_dir, max_steps=max_steps,
                                  session_scope=_session_scope(session_id, resume=True),
+                                 for_chat=True,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
@@ -204,6 +207,8 @@ def resume_command(
         renderer.finish(state)
     elif not json_events:
         render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
+    if not json_events:
+        render_model_length(state, config)
     if recover_context and state.stop_reason == "context_overflow":
         output = status_console if json_events else console
         output.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
@@ -278,6 +283,7 @@ def chat_command(
                 workspace=workspace if workspace_override is None else workspace_override,
                 session_dir=sessions_dir, max_steps=max_steps, env=env,
                 session_scope=_session_scope(selected, store=store) if selected is not None else None,
+                for_chat=True,
                 trust_project_resources=trust_project, trust_scope=trust_scope,
                 trust_project_extensions=trust_extensions,
             )
@@ -563,6 +569,8 @@ def approval_command(
         renderer = StreamRenderer(config.model if isinstance(config, Config) else "审批")
         state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
         renderer.finish(state)
+        if isinstance(config, Config):
+            render_model_length(state, config)
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc, redact_credentials=True)
         raise typer.Exit(code=2) from exc

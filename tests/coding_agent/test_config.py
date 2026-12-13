@@ -272,6 +272,7 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
     state.messages.append({"role": "assistant", "content": "saved answer"})
     store.append_step(sid, state)
 
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "32001")
     args = ["resume", sid, "--sessions-dir", "local", "--no-stream"]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0 and "saved answer" in result.output
@@ -286,7 +287,7 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
 @pytest.mark.parametrize("once", [False, True])
 def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monkeypatch, once):
     _, _, a, b = settings_environment
-    settings(a, maxSteps=8, contextTokenBudget=20000)
+    settings(a, maxSteps=8, contextTokenBudget=42000)
     settings(b, maxSteps=9)
     if not once:
         for workspace in (a, b):
@@ -320,8 +321,8 @@ def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monk
     result = CliRunner().invoke(cli.app, [*args, "--trust-project"] if once else args)
     assert result.exit_code == 0, result.exception
     assert seen == [
-        ("first", Config.max_steps if once else 8, Config.context_token_budget if once else 20000),
-        ("second", 9, Config.context_token_budget),
+        ("first", Config.max_steps if once else 8, 100_000 if once else 42_000),
+        ("second", 9, 100_000),
     ]
 
 

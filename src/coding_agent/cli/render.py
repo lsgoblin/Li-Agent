@@ -151,6 +151,50 @@ def render_usage(items: list[dict], prices: dict[str, ModelPricing]) -> None:
         console.print(line, markup=False, highlight=False, emoji=False)
 
 
+def _resume_command(session_id: str, sessions_dir: Path | None, options: str = "") -> str:
+    command = f"li-agent resume {session_id}{options}"
+    if sessions_dir is not None:
+        directory = sessions_dir.as_posix()
+        if os.name == "nt":
+            # 与 PowerShell EscapeSingleQuotedStringContent 的字符集合一致。
+            for quote in "'\u2018\u2019\u201a\u201b":
+                directory = directory.replace(quote, quote * 2)
+            quoted = f"'{directory}'"
+        else:
+            quoted = shlex.quote(directory)
+        command += f" --sessions-dir {quoted}"
+    return command
+
+
+def model_length_notice(
+    request: dict | None, session_id: str, *, sessions_dir: Path | None = None,
+    temporary: bool = False, in_chat: bool = False, can_resume: bool = True,
+) -> str:
+    if request is None:
+        text = "模型响应被截断。当次输出上限未记录。"
+    elif (output_limit := request["max_output_tokens"]) is None:
+        text = "模型响应被截断。本次输出上限由服务端决定。"
+    else:
+        sources = request.get("budget_sources", {})
+        source = sources.get("max_output_tokens", "历史记录未保存来源")
+        text = f"模型响应被截断。本次输出上限 {output_limit:,} token（{source}）。"
+    if not can_resume:
+        return text
+    if temporary:
+        return text + ("\n输入 /resume 从当前会话进度重新请求。" if in_chat else "\n临时会话随进程结束。")
+    command = _resume_command(session_id, sessions_dir)
+    return text + "\n从已保存的进度重新请求被截断的步骤\n" + command
+
+
+def render_model_length(state: AgentState, config: Config, *, temporary: bool = False) -> None:
+    if state.stop_reason == "model_length":
+        request = {"max_output_tokens": config.max_output_tokens, "budget_sources": config.budget_sources}
+        notice = model_length_notice(request, state.session_id, sessions_dir=Path(config.session_dir).resolve(),
+                                     temporary=temporary)
+        status_console.print(terminal_text(redact(notice, (config.api_key, *Config.export_secrets_from_env()))),
+                             markup=False, highlight=False, emoji=False, soft_wrap=True)
+
+
 def render_diagnostics(
     info: dict, *, config: Config | None = None, sessions_dir: Path | None = None,
 ) -> None:
@@ -169,7 +213,7 @@ def render_diagnostics(
         "steered": "任务暂停在安全方向调整边界，尚未完成。",
         "max_steps": "本轮达到步数上限；核对进展后可提高 --max-steps。",
         "context_overflow": "发送视图超出输入预算。",
-        "model_length": "单次模型响应达到输出上限；检查输出上限与剩余输入预算。",
+        "model_length": "模型返回 length。",
         "invalid_response": "模型响应格式或结束标记无效。",
         "model_error:AuthenticationError": "当次请求的认证被接口拒绝。先用 credentials 检查来源，再核对凭据与端点。",
     }
@@ -188,10 +232,16 @@ def render_diagnostics(
              f"summary_error={info['summary_error'] or 'none'} branch_summaries={info['branch_summary_count']} "
              f"branch_summary_error={info['branch_summary_error'] or 'none'}"]
     if request:
+        output_limit = request["max_output_tokens"]
+        output_label = str(output_limit) if output_limit is not None else "未指定（由服务端决定）"
+        reserve = request.get("output_token_reserve")
+        reserve_label = f" output_token_reserve={reserve}" if reserve is not None else ""
         lines.append(f"最后主模型请求尝试：step={request['step']} model={request['model']} "
                      f"input_estimate={request['input_estimate']} input_budget={request['input_budget']} "
-                     f"max_output_tokens={request['max_output_tokens']} max_steps={request['max_steps']} "
+                     f"max_output_tokens={output_label}{reserve_label} max_steps={request['max_steps']} "
                      f"messages_sent={request['message_count']}")
+        if sources := request.get("budget_sources"):
+            lines.append("预算来源  " + "  ".join(f"{field}={source}" for field, source in sources.items()))
         lines.append("input_estimate 是当时发送视图（含工具与摘要）的预算估算；新消息或压缩后会重新估算。")
     else:
         lines.append("最后主模型请求：unknown（旧日志未记录，或请求尚未形成完整快照）")
@@ -211,26 +261,20 @@ def render_diagnostics(
             lines.append("当前没有可缩减的工具结果正文。")
     if info["can_recover_context"]:
         lines.append("最新一组是已保存的工具结果，可尝试缩减发送视图中的结果正文。完整结果可用 export 导出。")
-    if info["can_try_resume"]:
+    if info["can_try_resume"] and status != "model_length":
         lines.append("可尝试 resume，仍需通过运行时的工作区、锁和预算校验。")
     if config:
         lines.append(redact(f"当前进程配置：model={config.model} input_budget={config.input_token_budget} "
                             f"max_steps={config.max_steps}（与历史请求记录分别显示）", secrets))
     for line in lines:
-        console.print(line, markup=False, highlight=False, emoji=False)
+        console.print(terminal_text(line), markup=False, highlight=False, emoji=False)
     if info["can_recover_context"]:
-        command = f"li-agent resume {info['session_id']} --recover-context"
-        if sessions_dir is not None:
-            directory = sessions_dir.as_posix()
-            if os.name == "nt":
-                # 与 PowerShell EscapeSingleQuotedStringContent 的字符集合一致。
-                for quote in "'\u2018\u2019\u201a\u201b":
-                    directory = directory.replace(quote, quote * 2)
-                quoted = f"'{directory}'"
-            else:
-                quoted = shlex.quote(directory)
-            command += f" --sessions-dir {quoted}"
+        command = _resume_command(info["session_id"], sessions_dir, " --recover-context")
         console.print(command, markup=False, highlight=False, emoji=False, soft_wrap=True)
+    if status == "model_length":
+        notice = model_length_notice(request, info["session_id"], sessions_dir=sessions_dir,
+                                     can_resume=info["can_try_resume"])
+        console.print(terminal_text(redact(notice, secrets)), markup=False, highlight=False, emoji=False, soft_wrap=True)
     console.print(metrics_text(info.get("request_metrics", [])), markup=False)
     if info.get("request_metrics"):
         latest = info["request_metrics"][-1]

@@ -107,6 +107,8 @@
 | [全屏聊天侧栏](history/log-20261212-chat-sidebar.md) | UI-03.3 / UI-04.5 分栏操作、工具时间线与真实请求用量验收 |
 | [Markdown 行内代码底色](history/log-20261212-inline-code-background.md) | FIX-013 行内代码背景与终端输出验证 |
 | [工具卡片双击与交互历史](history/log-20261212-tool-card-history.md) | UI-04.6 普通和全屏聊天的卡片双击、输出和历史浏览验收 |
+| [聊天输出预算与截断接续](history/log-20261212-output-profiles.md) | CTX-05.3 两档请求、终端显示、真实端点与工具恢复验证 |
+| [移除聊天与接续的本地输出上限](history/log-20261213-server-output-limit.md) | CTX-05.3 请求体、输出预留与截断接续验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 

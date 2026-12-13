@@ -45,7 +45,7 @@ from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 from .approval_choice import choose_approval
 from .clipboard_image import load_clipboard_image
 from .clipboard_text import copy_text
-from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, terminal_text
+from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, model_length_notice, terminal_text
 from .keys import build_keybindings
 from .run_input import RunInput
 from .skill_view import SkillCache, catalog_diff, format_skill_list
@@ -240,7 +240,9 @@ def check_open(store: SessionStore, session_id: str) -> AgentState:
     with store.claim(session_id):
         state = store.load(session_id)
         workspace = store.workspace(session_id)
-        if not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id) and state.stop_reason != "requires_approval" and not state.stop_reason.startswith("model_error:"):
+        if (not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id)
+                and state.stop_reason not in {"requires_approval", "model_length"}
+                and not state.stop_reason.startswith("model_error:")):
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
@@ -459,6 +461,9 @@ async def _chat(
         elif state.finished:
             commit_pending(keep_tools=True)
         renderer.finish(state)
+        if state.stop_reason == "model_length":
+            feedback(model_length_notice(status.request, state.session_id,
+                                         sessions_dir=store.root, temporary=temporary, in_chat=True))
 
     def feedback(text: str, *, error: bool = False) -> None:
         text = terminal_text(redact(text, (config.api_key, *Config.export_secrets_from_env())))
@@ -1107,7 +1112,7 @@ async def _chat(
             finish_response(renderer, state)
             if not state.finished:
                 offer_approval = state.stop_reason == "requires_approval"
-                if not offer_approval:
+                if not offer_approval and state.stop_reason != "model_length":
                     feedback("本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
                 if inputs.steering or inputs.followups:
                     inputs.pending()

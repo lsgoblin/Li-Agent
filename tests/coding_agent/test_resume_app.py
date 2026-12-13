@@ -26,7 +26,7 @@ def recovery_session(tmp_path, monkeypatch):
     monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
     for key, value in {
         "AGENT_API_KEY": "test-key", "AGENT_MODEL": "test-model", "AGENT_BASE_URL": "http://127.0.0.1:1",
-        "AGENT_CONTEXT_TOKEN_BUDGET": "16000", "AGENT_MAX_OUTPUT_TOKENS": "4000",
+        "AGENT_CONTEXT_TOKEN_BUDGET": "44000", "AGENT_MAX_OUTPUT_TOKENS": "4000",
         "AGENT_CONTEXT_SAFETY_MARGIN": "4000",
     }.items():
         monkeypatch.setenv(key, value)
@@ -112,7 +112,9 @@ def test_diagnose_omits_recovery_hint_for_oversize_arguments(recovery_session, t
 
     monkeypatch.setattr(app, "stream_chat", stream)
     runner = CliRunner()
-    result = runner.invoke(cli, ["run", "task", "--sessions-dir", str(store.root), "--no-skills", "--no-stream"])
+    with monkeypatch.context() as run_env:
+        run_env.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "16000")
+        result = runner.invoke(cli, ["run", "task", "--sessions-dir", str(store.root), "--no-skills", "--no-stream"])
     assert result.exit_code == 1 and "context_overflow" in result.output
     sid = next(line.split("=")[1] for line in result.output.splitlines() if line.startswith("session_id="))
     saved = store.load(sid)
@@ -131,7 +133,7 @@ def test_diagnose_omits_recovery_hint_for_oversize_arguments(recovery_session, t
 
 def test_cli_context_recovery_can_still_overflow(recovery_session, monkeypatch):
     store, saved = recovery_session
-    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "8001")
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "36001")
     monkeypatch.setattr(app, "stream_chat", lambda *args, **kwargs: pytest.fail("over-budget request"))
     result = CliRunner().invoke(cli, [
         "resume", saved.session_id, "--sessions-dir", str(store.root),

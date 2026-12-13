@@ -147,9 +147,13 @@ async def _execute(
             "model": redact(config.model, (config.api_key,)), "message_count": len(view),
             "input_estimate": input_estimate, "input_budget": config.input_token_budget,
             "max_output_tokens": config.max_output_tokens, "max_steps": config.max_steps,
+            "budget_sources": {field: redact(source, (config.api_key,))
+                               for field, source in config.budget_sources.items()},
             "context_breakdown": prompt_breakdown(view, schemas, prompt_sections, input_estimate,
                                                   summary=context.summary, branch_suffix=branch_suffix),
         }
+        if config.output_token_reserve is not None:
+            request_details["output_token_reserve"] = config.output_token_reserve
         return view
 
     started = monotonic()

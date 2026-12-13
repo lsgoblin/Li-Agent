@@ -15,6 +15,10 @@ from pathlib import Path
 from agent_ai.types import REASONING_EFFORTS
 
 
+BUDGET_FIELDS = ("context_token_budget", "max_output_tokens", "context_safety_margin")
+CHAT_OUTPUT_TOKEN_RESERVE = 32_000
+
+
 def _dotenv_entries(path: str | Path):
     p = Path(path)
     if not p.is_file():
@@ -295,7 +299,7 @@ class Config:
     session_dir: str = ".agent-sessions"
 
     context_token_budget: int = 40_000
-    max_output_tokens: int = 4_000
+    max_output_tokens: int | None = 4_000
     context_safety_margin: int = 4_000
     use_summary: bool = True
     bash_options: object | None = field(default=None, repr=False, compare=False)
@@ -312,6 +316,10 @@ class Config:
     trust_project_extensions: bool | None = None
     image_models: tuple[str, ...] = ()
     model_profiles: dict[str, ModelProfile] = field(default_factory=dict, repr=False)
+    output_token_reserve: int | None = field(default=None, kw_only=True)
+    _budget_origins: dict[str, tuple[int | None, str]] = field(
+        default_factory=dict, repr=False, compare=False, kw_only=True,
+    )
 
     def __post_init__(self) -> None:
         if (not isinstance(self.skill_paths, tuple)
@@ -347,31 +355,42 @@ class Config:
                                    "bash_fallback_encoding") from None
         if type(self.model_max_retries) is not int or not 0 <= self.model_max_retries <= 10:
             raise _ConfigError("model_max_retries 必须在 0～10 之间。", "model_max_retries")
-        for name in (
-            "max_steps",
-            "no_progress_limit",
-            "context_token_budget",
-            "max_output_tokens",
-            "context_safety_margin",
-        ):
+        budget_field = "max_output_tokens"
+        if self.output_token_reserve is not None:
+            budget_field = "output_token_reserve"
+        fields = ("no_progress_limit", "context_token_budget", "context_safety_margin", budget_field)
+        if self.max_output_tokens is not None and budget_field != "max_output_tokens":
+            fields += ("max_output_tokens",)
+        for name in ("max_steps", *fields):
             value = getattr(self, name)
             minimum = 0 if name == "context_safety_margin" else 1
             if type(value) is not int or value < minimum:
                 raise _ConfigError(f"{name} 必须是大于等于 {minimum} 的整数。", name)
 
         if self.input_token_budget < 1:
+            budget_label = "输出预留" if budget_field == "output_token_reserve" else "输出上限"
             raise _ConfigError(
-                "context_token_budget 必须大于输出上限与安全余量之和。",
-                "context_token_budget", "max_output_tokens", "context_safety_margin",
+                f"context_token_budget 必须大于{budget_label}与安全余量之和。",
+                "context_token_budget", budget_field, "context_safety_margin",
             )
 
     @property
     def input_token_budget(self) -> int:
-        return (
-            self.context_token_budget
-            - self.max_output_tokens
-            - self.context_safety_margin
-        )
+        reserve = self.output_token_reserve or self.max_output_tokens or 0
+        return self.context_token_budget - reserve - self.context_safety_margin
+
+    @property
+    def budget_sources(self) -> dict[str, str]:
+        result = {}
+        fields = BUDGET_FIELDS
+        if self.output_token_reserve is not None:
+            fields += ("output_token_reserve",)
+        for name in fields:
+            current = getattr(self, name)
+            value, source = self._budget_origins.get(name, (current, f"调用方配置 [{name}]"))
+            # dataclasses.replace 可以在组装后改变预算，旧来源只适用于当时的值。
+            result[name] = source if value == current else f"调用方配置 [{name}]"
+        return result
 
     @property
     def model_catalog(self) -> tuple[str, ...]:
@@ -438,6 +457,7 @@ class Config:
         trust_project_resources: bool | None = None,
         trust_project_extensions: bool | None = None,
         trust_scope: Path | None = None,
+        for_chat: bool = False,
     ) -> "Config":
         """读取启动目录环境，并为新工作区或绑定会话解析运行设置。"""
         env = env if env is not None else StartupEnv()
@@ -500,6 +520,8 @@ class Config:
             ("enable_skill_commands", _boolean, "true 或 false"),
             ("skill_paths", _paths, "JSON 路径数组"),
         ):
+            if name == "max_output_tokens" and for_chat:
+                continue
             key = f"AGENT_{name.upper()}"
             if key in os.environ:
                 source = env.source(key)
@@ -545,13 +567,22 @@ class Config:
             set_value("max_steps", saved_max_steps, "已保存的请求 [max_steps]")
         if max_steps is not None:
             set_value("max_steps", max_steps, "命令行 [--max-steps]")
+        budget_fields = BUDGET_FIELDS
+        if for_chat:
+            if "context_token_budget" not in values:
+                set_value("context_token_budget", 100_000, "会话默认总预算")
+            set_value("max_output_tokens", None, "服务端决定")
+            set_value("output_token_reserve", CHAT_OUTPUT_TOKEN_RESERVE, "会话默认输出预留")
+            budget_fields += ("output_token_reserve",)
+        budget_origins = {name: (values.get(name, getattr(cls, name)), sources.get(name, f"默认值 [{name}]"))
+                          for name in budget_fields}
 
         try:
             return cls(
                 api_key=connection["AGENT_API_KEY"], base_url=connection["AGENT_BASE_URL"],
                 model=connection["AGENT_MODEL"], workspace=project if project is not None else workspace,
                 session_dir=session_dir, trust_project_resources=trust_project_resources,
-                trust_project_extensions=trust_project_extensions, **values,
+                trust_project_extensions=trust_project_extensions, _budget_origins=budget_origins, **values,
             )
         except _ConfigError as exc:
             origins = "、".join(sources.get(name, f"默认值 [{name}]") for name in exc.fields)

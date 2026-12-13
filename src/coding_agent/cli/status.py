@@ -81,10 +81,22 @@ class ChatStatus:
 
     def text(self, width=120):
         auto = "auto" if self.config.use_summary else "manual"
-        lines = [f"{self.phase} | {self.model} | {self.session} | {self.workspace}",
-                 f"{metrics_text(self.metrics)} | 输入预算 {self.config.input_token_budget:,}（{auto}）"]
+        input_tokens = self.config.input_token_budget
+        if self.config.output_token_reserve is not None:
+            output = f"输出预留 {self.config.output_token_reserve:,}"
+            short_output = f"预留 {self.config.output_token_reserve:,}"
+        else:
+            output = f"输出上限 {self.config.max_output_tokens:,}"
+            short_output = f"出 {self.config.max_output_tokens:,}"
+        budgets = f"输入预算 {input_tokens:,} | {output}"
+        if get_cwidth(budgets) >= width:
+            budgets = f"入 {input_tokens:,} | {short_output}"
+        metrics = metrics_text(self.metrics)
         if width < 60:
-            lines[1] = f"↑{number(usage_totals(self.metrics)['prompt_tokens'])} ↓{number(usage_totals(self.metrics)['completion_tokens'])} | CH见 /session"
+            usage = usage_totals(self.metrics)
+            metrics = f"↑{number(usage['prompt_tokens'])} ↓{number(usage['completion_tokens'])} | CH见 /session"
+        lines = [f"{self.phase} | {self.model} | {self.session} | {self.workspace}",
+                 f"{budgets} | 摘要 {auto}" if width >= 60 else budgets, metrics]
         def fit(line):
             result = ""
             for char in line:

@@ -71,7 +71,7 @@
 | CTX-02 | **CTX-02.1**：用户/项目规则发现、Git 范围、层级及 .AGENTS.md 兼容；[Day 6](../history/archive/day06-log.md)，`be5f01e` | — |
 | CTX-03 | **CTX-03.1**：Config、环境变量及 .env 配置；通用 AGENT_* 配置已提交 dc67532；随后移除旧配置与默认值（改动已获审核）；[配置说明](manual.md#3-配置参考) | **CTX-03.2** 待实施：用户/项目配置、CLI 与环境的优先级、非法设置诊断及作用域 |
 | CTX-04 | — | **CTX-04.1** 待实施：项目资源加载信任、非交互行为及可执行资源边界；依赖 CTX-03.2 |
-| CTX-05 | **CTX-05.1**：预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量；[Day 3](../history/archive/day03-log.md) | **CTX-05.2** 待核验并完善：按模型校准预算/窗口与 tokenizer 口径，补长会话验收；不将粗估预算宣称为模型窗口 |
+| CTX-05 | **CTX-05.1** 实现预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量。[Day 3](../history/archive/day03-log.md) **CTX-05.3** 普通与全屏聊天及 `resume` 省略请求的输出上限参数，显示本地输出预留，支持预算诊断和截断接续。[Issue #1](https://github.com/lsgoblin/Li-Agent/issues/1) · [验收记录](../history/log-20261213-server-output-limit.md) | **CTX-05.2** 按模型校准预算、窗口与 tokenizer 口径，补长会话验收 |
 | CTX-06 | **CTX-06.1**：手动 compact、指定重点、失败保护及继续对话；[Day 7](../history/archive/day07-log.md)，`751e72b` | — |
 
 ### 4.5 会话管理
