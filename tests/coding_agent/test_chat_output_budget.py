@@ -43,7 +43,10 @@ def environment(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("full_screen", [False, True])
 @pytest.mark.parametrize("finish", ["stop", "length"])
-def test_chat_omits_output_cap_across_tasks_and_resume(environment, monkeypatch, full_screen, finish):
+@pytest.mark.parametrize("total", [None, 1_000_000])
+def test_chat_omits_output_cap_across_tasks_and_resume(environment, monkeypatch, full_screen, finish, total):
+    if total is not None:
+        monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", str(total))
     store = SessionStore(environment / "saved sessions")
     tty = SimpleNamespace(isatty=lambda: True)
     monkeypatch.setattr(cli, "sys", SimpleNamespace(stdin=tty, stdout=tty))
@@ -117,7 +120,7 @@ def test_chat_omits_output_cap_across_tasks_and_resume(environment, monkeypatch,
     assert len(recorded_requests) == 2
     for request in recorded_requests:
         assert (request["input_budget"], request["max_output_tokens"], request["output_token_reserve"]) == (
-            64_000, None, 32_000,
+            (total or 100_000) - 36_000, None, 32_000,
         )
         assert request["budget_sources"]["max_output_tokens"] == "服务端决定"
         assert request["budget_sources"]["output_token_reserve"] == "会话默认输出预留"
@@ -187,3 +190,22 @@ def test_model_length_diagnosis_and_resume_keep_only_complete_tool_results(envir
     assert diagnosis.exit_code == 0, diagnosis.output
     assert "max_output_tokens=未指定（由服务端决定）" in diagnosis.output
     assert "output_token_reserve=32000" in diagnosis.output and "input_budget=64000" in diagnosis.output
+
+
+def test_million_run_and_resume_wire_budgets(environment, monkeypatch):
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "1000000")
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
+    store = SessionStore(environment / "saved sessions")
+    runner = CliRunner()
+    with LoopbackModel([text_response("partial", finish_reason="length"), text_response("done")]) as server:
+        monkeypatch.setenv("AGENT_BASE_URL", server.base_url)
+        first = runner.invoke(cli.app, ["run", "task", "--no-skills", "--no-stream"])
+        assert first.exit_code == 1 and "model_length" in first.output
+        [sid] = store.list_sessions()
+        assert store.last_request(sid)["input_budget"] == 992_000
+        resumed = runner.invoke(cli.app, ["resume", sid, "--no-skills", "--no-stream"])
+        assert resumed.exit_code == 0, resumed.output
+    before, after = [r["body"] for r in server.requests]
+    assert before["max_tokens"] == 4_000 and "max_tokens" not in after
+    request = store.last_request(sid)
+    assert request["input_budget"] == 964_000 and request["output_token_reserve"] == 32_000
