@@ -86,7 +86,7 @@ async def test_sse_usage_does_not_break_saved_response_or_budget(tmp_path, monke
             server.shutdown()
             thread.join()
 
-    assert len(requests) == state.step == (2 if tight_budget else 3)
+    assert len(requests) == state.step == 3
     assert store.load(state.session_id) == state
     assert [m["content"] for m in state.messages if m["role"] == "assistant"] == [
         f"Saved answer {step}." for step in range(1, state.step + 1)
@@ -97,12 +97,11 @@ async def test_sse_usage_does_not_break_saved_response_or_budget(tmp_path, monke
                               "cache_read_tokens": 40, "cache_write_tokens": 10}
     assert second["outcome"] == "tool_calls"
     if tight_budget:
-        assert not state.finished and state.stop_reason == "context_overflow"
-        assert (state.tokens_in, state.tokens_out) == (100, 2)
-        assert second["usage"] is None
-        minimum = [*requests[0]["messages"], *state.messages[-2:]]
+        minimum = [*requests[0]["messages"], *state.messages[-3:-1]]
         assert estimate_prompt_tokens(minimum, tools=requests[0]["tools"]) > config.input_token_budget
-        return
+        assert "已截断" in requests[2]["messages"][-1]["content"]
+        assert "N" * 2600 in state.messages[-2]["content"]
+        assert estimate_prompt_tokens(requests[2]["messages"], tools=requests[2]["tools"]) <= config.input_token_budget
 
     assert state.finished and state.stop_reason == "done"
     prompt, completion = expected or (0, 0)

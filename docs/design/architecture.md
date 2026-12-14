@@ -123,13 +123,13 @@ __main__ / coding-agent
 
 `agent_core.events.RunEvent` 提供独立于存储的通知接口。主循环及三个应用入口接受 `on_event`，串行通知正文/reasoning 分片、完整 assistant、工具开始/结束、turn 与运行结束以及错误；载荷为独立副本，普通订阅异常只停用订阅者，取消继续传播。工具开始事件在执行前日志成功后发出，结束通知区分结果是否落盘；完整消息通知中取消不会保存未配对的工具请求。具体关联字段、回调和保存语义见 [运行事件协议](../spec/runtime-events.md)。模型流在退出消费时显式关闭，覆盖通知回调中的取消；CLI 已消费事件实时渲染，工具中途更新见同一协议。
 
-运行时的可选 `prepare_messages(messages, schemas)` 回调支持同步结果或 Awaitable，接收完整历史并返回本次发送视图，不覆盖 `AgentState.messages`。应用默认注入 `SummaryContext`，按完整 assistant 与本批全部 tool 结果分组，保留所有 system、初始任务和最新非 system 组，reasoning 随对应消息保留。超预算时对移除范围生成事实摘要，成功与失败范围分别缓存；失败时回退到 `compact()`。固定内容仍无法容纳时以 `context_overflow` 停止，不增加请求步数；取消向上传播。
+运行时的可选 `prepare_messages(messages, schemas)` 回调支持同步结果或 Awaitable，接收完整历史并返回本次发送视图，不覆盖 `AgentState.messages`。应用默认注入 `SummaryContext`，按完整 assistant 与本批全部 tool 结果分组，保留所有 system、初始任务和最新非 system 组，reasoning 随对应消息保留。`summary_input.py` 为自动和手动压缩组装紧凑的分批输入。每批由 SummaryContext 校验候选，应用持锁保存进度。失败时保留已完成批次，并在可用时回退到预算内的发送视图。固定内容仍无法容纳时以 `context_overflow` 停止，不增加请求步数；取消向上传播。
 
 摘要正文、覆盖边界和错误保存在 `AgentState`，已报告的成功或失败摘要用量通过可重复调用的 flush 并入总用量。摘要模型不接收工具，旧 reasoning 不作为摘要来源，摘要以标记为数据的 user 消息注入，不提升为 system 指令。
 
 `loop.run` 接收可选 `initial_state`、`on_checkpoint` 和 `before_tools`，不导入会话存储实现。恢复从已保存步数 + 1 开始，预算终点为 `turn_start_step + max_steps`；旧单轮会话起点为 0，行为相同。恢复不重置起点；已完成状态不再请求模型，审批、无进展和不确定工具状态禁止自动恢复。消息准备完成后、工具批次完成后和稳定的停止边界调用 checkpoint；尚未配齐结果的工具历史不会覆盖完整快照。
 
-`AgentState.next_turn(prompt)` 仅从 `done` 生成新轮副本，追加 user、清空停止标记及近期动作，将起点设为当前累计步数；历史、用量和摘要保留。应用 `submit_turn` 持锁加载并检查工作区，先保存该新轮，再复用 `_execute`。存储校验该转换，禁止中途改变起点；旧快照缺少起点字段时按 0 读取，其余字段仍须完整。重新打开完成会话追加与 `resume_task` 恢复分别定义，CLI 暂无追问入口。
+`AgentState.next_turn(prompt)` 仅从 `done` 生成新轮副本，追加 user、清空停止标记及近期动作，将起点设为当前累计步数；历史、用量和摘要保留。应用 `submit_turn` 持锁加载并检查工作区，先保存该新轮，再复用 `_execute`。存储校验该转换，禁止中途改变起点；旧快照缺少起点时按 0 读取，缺少新增的上下文诊断与分批字段时按空值读取。重新打开完成会话追加与 `resume_task` 恢复分别定义，CLI 暂无追问入口。
 
 应用默认创建会话，使用存储在头记录的绝对工作区续跑，并通过线程执行文件 IO；取消时等待在途写入结束后才释放锁。每次 checkpoint 先 flush 摘要元数据及新增已报告用量，恢复时重用保存的摘要与边界。`SessionStore` 回放 JSONL 得到完整状态，落盘格式和完整性边界见[会话日志与恢复边界](../spec/runtime-events.md#会话日志与恢复边界)。
 

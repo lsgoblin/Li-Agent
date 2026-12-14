@@ -273,7 +273,7 @@ async def test_redacted_replay_links_trim_check_and_unverified_edit(tmp_path, ca
     sid = store.new_session("task", workspace=tmp_path)
     state = store.load(sid)
     for name, args, content in (
-        ("bash", '{"command":"uv run pytest hidden_payload.py"}', "工具执行失败：exit_code=1\n" + "hidden_payload" * 3000),
+        ("bash", '{"command":"uv run pytest hidden_payload.py","cwd":"' + "x" * 13000 + '"}', "工具执行失败：exit_code=1\n" + "hidden_payload" * 3000),
         ("write", "{}", "已创建 hidden_payload.py"),
     ):
         state.messages.extend([

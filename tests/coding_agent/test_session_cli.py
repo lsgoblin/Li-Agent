@@ -229,7 +229,10 @@ def test_compact_request_over_budget_preserves_saved_session(monkeypatch, tmp_pa
 
     monkeypatch.setattr(runtime, "stream_chat", no_model)
     result = runner.invoke(app, ["compact", sid])
-    assert log.read_bytes() == before
+    assert log.read_bytes().startswith(before)
+    saved = store.load(sid)
+    assert saved.summary_stage == "local_overflow" and not saved.summary_until
+    assert saved.summary_pending_until == 3 and saved.summary_missing_usage == 0
     assert "摘要请求超过输入预算" in result.stdout
     assert result.exit_code == 1
 

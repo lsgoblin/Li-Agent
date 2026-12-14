@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, replace
@@ -9,10 +10,12 @@ from hashlib import sha256
 from typing import Any
 from collections.abc import Callable
 
+from agent_ai.retry import retry_delay
 from agent_ai.types import Usage
 from agent_core.loop import StreamFn
 from agent_core.state import AgentState
 
+from .summary_input import plan_batch
 from .images import IMAGE_TOKEN_ESTIMATE, image_count, image_token_estimate, strip_image_payloads
 
 
@@ -270,18 +273,87 @@ def group_messages(
     return groups
 
 
+_SGR = re.compile(r"\x1b\[[0-9;:]*m")
+_BASH_STATUS = re.compile(r"(?:工具执行失败：)?exit_code=(?:-?\d+|None)\n")
+_BASH_TRAILER = re.compile(
+    r"(?:\n(?:命令执行超时（[^\n]*秒）|命令已中止，结果未确认，禁止自动重放。))?"
+    r"\n耗时：[\d.]+s(?:\n\[输出已截断，[^\n]*完整日志：[^\n]*\])?\Z"
+)
+
+
+def _clean_latest_bash(messages):
+    """只在主请求副本清理 Bash 颜色，文件内容中的转义字符保持原样。"""
+    if messages[-1]["role"] != "tool":
+        return
+    start = len(messages) - 1
+    while messages[start]["role"] == "tool":
+        start -= 1
+    bash_ids = {c["id"] for c in messages[start]["tool_calls"] if c.get("function", {}).get("name") == "bash"}
+    for i in range(start + 1, len(messages)):
+        item = messages[i]
+        if item["tool_call_id"] in bash_ids and "\x1b" in item["content"]:
+            messages[i] = {**item, "content": _SGR.sub("", item["content"])}
+
+
+def _result_excerpt(item, limit):
+    text = item["content"]
+    if len(text) <= limit or item.get("approval_required"):
+        return item
+    status = _BASH_STATUS.match(text)
+    start = status.end() if status else (min(48, len(text)) if text.startswith("工具执行失败：") else 0)
+    trailer = _BASH_TRAILER.search(text) if status else None
+    end = trailer.start() if trailer else len(text)
+    marker = f"\n[已截断，省略正文见会话工具结果 {item['tool_call_id']}，勿重复执行]\n"
+    left = start + (limit + 1) // 2
+    right = end - limit // 2
+    if left >= right:
+        return item
+    shortened = text[:left] + marker + text[right:]
+    if len(_json_bytes(marker)) >= len(_json_bytes(text[left:right])):
+        return item
+    return {**item, "content": shortened}
+
+
+def _fit_results(remaining, policy, tools, approvals):
+    """固定组已经超限。按相同正文字符上限分配，短结果用不完的空间留给长结果。"""
+    start = next(i for i, m in enumerate(remaining) if m["role"] == "assistant")
+    fixed, calls, results = remaining[:start], remaining[start], remaining[start + 1:]
+    if should_compact(fixed, policy, tools=tools):
+        raise OverflowError("系统提示、初始任务或工具定义等固定输入超过预算。")
+    empty = [{**m, "content": ""} for m in results]
+    if should_compact([*fixed, calls, *empty], policy, tools=tools):
+        raise OverflowError("最新工具调用、调用参数及配对开销超过剩余输入预算。")
+
+    def candidate(limit):
+        return [*fixed, calls, *(
+            m if m["tool_call_id"] in approvals else _result_excerpt(m, limit)
+            for m in results
+        )]
+
+    best = candidate(0)
+    if should_compact(best, policy, tools=tools):
+        raise OverflowError("剩余输入预算不足以保留工具状态和截断引用。")
+    low, high = 0, max(len(m["content"]) for m in results)
+    while high - low > 1:
+        mid = (low + high) // 2
+        view = candidate(mid)
+        if should_compact(view, policy, tools=tools):
+            high = mid
+        else:
+            best, low = view, mid
+    return best
+
+
 def shorten_latest_tool_results(messages: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    """为已验证完整配对的历史生成尾部工具结果替换项。"""
-    omitted = "上下文恢复：原始工具结果已保存。为适应输入预算，此处省略正文。请勿仅因省略而重做已记录的操作。"
-    marker_size = len(omitted.encode("utf-8"))
+    """显式恢复也必须保留退出状态和日志引用。"""
     results = {}
     for index in range(len(messages) - 1, -1, -1):
         message = messages[index]
         if message["role"] != "tool":
             break
-        content = message.get("content")
-        if isinstance(content, str) and len(content.encode("utf-8")) > marker_size:
-            results[index] = {**message, "content": omitted}
+        short = _result_excerpt(message, 0)
+        if short is not message:
+            results[index] = short
     return results
 
 
@@ -290,8 +362,10 @@ def compact(
     policy: CompactPolicy,
     *,
     tools: list[dict[str, Any]] | None = None,
+    protected_results: set[str] | None = None,
+    has_summary: bool = False,
 ) -> list[dict[str, Any]]:
-    """移除最旧的可删消息组，保留固定内容，不修改输入。"""
+    """移除旧组。仅主请求传入受保护的结果 ID 集合，允许缩短其他最新结果。"""
     groups = group_messages(messages)
 
     first_user = next(
@@ -326,9 +400,13 @@ def compact(
     local = replace(policy, sample=None)
     total = local.estimate(messages, tools) if source == "prefix_usage" else estimate
     empty = local.estimate([], None)
-    for index, group in enumerate(groups):
-        if index in protected:
-            continue
+    removable = [i for i in range(len(groups)) if i not in protected]
+    # 合成摘要紧跟初始任务。先移除旧原文，只有预算仍然不足时才移除摘要。
+    if has_summary and first_user + 1 in removable:
+        removable.remove(first_user + 1)
+        removable.append(first_user + 1)
+    for index in removable:
+        group = groups[index]
         groups[index] = []
         total -= local.estimate(group, None) - empty + 1
         if total > policy.input_token_budget and policy.sample is None:
@@ -340,6 +418,8 @@ def compact(
 
     remaining = [m for g in groups for m in g]
     if should_compact(remaining, policy, tools=tools):
+        if protected_results is not None and remaining[-1]["role"] == "tool":
+            return _fit_results(remaining, policy, tools, protected_results)
         count = image_count(remaining)
         if count:
             raise OverflowError(
@@ -358,20 +438,7 @@ class SummaryResult:
     error: str = ""
 
 
-async def summarize(
-    messages: list[dict[str, Any]],
-    policy: CompactPolicy,
-    *,
-    stream: StreamFn,
-    focus: str = "",
-    on_estimate: Callable[[int], None] | None = None,
-    on_usage: Callable[[Usage], None] | None = None,
-) -> SummaryResult:
-    """生成事实摘要，返回用量；无效摘要不返回可用正文。"""
-    if not messages:
-        raise ValueError("摘要来源不能为空。")
-    group_messages(messages)
-
+def _archive_request(messages, focus):
     source = [
         {
             key: value
@@ -404,6 +471,25 @@ async def summarize(
     ]
     if focus:
         request[0]["content"] += "\n用户指定的保留重点：\n" + focus
+    return request
+
+
+async def summarize(
+    messages: list[dict[str, Any]],
+    policy: CompactPolicy,
+    *,
+    stream: StreamFn,
+    focus: str = "",
+    on_estimate: Callable[[int], None] | None = None,
+    on_usage: Callable[[Usage], None] | None = None,
+    prepared_request: list[dict[str, str]] | None = None,
+) -> SummaryResult:
+    """生成事实摘要，返回用量；无效摘要不返回可用正文。"""
+    if not messages:
+        raise ValueError("摘要来源不能为空。")
+    group_messages(messages)
+
+    request = prepared_request or _archive_request(messages, focus)
     estimate = policy.estimate(request, None)
     if on_estimate is not None:
         on_estimate(estimate)
@@ -459,13 +545,17 @@ class SummaryContext:
         self.main_policy = policy
         self.stream = stream
         self.enabled = enabled
+        self.overflow_reason = ""
         self.system_prompt = ""
         self.branch_summaries: list[dict[str, Any]] = []
         self.summary = ""
         self.summary_until = 0
         self.error = ""
         self.usage = Usage()
-        self._attempted_until = 0
+        self.pending_until = self.attempted_until = self.missing_usage = 0
+        self.stage = ""
+        self._blocked = False
+        self.on_progress = None
         self.trace: dict[str, Any] = {}
 
     def observe_request(self, messages, tools, prompt_tokens: int | None) -> None:
@@ -503,6 +593,8 @@ class SummaryContext:
             if i >= self.summary_until or i == first_user or message["role"] == "system"
         ]
         raw = self._request(originals)
+        _clean_latest_bash(raw)
+        self.overflow_reason = ""
         base = self._insert(raw, self.summary)
         estimate, source = self.main_policy.estimate_with_source(base, tools)
         over = estimate > self.main_policy.input_token_budget
@@ -531,123 +623,194 @@ class SummaryContext:
             self.trace.update(ranges, after=len(view), covered_after=self.summary_until)
             return view
 
-        if not over:
+        if not over and not (self.enabled and self.pending_until):
             return finish(base)
-        fallback = compact(base, self.main_policy, tools=tools)
+        approvals = {m["tool_call_id"] for m in groups[-1][1:] if m.get("approval_required")}
+        try:
+            fallback = compact(base, self.main_policy, tools=tools, protected_results=approvals,
+                               has_summary=bool(self.summary))
+        except OverflowError as exc:
+            self.overflow_reason = str(exc)
+            raise
         if not self.enabled:
             return finish(fallback)
+        if self._blocked:
+            self.trace["summary"] = "already_attempted"
+            self.trace["target"] = self.pending_until
+            return finish(fallback)
         reserve = min(4000, self.policy.input_token_budget // 4)
-        reduced = replace(self.policy, input_token_budget=self.policy.input_token_budget - reserve, sample=None)
+        reduced = replace(self.policy, input_token_budget=self.policy.input_token_budget - reserve)
         try:
             kept = compact(raw, reduced, tools=tools)
         except OverflowError:
             self.trace["summary"] = "no_room"
-            self.error = "summary_no_room"
+            if not self.pending_until:
+                self.error = "summary_no_room"
             return finish(fallback)
 
         kept_ids = original_ids(kept)
-        removed = [
-            (i, message) for i, message in enumerate(messages)
-            if id(message) not in kept_ids and i != first_user and message["role"] != "system"
-        ]
-        target = max((i + 1 for i, _ in removed), default=self.summary_until)
+        target = max((i + 1 for i, m in enumerate(messages)
+                      if id(m) not in kept_ids and i != first_user and m["role"] != "system"),
+                     default=self.summary_until)
+        if self.pending_until > target:
+            # 重启后即使窗口变大，也要完成上次未覆盖范围，避免旧组与摘要重复。
+            target = self.pending_until
+            suffix = {id(m) for m in messages[target:]}
+            kept = raw[:len(raw) - len(originals)] + [
+                wire for m, wire in zip(originals, raw[-len(originals):])
+                if m is messages[first_user] or m["role"] == "system" or id(m) in suffix
+            ]
         self.trace["target"] = target
-        if target <= self._attempted_until:
+        if target <= self.summary_until:
             self.trace["summary"] = "already_attempted"
             return finish(fallback)
-        self._attempted_until = target
-        source = self._insert([messages[first_user]], self.summary)
-        source.extend(message for i, message in removed if i >= self.summary_until)
-
-        def record_estimate(value):
-            self.trace["summary_input"] = value
-
-        try:
-            result = await summarize(source, self.policy, stream=self.stream, on_estimate=record_estimate)
-        except Exception as exc:
-            size = self.trace["summary_input"]
-            self.trace["summary"] = ("prepare_error" if size is None else
-                                     "local_overflow" if size > self.policy.input_token_budget else "stream_error")
-            self.error = f"summary_error:{type(exc).__name__}"
+        before = self.summary_until
+        await self._batches(messages, groups, target, kept, tools)
+        if self.summary_until == before:
             return finish(fallback)
-
-        if result.usage is not None:
-            self.usage.prompt_tokens += result.usage.prompt_tokens
-            self.usage.completion_tokens += result.usage.completion_tokens
-        if result.error:
-            self.trace["summary"] = "response_error"
-            self.error = result.error
-            return finish(fallback)
-        candidate = self._insert(kept, result.text)
-        if should_compact(candidate, self.policy, tools=tools):
-            self.trace["summary"] = "candidate_overflow"
-            self.error = "summary_too_large"
-            return finish(fallback)
-        self.summary = result.text
-        self.summary_until = target
-        self.error = ""
-        self.main_policy = self.policy
-        self.trace["summary"] = "applied"
-        return finish(candidate)
+        # 部分成功也使用最近通过预算检查的摘要，未覆盖内容仍留在原始历史中。
+        return finish(self._insert(kept, self.summary))
 
     async def manual(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, focus: str = "",
     ) -> None:
         groups = group_messages(messages)
-        latest = next(group for group in reversed(groups) if group[0]["role"] != "system")
-        target = len(messages) - len(latest)
-        first = next(message for message in messages if message["role"] == "user")
-        removed = [
-            message for i, message in enumerate(messages)
-            if self.summary_until <= i < target and message is not first and message["role"] != "system"
-        ]
-        if not removed:
+        latest = next(g for g in reversed(groups) if g[0]["role"] != "system")
+        target = next(i for i, m in enumerate(messages) if m is latest[0])
+        first = next(m for m in messages if m["role"] == "user")
+        kept = self._request([m for i, m in enumerate(messages)
+                              if i >= target or m is first or m["role"] == "system"])
+        await self._batches(messages, groups, target, kept, tools, focus=focus, manual=True)
+
+    async def _save_progress(self):
+        if self.on_progress is not None:
+            await self.on_progress()
+
+    async def _fail(self, stage, error):
+        self.stage = self.trace["summary"] = stage
+        self.error = error
+        self._blocked = True
+        await self._save_progress()
+
+    def _add_usage(self, usage):
+        if usage is None:
+            self.missing_usage += 1
+        else:
+            self.usage.prompt_tokens += usage.prompt_tokens
+            self.usage.completion_tokens += usage.completion_tokens
+
+    async def _request_batch(self, source, request, focus):
+        for attempt in range(2):
+            reported = None
+
+            def capture(usage):
+                nonlocal reported
+                reported = usage
+
+            try:
+                result = await summarize(source, self.policy, stream=self.stream, focus=focus,
+                                         prepared_request=request, on_usage=capture)
+            except asyncio.CancelledError:
+                self._add_usage(reported)
+                await self._fail("cancelled", "summary_cancelled")
+                raise
+            except Exception as exc:
+                self._add_usage(reported)
+                delay = retry_delay(exc, 1)
+                if attempt or delay is None:
+                    await self._fail("stream_error", f"summary_error:{type(exc).__name__}")
+                    return None
+                self.stage = "retry_wait"
+                self.error = f"summary_error:{type(exc).__name__}"
+                await self._save_progress()
+                try:
+                    await asyncio.sleep(delay)
+                except asyncio.CancelledError:
+                    await self._fail("cancelled", "summary_cancelled")
+                    raise
+                continue
+            self._add_usage(reported if reported is not None else result.usage)
+            if result.error or not result.text.strip():
+                await self._fail("response_error", result.error or "empty_summary")
+                return None
+            return result.text
+
+    async def _batches(self, messages, groups, target, kept, tools, *, focus="", manual=False):
+        first = next(m for m in messages if m["role"] == "user")
+        pending = []
+        end = 0
+        for group in groups:
+            end += len(group)
+            if end > target:
+                break
+            if end > self.summary_until and group[0] is not first and group[0]["role"] != "system":
+                pending.append((end, group))
+        if not pending:
             raise ValueError("没有新增的可压缩历史。")
-        source = self._insert([first], self.summary) + removed
-        try:
-            result = await summarize(source, self.policy, stream=self.stream, focus=focus)
-        except OverflowError:
-            raise
-        except Exception as exc:
-            self.error = f"summary_error:{type(exc).__name__}"
-            return
-        if result.usage is not None:
-            self.usage.prompt_tokens += result.usage.prompt_tokens
-            self.usage.completion_tokens += result.usage.completion_tokens
-        if result.error:
-            self.error = result.error
-            return
-        kept = self._request([
-            message for i, message in enumerate(messages)
-            if i >= target or message is first or message["role"] == "system"
-        ])
-        candidate = self._insert(kept, result.text)
-        if should_compact(candidate, self.policy, tools=tools):
-            self.error = "summary_too_large"
-            return
-        self.summary = result.text
-        self.summary_until = target
-        self.error = ""
-        self._attempted_until = target
-        self.main_policy = self.policy
+        self.pending_until = target
+        self.attempted_until = self.summary_until
+        offset = 0
+        while offset < len(pending):
+            try:
+                stop, request, size = plan_batch(first, self.summary, pending, offset, self.policy, focus)
+            except (ValueError, KeyError, TypeError, RecursionError) as exc:
+                await self._fail("prepare_error", f"summary_error:{type(exc).__name__}")
+                return
+            self.trace["summary_input"] = size
+            self.attempted_until = pending[stop - 1][0]
+            if size > self.policy.input_token_budget:
+                await self._fail("local_overflow", "summary_group_overflow")
+                if manual:
+                    raise OverflowError(f"摘要请求超过输入预算：第 {pending[offset][0] - len(pending[offset][1]) + 1} 条起的完整组"
+                                        f"缩写后与固定内容共 {size}，预算 {self.policy.input_token_budget}。")
+                return
+            source = [first] + [m for _, group in pending[offset:stop] for m in group]
+            text = await self._request_batch(source, request, focus)
+            if text is None:
+                return
+            candidate = self._insert(kept, text)
+            if should_compact(candidate, self.policy, tools=tools):
+                await self._fail("candidate_overflow", "summary_too_large")
+                return
+            self.summary = text
+            self.summary_until = self.attempted_until
+            self.error = ""
+            self.main_policy = self.policy
+            self.trace["summary"] = "applied"
+            offset = stop
+            self.stage = "pending" if offset < len(pending) else ""
+            if not self.stage:
+                self.pending_until = 0
+            await self._save_progress()
 
     def _request(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return request_view(messages, system_prompt=self.system_prompt, branch_summaries=self.branch_summaries)
 
-    def flush(self, state: AgentState) -> None:
+    def flush(self, state: AgentState, *, consume=True) -> None:
         """同步摘要状态与已报告用量，重复调用不重复计费。"""
+        state.context_error = self.overflow_reason if state.stop_reason == "context_overflow" else ""
         state.summary = self.summary
         state.summary_until = self.summary_until
         state.summary_error = self.error
+        state.summary_pending_until = self.pending_until
+        state.summary_attempted_until = self.attempted_until
+        state.summary_stage = self.stage
+        state.summary_missing_usage = self.missing_usage
         state.tokens_in += self.usage.prompt_tokens
         state.tokens_out += self.usage.completion_tokens
-        self.usage = Usage()
+        if consume:
+            self.usage = Usage()
 
     def restore(self, state: AgentState) -> None:
         """复用已保存摘要，不将旧摘要费用再次计入。"""
         self.summary = state.summary
         self.summary_until = state.summary_until
         self.error = state.summary_error
-        self._attempted_until = state.summary_until
+        self.pending_until = state.summary_pending_until
+        self.attempted_until = state.summary_attempted_until
+        self.stage = state.summary_stage
+        self.missing_usage = state.summary_missing_usage
+        self._blocked = False
+        self.overflow_reason = ""
         self.usage = Usage()
         self.main_policy = self.policy

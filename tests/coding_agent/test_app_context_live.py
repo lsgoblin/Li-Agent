@@ -77,26 +77,20 @@ async def test_live_app_uses_reported_usage_before_compacting(context_config, tm
     assert 0 < state.tokens_out <= config.max_output_tokens * (state.step + len(summaries))
 
 
-async def test_live_app_preserves_a_large_tool_result_and_stops(context_config, tmp_path):
+async def test_live_app_preserves_a_large_tool_result_and_continues(context_config, tmp_path):
     (tmp_path / "large.txt").write_text("a1" * 4000, encoding="utf-8")
     task = "Call read exactly once for large.txt. After its result, reply with exactly READ-RECORDED."
     config = replace(context_config, context_token_budget=16_000)
     async with asyncio.timeout(120):
         state = await app.run_task(task, config)
-    assert not state.finished
-    assert state.stop_reason == "context_overflow"
-    assert state.step == 1
-    assert [message["role"] for message in state.messages] == ["user", "assistant", "tool"]
-    assert len(group_messages(state.messages)) == 2
-    assert "a1" * 50 in state.messages[-1]["content"]
-    assert state.tokens_in > 0
-    assert 0 < state.tokens_out <= config.max_output_tokens
-    async with asyncio.timeout(120):
-        recovered = await app.resume_task(state.session_id, config, recover_context=True)
-    assert recovered.finished and recovered.step == 2
-    assert recovered.messages[:-1] == state.messages
-    assert recovered.messages[-1]["content"].strip() == "READ-RECORDED"
-    assert recovered.tokens_in > state.tokens_in and recovered.tokens_out > state.tokens_out
+    assert state.finished and state.step == 2
+    assert [m["role"] for m in state.messages] == ["user", "assistant", "tool", "assistant"]
+    assert "a1" * 4000 in state.messages[-2]["content"]
+    assert state.messages[-1]["content"].strip() == "READ-RECORDED"
+    store = SessionStore(config.session_dir)
+    assert store.load(state.session_id) == state
+    assert store.diagnostics(state.session_id)["request"]["input_estimate"] <= config.input_token_budget
+    assert state.tokens_in > 0 and 0 < state.tokens_out <= 2 * config.max_output_tokens
 
 
 async def test_live_project_rules_reload_between_turns(api_config, tmp_path, monkeypatch):

@@ -109,6 +109,8 @@
 | [工具卡片双击与交互历史](history/log-20261212-tool-card-history.md) | UI-04.6 普通和全屏聊天的卡片双击、输出和历史浏览验收 |
 | [聊天输出预算与截断接续](history/log-20261212-output-profiles.md) | CTX-05.3 两档请求、终端显示、真实端点与工具恢复验证 |
 | [移除聊天与接续的本地输出上限](history/log-20261213-server-output-limit.md) | CTX-05.3 请求体、输出预留与截断接续验收 |
+| [分批摘要和持久化恢复](history/log-20261214-summary-batches.md) | CTX-05.1 / SES-01.1 · #13、#14 · FIX-014 |
+| [最新工具结果动态预算](history/log-20261214-tool-result-budget.md) | CTX-05.1 / TOOL-06.1 · #12 · FIX-015 |
 | [按模型校准输入估算](history/log-20261214-token-calibration.md) | CTX-05.2 [独立样本与历史保留对照](reports/20261214-token-calibration/README.md) |
 | [输入 Token 估算基线](history/log-20261214-token-baseline.md) | CTX-05.2 [固定样本与历史回放](reports/20261214-token-baseline/README.md) |
 | [会话诊断与检查证据](history/log-20261214-session-diagnostics.md) | SES-05.1 请求回放、自动摘要阶段和审批结果验收 |

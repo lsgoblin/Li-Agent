@@ -3,7 +3,6 @@
 import asyncio
 from copy import deepcopy
 from functools import partial
-import json
 
 import pytest
 
@@ -125,14 +124,17 @@ async def test_summary_reserve_does_not_displace_the_latest_group():
 
 async def test_oversized_summary_source_falls_back_without_api_request():
     messages = history()
-    messages[1]["content"] = "x" * 40000
+    messages[-1]["content"] = "latest"
+    messages[0]["content"] = "task"
+    messages[1]["tool_calls"] = [{"id": "a", "function": {"name": "read", "arguments": '{"path":"' + "x" * 40000 + '"}'}}]
+    messages.insert(2, {"role": "tool", "tool_call_id": "a", "content": "error"})
     original = deepcopy(messages)
     policy = context.CompactPolicy(input_token_budget=12000)
     manager = context.SummaryContext(
         policy, partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
     )
     assert await manager(messages, []) == context.compact(messages, policy)
-    assert manager.error == "summary_error:OverflowError"
+    assert manager.error == "summary_group_overflow"
     assert await manager(messages, []) == context.compact(messages, policy)
     assert messages == original
 
@@ -160,7 +162,7 @@ async def test_live_summary_cache_and_incremental_source(api_config):
     policy = context.CompactPolicy(input_token_budget=12000)
 
     def stream(request, schemas):
-        archives.append(json.loads(request[1]["content"]))
+        archives.append(request[1]["content"])
         return stream_chat(
             request, schemas, api_key=api_config.api_key,
             base_url=api_config.base_url, model=api_config.model, max_tokens=4000,
@@ -180,9 +182,9 @@ async def test_live_summary_cache_and_incremental_source(api_config):
         second = await manager(messages, [])
     assert len(archives) == 2
     assert manager.summary_until == 3
-    assert any(previous_summary in m.get("content", "") for m in archives[1])
-    assert any("y" * 100 in m.get("content", "") for m in archives[1])
-    assert all(m.get("content") != original[1]["content"] for m in archives[1])
+    assert previous_summary in archives[1]
+    assert "y" * 100 in archives[1]
+    assert original[1]["content"] not in archives[1]
     assert second[-1] == messages[-1]
     assert not context.should_compact(second, policy)
     state = AgentState(messages=messages)

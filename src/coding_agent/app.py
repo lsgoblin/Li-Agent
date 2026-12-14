@@ -200,8 +200,20 @@ async def _execute(
             if isawaitable(result):
                 await result
 
+    # 首次请求前以加载的状态为基准，此后以最近一次主循环快照为基准。
+    # 分批保存不消耗待合并用量，主循环仍在正常 checkpoint 中只合并一次。
+    baseline = initial
+
+    async def save_batch():
+        snapshot = replace(baseline)
+        context.flush(snapshot, consume=False)
+        await _disk(store.append_step, snapshot.session_id, snapshot)
+
+    context.on_progress = save_batch
+
     async def checkpoint(state: AgentState) -> None:
-        nonlocal request_step
+        nonlocal request_step, baseline
+        baseline = state
         request_step = state.step + 1
         context.flush(state)
         await _disk(store.append_step, state.session_id, state)
@@ -560,13 +572,16 @@ async def compact_session(
         context.system_prompt, _ = await _disk(
             build_system_prompt, Path(workspace), tools.names(), _shell_path(config), config.input_token_budget,
         )
+        async def save_batch():
+            context.flush(state)
+            await _disk(store.append_step, session_id, state)
+
+        context.on_progress = save_batch
         schemas = tools.schemas()
         try:
             await context.manual(state.messages, schemas, focus=focus)
         except OverflowError as exc:
             raise CompactSummaryBudgetError(str(exc)) from exc
-        context.flush(state)
-        await _disk(store.append_step, session_id, state)
         return state
 
 

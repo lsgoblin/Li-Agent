@@ -31,7 +31,7 @@ async def test_manual_compaction_saves_only_summary_and_reported_usage(tmp_path,
     before = store.load(sid)
     config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", session_dir=str(store.root), use_summary=False)
 
-    async def summarize(messages, policy, *, stream, focus):
+    async def summarize(messages, policy, *, stream, focus, **kwargs):
         assert focus == "保留接口名称"
         assert messages[0] == before.messages[0]
         return SummaryResult(text="已修复功能，正在完善。", usage=Usage(prompt_tokens=10, completion_tokens=3))
@@ -88,7 +88,9 @@ async def test_cancelled_compaction_keeps_saved_state_and_unlocks(tmp_path, monk
     with pytest.raises(asyncio.CancelledError):
         await task
     with store.claim(sid):
-        assert store.load(sid) == before
+        saved = store.load(sid)
+        assert saved.messages == before.messages and saved.summary_until == 0
+        assert saved.summary_stage == "cancelled" and saved.summary_pending_until == 3
 
 
 @pytest.mark.parametrize("reason", ["requires_approval", "no_progress"])

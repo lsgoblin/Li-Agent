@@ -27,7 +27,7 @@ def recovery_session(tmp_path, monkeypatch):
     for key, value in {
         "AGENT_API_KEY": "test-key", "AGENT_MODEL": "test-model", "AGENT_BASE_URL": "http://127.0.0.1:1",
         "AGENT_CONTEXT_TOKEN_BUDGET": "44000", "AGENT_MAX_OUTPUT_TOKENS": "4000",
-        "AGENT_CONTEXT_SAFETY_MARGIN": "4000",
+        "AGENT_CONTEXT_SAFETY_MARGIN": "4000", "AGENT_WORKSPACE": str(tmp_path),
     }.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setenv("AGENT_SESSION_DIR", str(tmp_path / "default sessions"))
@@ -47,6 +47,7 @@ def recovery_session(tmp_path, monkeypatch):
     # 直接写入尚未保存本轮起点的旧版完整快照。
     legacy = asdict(state)
     del legacy["turn_start_step"]
+    del legacy["context_error"]
     log = store.root / f"{sid}.jsonl"
     with log.open("a", encoding="utf-8") as file:
         file.write(json.dumps({"state": legacy}, ensure_ascii=False) + "\n")
@@ -79,10 +80,8 @@ def test_cli_context_recovery_preserves_pairs_and_usage(recovery_session, monkey
         "li-agent", "resume", saved.session_id, "--recover-context", "--sessions-dir", store.root.as_posix(),
     ]
     assert "可尝试 resume" not in diagnosis.output
-    plain = runner.invoke(cli, ["resume", *args, "--no-skills", "--no-stream"])
-    assert plain.exit_code == 1 and "context_overflow" in plain.output
-    assert not requests and store.load(saved.session_id) == saved
-    result = runner.invoke(cli, [*shlex.split(hint)[1:], "--no-skills", "--no-stream"])
+    command = shlex.split(hint)[1:] if relative else ["resume", *args]
+    result = runner.invoke(cli, [*command, "--no-skills", "--no-stream"])
     assert result.exit_code == 0, result.output
     assert len(requests) == 1
     group = group_messages(requests[0])[-1]
@@ -120,6 +119,7 @@ def test_diagnose_omits_recovery_hint_for_oversize_arguments(recovery_session, t
     saved = store.load(sid)
     diagnosis = runner.invoke(cli, ["diagnose", sid, "--sessions-dir", str(store.root)])
     assert diagnosis.exit_code == 0, diagnosis.output
+    assert "调用参数" in diagnosis.output
     assert "--recover-context" not in diagnosis.output
     assert "当前没有可缩减的工具结果正文" in diagnosis.output
     assert "AGENT_CONTEXT_TOKEN_BUDGET" in diagnosis.output
@@ -141,7 +141,9 @@ def test_cli_context_recovery_can_still_overflow(recovery_session, monkeypatch):
     ])
     assert result.exit_code == 1 and "仍超出输入预算" in result.output
     with store.claim(saved.session_id):
-        assert store.load(saved.session_id) == saved
+        updated = store.load(saved.session_id)
+        assert "固定输入" in updated.context_error
+        assert asdict(updated) == {**asdict(saved), "context_error": updated.context_error}
 
 
 @pytest.mark.parametrize("reason", ["requires_approval", "no_progress", "interrupted_tools"])

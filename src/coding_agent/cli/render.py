@@ -275,7 +275,7 @@ def render_diagnostics(
         "navigation": "历史节点等待新的继续要求；用 chat 打开，不能 resume。",
         "steered": "任务暂停在安全方向调整边界，尚未完成。",
         "max_steps": "本轮达到步数上限；核对进展后可提高 --max-steps。",
-        "context_overflow": "发送视图超出输入预算。",
+        "context_overflow": info.get("context_error") or "发送视图超出输入预算。",
         "model_length": "模型返回 length。",
         "invalid_response": "模型响应格式或结束标记无效。",
         "model_error:AuthenticationError": "当次请求的认证被接口拒绝。先用 credentials 检查来源，再核对凭据与端点。",
@@ -313,6 +313,11 @@ def render_diagnostics(
         lines.append("尚未形成完整快照的请求尝试：" + json.dumps(info["uncheckpointed_request"], ensure_ascii=False))
     if info["pending"]:
         lines.append("未决批次（与完整快照分开，不重复相加）：" + json.dumps(info["pending"], ensure_ascii=False))
+    if info.get("summary_pending_until"):
+        lines.append(f"摘要阶段={info['summary_stage']} 已覆盖至={info['summary_until']} "
+                     f"尝试至={info['summary_attempted_until']} 待处理至={info['summary_pending_until']}")
+    if info.get("summary_missing_usage"):
+        lines.append(f"摘要请求用量缺失={info['summary_missing_usage']} 次，累计仅含已报告用量。")
     if not info["workspace_exists"]:
         lines.append("工作区不存在或未绑定，不能自动恢复。")
     if status == "context_overflow" and info["workspace_exists"] and info["version"] == 2:
@@ -511,6 +516,8 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
+    if state.stop_reason == "context_overflow" and state.context_error:
+        console.print(state.context_error, markup=False, highlight=False, emoji=False)
     if state.stop_reason == "context_overflow" and any(m.get("images") for m in state.messages):
         count = sum(len(m.get("images") or ()) for m in state.messages)
         console.print(

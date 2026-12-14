@@ -65,6 +65,9 @@ class SessionStore:
     @staticmethod
     def _state(data: dict[str, Any], task: str, session_id: str) -> AgentState:
         names = {item.name for item in fields(AgentState)}
+        if isinstance(data, dict):
+            data = {"context_error": "", "summary_pending_until": 0, "summary_attempted_until": 0,
+                    "summary_missing_usage": 0, "summary_stage": "", **data}
         # Day 3/4 快照缺少本轮起点，原单轮预算从累计第 0 步开始。
         if isinstance(data, dict) and set(data) == names - {"turn_start_step"}:
             data = {**data, "turn_start_step": 0}
@@ -74,13 +77,14 @@ class SessionStore:
 
     @staticmethod
     def _validate_state(state: AgentState, task: str, session_id: str) -> AgentState:
-        for name in ("step", "tokens_in", "tokens_out", "summary_until", "turn_start_step"):
+        for name in ("step", "tokens_in", "tokens_out", "summary_until", "turn_start_step",
+                     "summary_pending_until", "summary_attempted_until", "summary_missing_usage"):
             value = getattr(state, name)
             if type(value) is not int or value < 0:
                 raise ValueError(f"无效的状态字段：{name}。")
         if state.turn_start_step > state.step:
             raise ValueError("本轮起始步数不能超过累计步数。")
-        for name in ("stop_reason", "summary", "summary_error", "session_id"):
+        for name in ("stop_reason", "summary", "summary_error", "context_error", "session_id"):
             if not isinstance(getattr(state, name), str):
                 raise ValueError(f"无效的状态字段：{name}。")
         if type(state.finished) is not bool:
@@ -133,6 +137,16 @@ class SessionStore:
             or bool(state.summary) != bool(state.summary_until)
         ):
             raise ValueError("摘要覆盖范围必须保留最新完整消息组。")
+        if (state.summary_stage not in ("", "pending", "retry_wait", "prepare_error", "stream_error",
+                                         "cancelled", "response_error", "local_overflow", "candidate_overflow")
+                or bool(state.summary_stage) != bool(state.summary_pending_until)
+                or state.summary_attempted_until not in boundaries
+                or state.summary_pending_until not in boundaries
+                or state.summary_pending_until and not (
+                    state.summary_until < state.summary_pending_until <= latest_start
+                    and state.summary_until <= state.summary_attempted_until <= state.summary_pending_until)
+                or not state.summary_pending_until and state.summary_attempted_until not in (0, state.summary_until)):
+            raise ValueError("摘要尝试范围或待处理边界无效。")
         if state.session_id not in ("", session_id):
             raise ValueError("快照的会话 ID 不一致。")
         return replace(state, session_id=session_id)
@@ -1158,7 +1172,10 @@ class SessionStore:
                     "tool_failure_markers": failures,
                     "request": request, "uncheckpointed_request": known_request if request is None else None,
                     "summary_until": state.summary_until, "has_summary": bool(state.summary),
-                    "summary_error": state.summary_error,
+                    "summary_error": state.summary_error, "context_error": state.context_error,
+                    "summary_stage": state.summary_stage, "summary_pending_until": state.summary_pending_until,
+                    "summary_attempted_until": state.summary_attempted_until,
+                    "summary_missing_usage": state.summary_missing_usage,
                     "branch_summary_count": len(header["branch_summaries"]),
                     "branch_summary_error": header.get("branch_summary_result", {}).get("error", ""),
                     "pending": {"step": pending["step"], "tokens_in": pending["tokens_in"], "tokens_out": pending["tokens_out"],

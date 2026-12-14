@@ -23,6 +23,11 @@ class AgentState:
     summary_error: str = ""
     session_id: str = ""
     turn_start_step: int = 0
+    context_error: str = ""
+    summary_pending_until: int = 0
+    summary_attempted_until: int = 0
+    summary_stage: str = ""
+    summary_missing_usage: int = 0
 
     def next_turn(self, prompt: str) -> AgentState:
         """仅在正常完成后追加要求；累计历史与用量保持不变。"""
