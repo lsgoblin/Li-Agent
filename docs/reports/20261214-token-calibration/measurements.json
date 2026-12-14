@@ -1,0 +1,159 @@
+{
+  "model": "DeepSeek-V4.1-Flash",
+  "samples": {
+    "holdout/chinese/cold": {
+      "digest": "016f6293e4f821c089e00657512e210dfd25397660a942505a815b035397fea5",
+      "input": 466,
+      "output": 45,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/chinese/append": {
+      "digest": "d97649f80906ecd191efc2cfc448fc42a40216cfc3f4600ced106c2de7000374",
+      "input": 636,
+      "output": 65,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/chinese/trim": {
+      "digest": "644a1c9af6944937018ed3f745a90ea29cc2e6064fbc7471cf7fb3c2844ffc99",
+      "input": 466,
+      "output": 35,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/chinese/summary": {
+      "digest": "f95e7b9c3952942f8e5090a71737b7f4cae1fc13e157507fb9abf925fb6f3b39",
+      "input": 483,
+      "output": 41,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/code/cold": {
+      "digest": "86b38ac6b86b0c4f8152514a4c5177f09d4a7cc45cdefdb1628f73f943228b30",
+      "input": 507,
+      "output": 40,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/code/append": {
+      "digest": "13658dc70b0ea38d92986b53202f54febe4ae3ab279da68a9b29cfe12b77a507",
+      "input": 718,
+      "output": 27,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/code/trim": {
+      "digest": "a220134d57b197afc3a4d435a64a7a61c787e7e87148b41f233b2731041843ed",
+      "input": 507,
+      "output": 33,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/code/summary": {
+      "digest": "3204bc35d7bec15614a5e2af58442ea34ca5a95dcc09879d1561169549a71804",
+      "input": 524,
+      "output": 31,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/arguments/cold": {
+      "digest": "9369e82a58030aae8a04c17ffcad204526c0c429c2085bbc8e41c01592f40b0a",
+      "input": 514,
+      "output": 30,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/arguments/append": {
+      "digest": "ac428ebd128b1f73860f4b20d373e91fd468e648e17af9d056c9b5e5c9103477",
+      "input": 732,
+      "output": 30,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/arguments/trim": {
+      "digest": "15376e891694dd3f2ba58c6afc8697d663095691b0a7aa24d717cddb50d50b68",
+      "input": 514,
+      "output": 72,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/arguments/summary": {
+      "digest": "2dc3244bb30477c94684f6ec68d3f6f383075496928e6fc89d0509f0e1c2f497",
+      "input": 531,
+      "output": 29,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/escaped/cold": {
+      "digest": "3b4c60cd5639616cfe232b68be074ab385ef7e882507d7385ba8beadadeb6a32",
+      "input": 746,
+      "output": 22,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/escaped/append": {
+      "digest": "7a70479d9cc8c5e9d4f41a87e4bb02d1dfe43997222dd6b338175b3c31d03b00",
+      "input": 1196,
+      "output": 27,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/escaped/trim": {
+      "digest": "66830105be574bd7b4e3599bf10370e13dcb92feff7a4317c473e9a0a2d7c01c",
+      "input": 746,
+      "output": 61,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/escaped/summary": {
+      "digest": "65165871ca1fac1278a72c395fd368d1ef18df05edc84941622ab6a6b6404a54",
+      "input": 763,
+      "output": 36,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/dense/cold": {
+      "digest": "cdd8a72a462b1c1aa17ee2df0c8c58a0c118dce0d3788fe3b7204b01aa2d8f18",
+      "input": 875,
+      "output": 28,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/dense/append": {
+      "digest": "fdc3a2d2b89fdc5ecd4091cbe37216a06d0c02050e264bbb3c04e8ba1663b375",
+      "input": 1454,
+      "output": 75,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/dense/trim": {
+      "digest": "e646132109a2e3ef8454995e0c17d887bb8937ef2eca73e1c16ba55be2fdafb1",
+      "input": 875,
+      "output": 28,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "holdout/dense/summary": {
+      "digest": "077086932f5d6085539a93b91d5f2132e42b681cada295777b788da4fbe52a1f",
+      "input": 892,
+      "output": 34,
+      "finish": "stop",
+      "max_tokens": 128
+    },
+    "pressure/chinese/before": {
+      "digest": "ee35c5a2787cd27d0ffbe90af79e3e524d6ffd9c48ce4ce91bc18c9f5570d021",
+      "input": 13078,
+      "output": 21,
+      "finish": "stop",
+      "max_tokens": 512
+    },
+    "pressure/chinese/after": {
+      "digest": "27068d668f8d923c12723c4e1f203f0f46c4498a67007ef1ff57e9c39d2d1891",
+      "input": 18556,
+      "output": 124,
+      "finish": "stop",
+      "max_tokens": 512
+    }
+  }
+}

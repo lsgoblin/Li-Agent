@@ -202,8 +202,12 @@ class ExtensionRuntime:
 
     async def transform(
         self, messages: list[dict[str, Any]], *, budget: int, tools: list[dict[str, Any]] | None,
+        policy: CompactPolicy | None = None,
     ) -> list[dict[str, Any]]:
         """只变换请求视图副本；非法、越预算或异常时保留上一份有效视图。"""
+        if policy is not None and policy.input_token_budget != budget:
+            raise ValueError("扩展变换与请求的输入预算不一致")
+        policy = policy or CompactPolicy(budget)
         current = messages
         for callback in list(self.transforms):
             try:
@@ -218,7 +222,7 @@ class ExtensionRuntime:
                 if not candidate:
                     raise ValueError("变换结果不能为空")
                 group_messages(candidate)
-                if should_compact(candidate, CompactPolicy(input_token_budget=budget), tools=tools):
+                if should_compact(candidate, policy, tools=tools):
                     raise ValueError("变换结果超过输入预算")
             except Exception as exc:
                 self.diagnostics.append(
@@ -519,9 +523,9 @@ class WorkspaceExtensions:
         for runtime in self._runtimes():
             await runtime.emit(event)
 
-    async def transform(self, messages, *, budget, tools):
+    async def transform(self, messages, *, budget, tools, policy=None):
         for runtime in self._runtimes():
-            messages = await runtime.transform(messages, budget=budget, tools=tools)
+            messages = await runtime.transform(messages, budget=budget, tools=tools, policy=policy)
         return messages
 
 

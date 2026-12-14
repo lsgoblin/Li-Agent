@@ -1,0 +1,126 @@
+{
+  "model": "DeepSeek-V4.1-Flash",
+  "max_tokens": 128,
+  "samples": {
+    "calibration/chinese/cold": {
+      "digest": "86721569c4281c73259ae83e1fda7fa1651fc7dc3d66bec583f4993978ded27d",
+      "input": 466,
+      "output": 65,
+      "finish": "stop"
+    },
+    "calibration/chinese/append": {
+      "digest": "990f2d580fafde70d157f142d5e3f75e50c144a9b5b904afc8664f7aa8374f58",
+      "input": 636,
+      "output": 3,
+      "finish": "stop"
+    },
+    "calibration/chinese/trim": {
+      "digest": "cc29ea7f08b17608405b349a7e35398a96d8292007b7054eb64d83751ce9b049",
+      "input": 466,
+      "output": 53,
+      "finish": "stop"
+    },
+    "calibration/chinese/summary": {
+      "digest": "b598bb8417d6c1ded3b20665fc84a4bf369e08e50893c3b4cd10540b5fe73cd7",
+      "input": 483,
+      "output": 53,
+      "finish": "stop"
+    },
+    "calibration/code/cold": {
+      "digest": "58ce65209ff409d2e20b5bc17df77eb70b5590bcd14426bdd1985cb3a413bc51",
+      "input": 491,
+      "output": 34,
+      "finish": "stop"
+    },
+    "calibration/code/append": {
+      "digest": "71a363f0f30394e16c6972fb1de2fed7777cdbfe9516486f21cbb3f13a732cdb",
+      "input": 686,
+      "output": 29,
+      "finish": "stop"
+    },
+    "calibration/code/trim": {
+      "digest": "4bf7cd59d8e5018f7187aa4cdc46286461585c643026a5aac073d3f9b4111aaa",
+      "input": 491,
+      "output": 30,
+      "finish": "stop"
+    },
+    "calibration/code/summary": {
+      "digest": "09c502130683d21f9671429aa37482d47cea8d4c8379fac518c1b36ee1e2a316",
+      "input": 508,
+      "output": 30,
+      "finish": "stop"
+    },
+    "calibration/arguments/cold": {
+      "digest": "94d367398728d76fe6825f17f9d741c0e7e4c1a66c0008aeffbe5814831c2317",
+      "input": 542,
+      "output": 45,
+      "finish": "stop"
+    },
+    "calibration/arguments/append": {
+      "digest": "92c06bc02dde96c08bf9c2538ac511ab006df199fbd15f2e07bd6a697e3efa5d",
+      "input": 788,
+      "output": 73,
+      "finish": "stop"
+    },
+    "calibration/arguments/trim": {
+      "digest": "5ac4e15797eb2b857e3dbf56a5d9ceb1cd0423c8aae4e3e645d11fdfc95b7c64",
+      "input": 542,
+      "output": 31,
+      "finish": "stop"
+    },
+    "calibration/arguments/summary": {
+      "digest": "0d16365d772ea88927e4759f0b2ba11e2961596f12378aed098f36e67b0c3777",
+      "input": 559,
+      "output": 28,
+      "finish": "stop"
+    },
+    "calibration/escaped/cold": {
+      "digest": "6df7d01f4e2e4d7ab84ededf676fe283afc0d36a9958d9b30b270b3dd9e56b71",
+      "input": 722,
+      "output": 29,
+      "finish": "stop"
+    },
+    "calibration/escaped/append": {
+      "digest": "865369c5cde8499136c7c6f099d02c7e9378a637b5008eda740151a4d26c600a",
+      "input": 1148,
+      "output": 80,
+      "finish": "stop"
+    },
+    "calibration/escaped/trim": {
+      "digest": "d61a3d8acb05766d8cb1ec4cbe232862ebc8d6c002f6cdfd0503603f8b0c88b5",
+      "input": 722,
+      "output": 35,
+      "finish": "stop"
+    },
+    "calibration/escaped/summary": {
+      "digest": "0669b77231560844b9dfcd2887f667830e89db606a209d5534ab2b492dac4944",
+      "input": 739,
+      "output": 41,
+      "finish": "stop"
+    },
+    "calibration/dense/cold": {
+      "digest": "954ec97dc80451ec5b5ac548bdf528087ff6412299b84ce744f826928fef4d60",
+      "input": 875,
+      "output": 3,
+      "finish": "stop"
+    },
+    "calibration/dense/append": {
+      "digest": "21a00c12edfca0d2fa2c0afbbfc5237c82488c60197b3745c55ee53545c1ab5e",
+      "input": 1454,
+      "output": 48,
+      "finish": "stop"
+    },
+    "calibration/dense/trim": {
+      "digest": "01295b80612961d40cf5f85c4acf76743b10820bb0db1175e4754f912c2fa9e5",
+      "input": 875,
+      "output": 36,
+      "finish": "stop"
+    },
+    "calibration/dense/summary": {
+      "digest": "81259fafc4e495d9af94b4e28380d179dc44f9107e38f45394e7bd4e7688861c",
+      "input": 892,
+      "output": 21,
+      "finish": "stop"
+    }
+  }
+}

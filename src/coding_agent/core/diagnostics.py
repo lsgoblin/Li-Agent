@@ -7,7 +7,7 @@ import re
 def check_context_trace(trace):
     counts = {"before", "after", "estimate", "covered_before", "covered_after"}
     optional_counts = {"summary_input", "target"}
-    sources = ("local", "prefix_usage")
+    sources = ("local", "calibrated", "prefix_usage")
     enums = {
         "source": sources, "sent_source": sources, "trigger": ("input_budget", "none"),
         "summary": ("disabled", "not_needed", "no_room", "already_attempted", "prepare_error",

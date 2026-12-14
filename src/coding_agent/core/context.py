@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Any
@@ -29,6 +30,8 @@ class PromptSample:
     message_count: int
     digest: bytes
     prompt_tokens: int
+    model: str = ""
+    endpoint_digest: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -36,6 +39,8 @@ class CompactPolicy:
     # 应用自设的估算输入阈值，不代表模型窗口大小。
     input_token_budget: int = 32_000
     sample: PromptSample | None = None
+    model: str = ""
+    endpoint_digest: bytes = b""
 
     def __post_init__(self) -> None:
         if (
@@ -47,14 +52,28 @@ class CompactPolicy:
     def estimate(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
         return self.estimate_with_source(messages, tools)[0]
 
+    @property
+    def calibrated(self) -> bool:
+        return self.model == "DeepSeek-V4.1-Flash"
+
+    def prefix_estimate(self, messages, tools) -> int | None:
+        sample = self.sample
+        if (not sample or sample.model != self.model or sample.endpoint_digest != self.endpoint_digest
+                or len(messages) < sample.message_count
+                or _prompt_digest(messages[:sample.message_count], tools) != sample.digest):
+            return None
+        suffix = messages[sample.message_count:]
+        # JSON 列表增量计入首个逗号，去掉重复的空请求封装。
+        local = _flash_estimate if self.calibrated else estimate_prompt_tokens
+        extra = local(suffix) - local([]) + 1 if suffix else 0
+        return sample.prompt_tokens + extra
+
     def estimate_with_source(self, messages, tools) -> tuple[int, str]:
-        if self.sample is not None:
-            count = self.sample.message_count
-            if len(messages) >= count and _prompt_digest(messages[:count], tools) == self.sample.digest:
-                suffix = messages[count:]
-                # JSON 列表增量计入首个逗号，去掉重复的空请求封装。
-                extra = estimate_prompt_tokens(suffix) - estimate_prompt_tokens([]) + 1 if suffix else 0
-                return self.sample.prompt_tokens + extra, "prefix_usage"
+        prefix = self.prefix_estimate(messages, tools)
+        if prefix is not None:
+            return prefix, "prefix_usage"
+        if self.calibrated:
+            return _flash_estimate(messages, tools=tools), "calibrated"
         return estimate_prompt_tokens(messages, tools=tools), "local"
 
 
@@ -84,23 +103,53 @@ def estimate_prompt_tokens(
             + image_token_estimate(messages))
 
 
-def prompt_breakdown(messages, tools, prompt_sections, input_estimate, *, summary="", branch_suffix=""):
+# 仅用于已测型号。保留短串、数字、标点和未知字符的字节成本，
+# 避免把字母数字交替的高密度文本也按普通单词折算。
+_FLASH_RUN = re.compile(r'[a-z]{3,}|[A-Z]{3,}|[一-鿿]+|\\(?:u00[01][0-9a-f]|["\\bfnrt])')
+
+
+def _flash_estimate(messages, *, tools=None) -> int:
+    return (_flash_size(_prompt_bytes(messages, tools)) + 16 * len(messages) + 64
+            + image_token_estimate(messages))
+
+
+def _flash_size(encoded: bytes) -> int:
+    size = len(encoded)
+    text = encoded.decode("utf-8")
+    for match in _FLASH_RUN.finditer(text):
+        first = text[match.start()]
+        length = match.end() - match.start()
+        if first == "\\":
+            # 只去掉外层传输转义，内层工具参数仍保留自身的 JSON 编码。
+            size -= length - 1
+        elif first.isascii():
+            size -= length * 2 // 5
+        else:
+            size -= length * 3 // 2
+    return size
+
+
+def prompt_breakdown(messages, tools, prompt_sections, input_estimate, *, summary="", branch_suffix="", calibrated=False):
     """按实际发送视图计算各类占比，分配同一个输入估算值。"""
+    def size_of(value):
+        encoded = _json_bytes(value)
+        return _flash_size(encoded) if calibrated else len(encoded)
+
     counts = dict.fromkeys(PROMPT_CATEGORIES, 0)
-    counts["tools"] = len(_json_bytes(tools or [])) - 2
+    counts["tools"] = size_of(tools or []) - 2
     counts["images"] = image_token_estimate(messages)
-    counts["overhead"] = estimate_prompt_tokens([]) + max(0, len(messages) - 1)
+    counts["overhead"] = (_flash_estimate if calibrated else estimate_prompt_tokens)([]) + max(0, len(messages) - 1)
     system_prompt = "\n\n".join(text for _, text in prompt_sections)
     first_user = True
     summary_text = SUMMARY_INTRO + summary if summary else None
     for index, message in enumerate(strip_image_payloads(messages)):
         role = message.get("role")
         content = message.get("content")
-        size = len(_json_bytes(message)) + 16
+        size = size_of(message) + 16
         if index == 0 and role == "system" and content == system_prompt:
             for position, (category, section) in enumerate(prompt_sections):
-                counts[category] += len(_json_bytes(section if position == 0 else "\n\n" + section)) - 2
-            counts["overhead"] += size - (len(_json_bytes(content)) - 2)
+                counts[category] += size_of(section if position == 0 else "\n\n" + section) - 2
+            counts["overhead"] += size - (size_of(content) - 2)
             continue
         if role == "system":
             counts["system"] += size
@@ -108,7 +157,7 @@ def prompt_breakdown(messages, tools, prompt_sections, input_estimate, *, summar
         if role == "user" and first_user:
             first_user = False
             if branch_suffix and isinstance(content, str) and content.endswith(branch_suffix):
-                branch_size = len(_json_bytes(branch_suffix)) - 2
+                branch_size = size_of(branch_suffix) - 2
                 counts["summaries"] += branch_size
                 size -= branch_size
         elif role == "user" and summary_text is not None and content == summary_text:
@@ -119,7 +168,7 @@ def prompt_breakdown(messages, tools, prompt_sections, input_estimate, *, summar
             counts["tool_traffic"] += size
             continue
         if "tool_calls" in message:
-            call_bytes = len(_json_bytes({"tool_calls": message["tool_calls"]})) - 1
+            call_bytes = size_of({"tool_calls": message["tool_calls"]}) - 1
             counts["tool_traffic"] += call_bytes
             size -= call_bytes
         counts["conversation"] += size
@@ -268,22 +317,28 @@ def compact(
         if group[0]["role"] != "system"
     ))
 
-    remaining = list(messages)
+    estimate, source = policy.estimate_with_source(messages, tools)
+    if estimate <= policy.input_token_budget:
+        return list(messages)
 
-    # ponytail: 逐组重估，最坏 O(n²)；长会话再改为可加的组预算。
-    for index in range(len(groups)):
-        if not should_compact(remaining, policy, tools=tools):
-            return remaining
+    # 本地估算可按完整组扣减，每移除一组还减少一个组间逗号。
+    # 原始历史中可能重新出现上次裁剪掉的消息，因此每个候选都要重新核对前缀。
+    local = replace(policy, sample=None)
+    total = local.estimate(messages, tools) if source == "prefix_usage" else estimate
+    empty = local.estimate([], None)
+    for index, group in enumerate(groups):
         if index in protected:
             continue
-
         groups[index] = []
-        remaining = [
-            message
-            for group in groups
-            for message in group
-        ]
+        total -= local.estimate(group, None) - empty + 1
+        if total > policy.input_token_budget and policy.sample is None:
+            continue
+        remaining = [m for g in groups for m in g]
+        prefix = policy.prefix_estimate(remaining, tools)
+        if (total if prefix is None else prefix) <= policy.input_token_budget:
+            return remaining
 
+    remaining = [m for g in groups for m in g]
     if should_compact(remaining, policy, tools=tools):
         count = image_count(remaining)
         if count:
@@ -400,7 +455,7 @@ class SummaryContext:
     """生成发送视图，缓存摘要，保留原始历史。"""
 
     def __init__(self, policy: CompactPolicy, stream: StreamFn, *, enabled: bool = True) -> None:
-        self.policy = policy
+        self.policy = replace(policy, sample=None)
         self.main_policy = policy
         self.stream = stream
         self.enabled = enabled
@@ -417,7 +472,8 @@ class SummaryContext:
         """替换本次执行的最近主请求样本，缺失用量时丢弃旧样本。"""
         sample = None
         if type(prompt_tokens) is int and prompt_tokens > 0:
-            sample = PromptSample(len(messages), _prompt_digest(messages, tools), prompt_tokens)
+            sample = PromptSample(len(messages), _prompt_digest(messages, tools), prompt_tokens,
+                                  self.policy.model, self.policy.endpoint_digest)
         self.main_policy = replace(self.policy, sample=sample)
 
     @staticmethod
@@ -481,7 +537,7 @@ class SummaryContext:
         if not self.enabled:
             return finish(fallback)
         reserve = min(4000, self.policy.input_token_budget // 4)
-        reduced = CompactPolicy(input_token_budget=self.policy.input_token_budget - reserve)
+        reduced = replace(self.policy, input_token_budget=self.policy.input_token_budget - reserve, sample=None)
         try:
             kept = compact(raw, reduced, tools=tools)
         except OverflowError:

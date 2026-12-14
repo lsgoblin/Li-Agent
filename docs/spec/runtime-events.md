@@ -108,7 +108,7 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 主请求事件和 JSONL 的 `request_info.context_trace` 为可选诊断字段。旧日志缺失时显示未知。仅在形成主请求时记录，主请求组装前的溢出和取消依赖停止原因及已有指标。诊断字段不进入模型输入。
 
 - `before/after` 是本次裁剪前后、扩展变换前的消息数，含系统提示及已插入的摘要。最终消息数用 `message_count`。`kept/removed` 是原始历史组的闭区间列表，从 1 起算，工具调用和配对结果算一组。移除包括已被历史摘要覆盖的原文。系统提示与合成摘要不占历史组号。
-- `trigger` 为 none 或 input_budget。`estimate/source` 记录裁剪前估算及来源，`input_estimate` 与 `sent_source` 对应发送视图。local 为本地估算，prefix_usage 为前缀实测加增量估算。`recovered` 表示使用恢复缩减视图。
+- `trigger` 为 none 或 input_budget。`estimate/source` 记录裁剪前估算及来源，`input_estimate` 与 `sent_source` 对应发送视图。local 为通用字节估算，calibrated 为按型号校准的本地估算，prefix_usage 为前缀实测加当前模型的增量估算。模型与端点绑定仅在执行内存中使用，日志不另存端点。`recovered` 表示使用恢复缩减视图。
 - `covered_before/covered_after/target` 按原始消息计数，与 summary_until 同口径。`summary_input` 为摘要输入估算，无估算或目标时相应字段为 null。`summary` 区分 disabled、not_needed、no_room、already_attempted、prepare_error、local_overflow、stream_error、response_error、candidate_overflow 和 applied。
 - 按日志顺序关联主请求和对应的 request_metrics。独立指标以 after_step 标明当时已保存的步数。每次重试独立展示，回放不向快照累加用量。审批后工具结果只认 approval_result 日志。检查种类与退出码来自已配对的 Bash 调用和结果，诊断不另存命令、输出、摘要正文或图像。
 

@@ -113,9 +113,9 @@
 - 发现日期：2026-11-23
 - 状态：已知限制
 
-**现象**：`estimate_prompt_tokens` 返回 UTF-8 字节数加封装余量，不是 token 数；中文密集内容约为 2 字节/token。生产配置 `AGENT_CONTEXT_TOKEN_BUDGET=1000000`、`AGENT_MAX_OUTPUT_TOKENS=393216`、`AGENT_CONTEXT_SAFETY_MARGIN=4000`，对应 `input_budget=602784` 字节。
+**现象**：`estimate_prompt_tokens` 返回 UTF-8 字节数加封装余量，不是 token 数；中文密集内容约为 2 字节/token。首次记录时的配置 `AGENT_CONTEXT_TOKEN_BUDGET=1000000`、`AGENT_MAX_OUTPUT_TOKENS=393216`、`AGENT_CONTEXT_SAFETY_MARGIN=4000`，对应 `input_budget=602784` 字节。
 
-**证据**：`docs/reports/20261123-context-exhaustion.md` 第 3 节；`docs/spec/context.md` 的预算说明。
+**证据**：`docs/reports/20261123-context-exhaustion.md` 第 3 节及[独立样本对照](../reports/20261214-token-calibration/README.md)。前缀变化后仍有估算误差，其他模型和真实图片计量未覆盖。
 
 **位置**：`src/coding_agent/core/context.py`（`estimate_prompt_tokens`）；`src/coding_agent/config.py`（预算计算）。
 

@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from coding_agent import app
-from coding_agent.core.context import estimate_prompt_tokens, group_messages
+from coding_agent.core.context import group_messages
 from coding_agent.core.session import SessionStore
 
 
@@ -21,7 +21,9 @@ def context_config(api_config, tmp_path, monkeypatch):
 
 
 async def test_live_app_uses_reported_usage_before_compacting(context_config, tmp_path, monkeypatch):
-    (tmp_path / "note.txt").write_text("x" * 15000, encoding="utf-8")
+    policy = app._context_policy(context_config)
+    # 校准后连续字母的本地估值较低，保留两组整体超预算的测试条件。
+    (tmp_path / "note.txt").write_text("x" * (20_000 if policy.calibrated else 15_000), encoding="utf-8")
     config = replace(context_config, no_progress_limit=10, context_token_budget=32_000)
     requests = []
     summaries = []
@@ -65,8 +67,8 @@ async def test_live_app_uses_reported_usage_before_compacting(context_config, tm
     sent, schemas = requests[2]
     assert previous_tools == schemas and sent[:len(previous)] == previous
     assert sent[0]["role"] == "system" and sent[1:] == state.messages[:-2]
-    rough = estimate_prompt_tokens(sent, tools=schemas)
-    expected = main_prompt_tokens[1] + rough - estimate_prompt_tokens(previous, tools=schemas)
+    rough = policy.estimate(sent, schemas)
+    expected = main_prompt_tokens[1] + rough - policy.estimate(previous, schemas)
     store = SessionStore(config.session_dir)
     request = store.diagnostics(state.session_id)["request"]
     assert request["input_estimate"] == expected <= config.input_token_budget < rough
@@ -76,7 +78,7 @@ async def test_live_app_uses_reported_usage_before_compacting(context_config, tm
 
 
 async def test_live_app_preserves_a_large_tool_result_and_stops(context_config, tmp_path):
-    (tmp_path / "large.txt").write_text("x" * 8000, encoding="utf-8")
+    (tmp_path / "large.txt").write_text("a1" * 4000, encoding="utf-8")
     task = "Call read exactly once for large.txt. After its result, reply with exactly READ-RECORDED."
     config = replace(context_config, context_token_budget=16_000)
     async with asyncio.timeout(120):
@@ -86,7 +88,7 @@ async def test_live_app_preserves_a_large_tool_result_and_stops(context_config, 
     assert state.step == 1
     assert [message["role"] for message in state.messages] == ["user", "assistant", "tool"]
     assert len(group_messages(state.messages)) == 2
-    assert "x" * 100 in state.messages[-1]["content"]
+    assert "a1" * 50 in state.messages[-1]["content"]
     assert state.tokens_in > 0
     assert 0 < state.tokens_out <= config.max_output_tokens
     async with asyncio.timeout(120):

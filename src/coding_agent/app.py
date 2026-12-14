@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 from functools import partial
+from hashlib import sha256
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -79,6 +80,11 @@ def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions
     return _TurnTools(tools, extensions, diagnostics)
 
 
+def _context_policy(config: Config) -> CompactPolicy:
+    return CompactPolicy(config.input_token_budget, model=config.model,
+                         endpoint_digest=sha256(config.base_url.encode()).digest())
+
+
 def _configured_stream(config: Config):
     level = config.reasoning_effort
     effort = {"reasoning_effort": level} if level is not None else {}
@@ -102,7 +108,7 @@ async def _execute(
     stream = partial(measured_stream, raw_stream, store=store, session_id=initial.session_id, config=config, purpose="summary")
 
     context = SummaryContext(
-        CompactPolicy(input_token_budget=config.input_token_budget),
+        _context_policy(config),
         stream,
         enabled=config.use_summary,
     )
@@ -116,6 +122,7 @@ async def _execute(
     branch_suffix = branch_summary_suffix(context.branch_summaries)
     request_details: dict = {}
     request_usage = None
+    pending_sample = None
 
     async def prepare_messages(messages, schemas):
         nonlocal rule_files, prompt_sections, request_details
@@ -141,8 +148,11 @@ async def _execute(
                 [recovered_results.get(i, message) for i, message in enumerate(messages)], schemas,
             )
         # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
-        view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas)
+        view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas,
+                                          policy=context.main_policy)
         input_estimate, estimate_source = context.main_policy.estimate_with_source(view, schemas)
+        if input_estimate > config.input_token_budget:
+            raise OverflowError("扩展变换后的发送视图超出输入预算。")
         request_details = {
             "model": redact(config.model, (config.api_key,)), "message_count": len(view),
             "context_trace": {**context.trace, "sent_source": estimate_source, "recovered": bool(recovered_results)},
@@ -151,7 +161,8 @@ async def _execute(
             "budget_sources": {field: redact(source, (config.api_key,))
                                for field, source in config.budget_sources.items()},
             "context_breakdown": prompt_breakdown(view, schemas, prompt_sections, input_estimate,
-                                                  summary=context.summary, branch_suffix=branch_suffix),
+                                                  summary=context.summary, branch_suffix=branch_suffix,
+                                                  calibrated=context.main_policy.calibrated),
         }
         if config.output_token_reserve is not None:
             request_details["output_token_reserve"] = config.output_token_reserve
@@ -160,6 +171,11 @@ async def _execute(
     started = monotonic()
 
     async def observe(event: RunEvent):
+        nonlocal pending_sample
+        # 核心循环确认响应与工具调用有效后才发出 message_end。
+        if event.kind == "message_end" and pending_sample is not None:
+            context.observe_request(*pending_sample)
+            pending_sample = None
         if event.kind == "run_start":
             event = replace(event, data={**event.data, "model": redact(config.model, (config.api_key,))})
         if event.kind == "turn_start":
@@ -196,8 +212,9 @@ async def _execute(
     request_step = initial.step + 1
 
     async def task_stream(messages, schemas):
-        nonlocal request_usage
-        request_usage = None
+        nonlocal request_usage, pending_sample
+        request_usage = pending_sample = None
+        context.main_policy = context.policy
         await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
         response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")
@@ -218,7 +235,7 @@ async def _execute(
             await response.aclose()
         if usage_events != 1 or finish_reason not in ("stop", "tool_calls"):
             prompt_tokens = None
-        context.observe_request(messages, schemas, prompt_tokens)
+        pending_sample = (messages, schemas, prompt_tokens)
 
     options = {"has_steering": has_steering} if has_steering is not None else {}
     try:
@@ -394,7 +411,7 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
         fixed.append({"role": "user", "content": with_files})
         branches = (await _disk(branch_info))["summaries"] if (workspace_files or template) and branch_info is not None else ()
         view = request_view(fixed, system_prompt=system, branch_summaries=branches)
-        if should_compact(view, CompactPolicy(config.input_token_budget), tools=tools.schemas()):
+        if should_compact(view, _context_policy(config), tools=tools.schemas()):
             if workspace_files:
                 raise FileReferenceError("含文件引用的输入超过上下文预算；原始输入未提交，请减少引用内容。")
             if template:
@@ -534,7 +551,7 @@ async def compact_session(
         else:
             extension_runtime.add_tools(tools)
         context = SummaryContext(
-            CompactPolicy(input_token_budget=config.input_token_budget),
+            _context_policy(config),
             partial(measured_stream, _configured_stream(config), store=store, session_id=session_id,
                     config=config, purpose="summary"),
         )
@@ -585,7 +602,7 @@ async def summarize_branch(
         try:
             if leaving is None:
                 source = await _disk(store.branch_source, session_id)
-            policy = CompactPolicy(input_token_budget=config.input_token_budget)
+            policy = _context_policy(config)
             if not source:
                 item.update(error="no_new_history", usage_known=True)
             else:
