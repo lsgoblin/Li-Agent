@@ -45,14 +45,17 @@ class CompactPolicy:
             raise ValueError("input_token_budget 必须是正整数。")
 
     def estimate(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> int:
+        return self.estimate_with_source(messages, tools)[0]
+
+    def estimate_with_source(self, messages, tools) -> tuple[int, str]:
         if self.sample is not None:
             count = self.sample.message_count
             if len(messages) >= count and _prompt_digest(messages[:count], tools) == self.sample.digest:
                 suffix = messages[count:]
                 # JSON 列表增量计入首个逗号，去掉重复的空请求封装。
                 extra = estimate_prompt_tokens(suffix) - estimate_prompt_tokens([]) + 1 if suffix else 0
-                return self.sample.prompt_tokens + extra
-        return estimate_prompt_tokens(messages, tools=tools)
+                return self.sample.prompt_tokens + extra, "prefix_usage"
+        return estimate_prompt_tokens(messages, tools=tools), "local"
 
 
 def _json_bytes(value) -> bytes:
@@ -306,6 +309,7 @@ async def summarize(
     *,
     stream: StreamFn,
     focus: str = "",
+    on_estimate: Callable[[int], None] | None = None,
     on_usage: Callable[[Usage], None] | None = None,
 ) -> SummaryResult:
     """生成事实摘要，返回用量；无效摘要不返回可用正文。"""
@@ -345,7 +349,10 @@ async def summarize(
     ]
     if focus:
         request[0]["content"] += "\n用户指定的保留重点：\n" + focus
-    if should_compact(request, policy):
+    estimate = policy.estimate(request, None)
+    if on_estimate is not None:
+        on_estimate(estimate)
+    if estimate > policy.input_token_budget:
         raise OverflowError("摘要请求超过输入预算。")
 
     text: list[str] = []
@@ -404,6 +411,7 @@ class SummaryContext:
         self.error = ""
         self.usage = Usage()
         self._attempted_until = 0
+        self.trace: dict[str, Any] = {}
 
     def observe_request(self, messages, tools, prompt_tokens: int | None) -> None:
         """替换本次执行的最近主请求样本，缺失用量时丢弃旧样本。"""
@@ -426,7 +434,7 @@ class SummaryContext:
     async def __call__(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        group_messages(messages)
+        groups = group_messages(messages)
         first_user = next(
             (i for i, message in enumerate(messages) if message["role"] == "user"), None,
         )
@@ -440,54 +448,91 @@ class SummaryContext:
         ]
         raw = self._request(originals)
         base = self._insert(raw, self.summary)
-        if not self.enabled:
-            return compact(base, self.main_policy, tools=tools)
-        if not should_compact(base, self.main_policy, tools=tools):
-            return base
+        estimate, source = self.main_policy.estimate_with_source(base, tools)
+        over = estimate > self.main_policy.input_token_budget
+        self.trace = {
+            "before": len(base), "estimate": estimate, "source": source,
+            "trigger": "input_budget" if over else "none", "covered_before": self.summary_until,
+            "summary": "disabled" if not self.enabled else "not_needed",
+            "summary_input": None, "target": None,
+        }
 
+        def original_ids(view):
+            # request_view 可能复制初始任务或去掉内部标记，按位置映射回原历史。
+            sent = {id(m) for m in view}
+            return {id(m) for m, wire in zip(originals, raw[-len(originals):]) if id(wire) in sent}
+
+        def finish(view):
+            # 原历史组从 1 起算。系统提示与合成摘要不占用组号。
+            kept = original_ids(view)
+            ranges = {"kept": [], "removed": []}
+            for number, group in enumerate(groups, 1):
+                spans = ranges["kept" if id(group[0]) in kept else "removed"]
+                if spans and spans[-1][1] == number - 1:
+                    spans[-1][1] = number
+                else:
+                    spans.append([number, number])
+            self.trace.update(ranges, after=len(view), covered_after=self.summary_until)
+            return view
+
+        if not over:
+            return finish(base)
         fallback = compact(base, self.main_policy, tools=tools)
+        if not self.enabled:
+            return finish(fallback)
         reserve = min(4000, self.policy.input_token_budget // 4)
         reduced = CompactPolicy(input_token_budget=self.policy.input_token_budget - reserve)
         try:
             kept = compact(raw, reduced, tools=tools)
         except OverflowError:
+            self.trace["summary"] = "no_room"
             self.error = "summary_no_room"
-            return fallback
+            return finish(fallback)
 
-        kept_ids = {id(message) for message in kept}
-        # _request 可能复制初始任务或去掉内部审批标记，按位置映射回原历史。
-        kept_ids = {id(original) for original, view in zip(originals, raw[-len(originals):]) if id(view) in kept_ids}
+        kept_ids = original_ids(kept)
         removed = [
             (i, message) for i, message in enumerate(messages)
             if id(message) not in kept_ids and i != first_user and message["role"] != "system"
         ]
         target = max((i + 1 for i, _ in removed), default=self.summary_until)
+        self.trace["target"] = target
         if target <= self._attempted_until:
-            return fallback
+            self.trace["summary"] = "already_attempted"
+            return finish(fallback)
         self._attempted_until = target
         source = self._insert([messages[first_user]], self.summary)
         source.extend(message for i, message in removed if i >= self.summary_until)
+
+        def record_estimate(value):
+            self.trace["summary_input"] = value
+
         try:
-            result = await summarize(source, self.policy, stream=self.stream)
+            result = await summarize(source, self.policy, stream=self.stream, on_estimate=record_estimate)
         except Exception as exc:
+            size = self.trace["summary_input"]
+            self.trace["summary"] = ("prepare_error" if size is None else
+                                     "local_overflow" if size > self.policy.input_token_budget else "stream_error")
             self.error = f"summary_error:{type(exc).__name__}"
-            return fallback
+            return finish(fallback)
 
         if result.usage is not None:
             self.usage.prompt_tokens += result.usage.prompt_tokens
             self.usage.completion_tokens += result.usage.completion_tokens
         if result.error:
+            self.trace["summary"] = "response_error"
             self.error = result.error
-            return fallback
+            return finish(fallback)
         candidate = self._insert(kept, result.text)
         if should_compact(candidate, self.policy, tools=tools):
+            self.trace["summary"] = "candidate_overflow"
             self.error = "summary_too_large"
-            return fallback
+            return finish(fallback)
         self.summary = result.text
         self.summary_until = target
         self.error = ""
         self.main_policy = self.policy
-        return candidate
+        self.trace["summary"] = "applied"
+        return finish(candidate)
 
     async def manual(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, focus: str = "",

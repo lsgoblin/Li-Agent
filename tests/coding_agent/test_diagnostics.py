@@ -238,6 +238,10 @@ async def test_main_budget_records_prefix_usage_and_reverts_after_missing_usage(
     assert [item["input_estimate"] for item in records] == [
         estimates[0], 500 + estimates[1] - estimates[0], estimates[2], estimates[3],
     ]
+    timeline = store.diagnostics(state.session_id)["timeline"]
+    assert [r["context_trace"]["sent_source"] for r in timeline] == ["local", "prefix_usage", "local", "local"]
+    assert timeline[0]["usage"]["cache_read_tokens"] == 300
+    assert timeline[1]["usage"] is None
     assert [item["model"] for item in records] == ["first"] * 3 + ["second"]
 
 
@@ -260,3 +264,87 @@ async def test_live_diagnostics_match_real_model_and_saved_context(api_config, t
         assert result.exit_code == 0 and config.model in result.output
         assert "HEMLOCK-612" not in result.output
         assert store.load(state.session_id) == before
+
+
+async def test_redacted_replay_links_trim_check_and_unverified_edit(tmp_path, capsys):
+    from coding_agent.core.context import CompactPolicy, SummaryContext
+
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.new_session("task", workspace=tmp_path)
+    state = store.load(sid)
+    for name, args, content in (
+        ("bash", '{"command":"uv run pytest hidden_payload.py"}', "工具执行失败：exit_code=1\n" + "hidden_payload" * 3000),
+        ("write", "{}", "已创建 hidden_payload.py"),
+    ):
+        state.messages.extend([
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "reused", "type": "function", "function": {"name": name, "arguments": args}}]},
+            {"role": "tool", "tool_call_id": "reused", "content": content},
+        ])
+    state.step = 2
+    store.append_step(sid, state)
+    manager = SummaryContext(CompactPolicy(12000), None)
+    view = await manager(state.messages, [])
+    trace = {**manager.trace, "sent_source": "local", "recovered": False}
+    assert trace["before"] == 5 and trace["after"] == len(view) == 3
+    assert trace["kept"] == [[1, 1], [3, 3]] and trace["removed"] == [[2, 2]]
+    assert trace["summary"] == "local_overflow" and trace["summary_input"] > 12000
+    item = {**request(), "step": 3, "message_count": 3, "input_budget": 12000, "context_trace": trace}
+    for invalid in ({"text": "hidden_payload"}, {"summary": "hidden_payload"}, {"kept": [[True, 3]]}):
+        with pytest.raises(ValueError):
+            store.record_request(sid, {**item, "context_trace": {**trace, **invalid}})
+    store.record_request(sid, item)
+    store.record_metrics(sid, {"purpose": "main", "usage": None, "elapsed": 1, "model": "m", "outcome": "length"})
+    state.step = 3
+    state.stop_reason = "model_length"
+    manager.flush(state)
+    store.append_step(sid, state)
+    path = store.export(sid, tmp_path / "redacted.jsonl", secrets=("hidden_payload",))
+    assert "hidden_payload" not in path.read_text()
+    imported = store.import_session(path)
+    info = store.diagnostics(imported)
+    assert store.diagnostics(imported)["timeline"] == info["timeline"]
+    assert len(info["timeline"]) == 1 and info["timeline"][0]["context_trace"] == trace
+    assert info["tool_evidence"]["last_check"] == {"node": 3, "kind": "pytest", "exit_code": 1, "approved": False}
+    render_diagnostics(info)
+    output = capsys.readouterr().out
+    for expected in ("local_overflow", "node=5", "pytest", "exit_code=1", "model_length", "unknown"):
+        assert expected in output
+    assert "hidden_payload" not in output
+
+
+def test_summary_and_main_measurements_stay_separate_on_replay(tmp_path):
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.new_session("task", workspace=tmp_path)
+    metric = {"purpose": "summary", "usage": None, "elapsed": 1, "model": "m", "outcome": "http_400"}
+    store.record_metrics(sid, metric)
+    store.record_request(sid, request())
+    store.record_metrics(sid, {**metric, "purpose": "main", "outcome": "stop",
+                               "usage": {"prompt_tokens": 10, "completion_tokens": 1,
+                                         "cache_read_tokens": 0, "cache_write_tokens": None}})
+    info = store.diagnostics(sid)
+    assert [(r["purpose"], r["outcome"]) for r in info["timeline"]] == [("summary", "http_400"), ("main", "stop")]
+    assert info["tokens_in"] == 0
+    assert "10/1/0/unknown" in "\n".join(render._diagnostic_history(info))
+
+
+@pytest.mark.parametrize("command", ["echo pytest", "pytest --help", "pytest || true", "pytest; echo done",
+                                     "pytest --collect-only", "cat file | pytest", "python -c 'print(1)'"])
+def test_non_check_or_ambiguous_command_is_unknown(command):
+    import json
+    from coding_agent.core.diagnostics import check_kind
+
+    assert check_kind(json.dumps({"command": command})) is None
+
+
+def test_recent_fallback_does_not_hide_original_summary_failure():
+    trace = {"trigger": "input_budget", "source": "local", "estimate": 123, "sent_source": "local",
+             "before": 4, "after": 3, "recovered": False, "kept": [[1, 1], [3, 3]], "removed": [[2, 2]],
+             "summary_input": 90, "target": 2, "covered_before": 0, "covered_after": 0}
+    rows = [{"purpose": "summary", "after_step": 1, "outcome": "http_400"}]
+    for step in range(2, 12):
+        rows.append({"purpose": "main", "step": step, "message_count": 3, "input_estimate": 88,
+                     "context_trace": {**trace, "summary": "stream_error" if step == 2 else "already_attempted"}})
+    output = "\n".join(render._diagnostic_history({"timeline": rows}))
+    assert "http_400" in output and "stream_error" in output and "already_attempted" in output
+    assert "step=5 " not in output

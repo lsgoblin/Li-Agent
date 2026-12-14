@@ -100,6 +100,8 @@ async def test_auto_summary_uses_its_own_budget_after_calibrated_overflow():
     manager.observe_request(messages[:2], [], policy.input_token_budget - delta + 1)
     assert await manager(messages, []) == [messages[0], messages[-1]]
     assert len(summary_attempts) == 1 and manager.error == "invalid_response"
+    assert manager.trace["summary"] == "response_error"
+    assert manager.trace["source"] == "prefix_usage"
 
 
 async def test_fixed_content_overflow_stops_before_any_summary_request():
@@ -168,6 +170,7 @@ async def test_live_summary_cache_and_incremental_source(api_config):
     async with asyncio.timeout(120):
         first = await manager(messages, [])
         assert manager.summary and manager.summary_until == 2
+        assert manager.trace["summary"] == "applied" and manager.trace["covered_after"] == 2
         assert "E_EMPTY_713" in manager.summary
         assert await manager(messages, []) == first
         assert len(archives) == 1

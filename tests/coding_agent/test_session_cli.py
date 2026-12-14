@@ -288,6 +288,10 @@ def test_live_cli_run_pause_resume_and_show(api_config, tmp_path, monkeypatch):
     assert resumed.exit_code == 0, resumed.output
     state = store.load(sid)
     assert state.finished and state.step > 1
+    info = store.diagnostics(sid)
+    assert len(info["timeline"]) == len(info["request_metrics"])
+    assert sum(row["usage"]["prompt_tokens"] for row in info["timeline"] if row.get("usage")) == state.tokens_in
+    assert sum(row["usage"]["completion_tokens"] for row in info["timeline"] if row.get("usage")) == state.tokens_out
     assert "version=2" in resumed.output
     assert sum(call["function"]["name"] == "edit" for message in state.messages
                for call in message.get("tool_calls", [])) == 1

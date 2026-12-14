@@ -66,6 +66,11 @@ async def test_explicit_approval_executes_one_bound_command_and_keeps_budget(tmp
     assert store.load(child).finished
     imported = store.import_session(store.export(sid, tmp_path / "approved.jsonl"))
     assert store.load(imported).finished
+    evidence = store.diagnostics(imported)["tool_evidence"]
+    assert evidence["proposed"] == 2
+    assert evidence["approval_required"] == evidence["approved_results"] == 1
+    assert evidence["last_bash"]["approved"] and evidence["last_bash"]["exit_code"] == 0
+    assert evidence["last_check"] is None
 
 
 @pytest.mark.parametrize("choice", ["reject", "cancel"])

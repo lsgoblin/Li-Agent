@@ -105,6 +105,13 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 
 应用在主请求的 `turn_start.data.request` 附加步数、模型、输入估算、预算和分类等请求诊断，在 `message_end` 与 `turn_end` 附加 `request_usage`。后者为接口用量字段或 `null`。全屏侧栏按请求更新两份数据，摘要请求的用量独立。核心循环直接调用时不附加这些应用字段。
 
+主请求事件和 JSONL 的 `request_info.context_trace` 为可选诊断字段。旧日志缺失时显示未知。仅在形成主请求时记录，主请求组装前的溢出和取消依赖停止原因及已有指标。诊断字段不进入模型输入。
+
+- `before/after` 是本次裁剪前后、扩展变换前的消息数，含系统提示及已插入的摘要。最终消息数用 `message_count`。`kept/removed` 是原始历史组的闭区间列表，从 1 起算，工具调用和配对结果算一组。移除包括已被历史摘要覆盖的原文。系统提示与合成摘要不占历史组号。
+- `trigger` 为 none 或 input_budget。`estimate/source` 记录裁剪前估算及来源，`input_estimate` 与 `sent_source` 对应发送视图。local 为本地估算，prefix_usage 为前缀实测加增量估算。`recovered` 表示使用恢复缩减视图。
+- `covered_before/covered_after/target` 按原始消息计数，与 summary_until 同口径。`summary_input` 为摘要输入估算，无估算或目标时相应字段为 null。`summary` 区分 disabled、not_needed、no_room、already_attempted、prepare_error、local_overflow、stream_error、response_error、candidate_overflow 和 applied。
+- 按日志顺序关联主请求和对应的 request_metrics。独立指标以 after_step 标明当时已保存的步数。每次重试独立展示，回放不向快照累加用量。审批后工具结果只认 approval_result 日志。检查种类与退出码来自已配对的 Bash 调用和结果，诊断不另存命令、输出、摘要正文或图像。
+
 `request.budget_sources` 与 JSONL `request_info.budget_sources` 记录 `context_token_budget`、`max_output_tokens` 和 `context_safety_margin` 的生效来源。每项是脱敏的来源标签，旧记录可以缺少此字段。请求省略 `max_tokens` 时记录 `max_output_tokens: null`，会话预算另存 `output_token_reserve` 及其来源。模型返回 `length` 时保存请求诊断和完整进度，部分正文和工具调用不会进入消息历史。接续以同一份完整历史发出新请求，实际请求步数继续累计。
 
 成功的 `edit` 在 `tool_end.result.meta.edit_diff` 携带本次写入差异，字段见[工具契约](tools.md#write--edit)。变更行和上下文均可能包含工作区代码，随运行事件按既有规则输出和脱敏。

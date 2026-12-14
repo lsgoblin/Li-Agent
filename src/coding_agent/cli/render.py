@@ -195,6 +195,69 @@ def render_model_length(state: AgentState, config: Config, *, temporary: bool = 
                              markup=False, highlight=False, emoji=False, soft_wrap=True)
 
 
+def _diagnostic_history(info):
+    evidence = info.get("tool_evidence")
+    if evidence:
+        yield (f"工具提议={evidence['proposed']} 需审批={evidence['approval_required']} "
+               f"审批后结果={evidence['approved_results']}")
+        for label, key in (("最近 Bash 退出", "last_bash"), ("最近识别的检查", "last_check")):
+            item = evidence[key]
+            if item:
+                yield (f"{label} {item.get('kind', 'bash')} node={item['node']} "
+                       f"exit_code={item['exit_code']} approved={item['approved']}")
+            else:
+                yield f"{label} unknown"
+        check = evidence["last_check"]
+        change = evidence["last_change"]
+        if change and (not check or change > check["node"]):
+            yield f"待核验：写入或编辑 node={change} 后未识别到检查。"
+        if check and check["exit_code"] != 0:
+            yield "待核验：最近识别的检查返回非零退出码。"
+        yield "退出码仅对应该命令，其他验收项完成情况未知。"
+
+    timeline = info.get("timeline", [])
+    recent = set(range(max(0, len(timeline) - 5), len(timeline)))
+    # 同一覆盖范围的后续回退不能遮住首次摘要失败。
+    need_trim = True
+    for i in reversed(range(len(timeline))):
+        trace = timeline[i].get("context_trace")
+        if not trace or trace["trigger"] != "input_budget":
+            continue
+        if need_trim:
+            recent.add(i)
+            need_trim = False
+        if trace["summary"] not in ("disabled", "already_attempted", "no_room"):
+            recent.add(i)
+            if i and timeline[i - 1]["purpose"] == "summary" and trace["summary"] in (
+                "applied", "stream_error", "response_error", "candidate_overflow"
+            ):
+                recent.add(i - 1)
+            break
+    if recent:
+        yield f"请求记录（选取 {len(recent)}/{len(timeline)}，按时间排列，不重复计入快照）"
+    for i in sorted(recent):
+        row = timeline[i]
+        usage = row.get("usage") or {}
+        values = [usage.get(k) for k in ("prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens")]
+        tokens = "/".join("unknown" if v is None else str(v) for v in values)
+        position = f"step={row['step']}" if "step" in row else f"after_step={row['after_step']}"
+        yield (f"#{i+1} {row['purpose']} {position} outcome={row.get('outcome', 'unknown')} "
+               f"in/out/cache_read/cache_write={tokens}")
+        if row["purpose"] != "main":
+            continue
+        trace = row.get("context_trace")
+        if not trace:
+            yield "  裁剪与估算来源 unknown"
+            continue
+        yield (f"  消息 {trace['before']}→{trace['after']} 发送={row['message_count']} "
+               f"触发={trace['trigger']} 恢复缩减={trace['recovered']}")
+        yield (f"  估算 {trace['source']}={trace['estimate']} → {trace['sent_source']}={row['input_estimate']} "
+               f"保留组={trace['kept']} 移除组={trace['removed']}")
+        yield (f"  自动摘要={trace['summary']} 输入估算={trace['summary_input'] if trace['summary_input'] is not None else 'unknown'} "
+               f"目标={trace['target'] if trace['target'] is not None else 'unknown'} "
+               f"覆盖={trace['covered_before']}→{trace['covered_after']}")
+
+
 def render_diagnostics(
     info: dict, *, config: Config | None = None, sessions_dir: Path | None = None,
 ) -> None:
@@ -245,6 +308,7 @@ def render_diagnostics(
         lines.append("input_estimate 是当时发送视图（含工具与摘要）的预算估算；新消息或压缩后会重新估算。")
     else:
         lines.append("最后主模型请求：unknown（旧日志未记录，或请求尚未形成完整快照）")
+    lines.extend(_diagnostic_history(info))
     if info["uncheckpointed_request"]:
         lines.append("尚未形成完整快照的请求尝试：" + json.dumps(info["uncheckpointed_request"], ensure_ascii=False))
     if info["pending"]:

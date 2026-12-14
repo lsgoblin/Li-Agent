@@ -82,7 +82,7 @@
 | SES-02 | **SES-02.1**：命名、工作区列表、按 ID 打开及最近会话；[Day 7](../history/archive/day07-log.md)，`30d5dc5` | — |
 | SES-03 | **SES-03.1**：末尾/完成轮次分叉与分支树；[Day 7](../history/archive/day07-log.md)。**SES-03.2**：用户原文编辑重提，`36bd6d3`。**SES-03.3**：分叉时可选源摘要，`24baede`。**SES-03.4**：全部消息浏览及安全节点分叉，`2fc5d23`；后三项见 [Day 8](../history/archive/day08-log.md) | **SES-03.5** 待实施：切换到已有分支时，可选携带离开分支的摘要；现有分叉摘要不视为此项已完成 |
 | SES-04 | **SES-04.1**：内存临时会话。**SES-04.2**：本地脱敏 HTML/JSONL 导出与 JSONL 校验导入；[Day 7](../history/archive/day07-log.md)，导出 `f9763d1`、导入 `1aff123` | **SES-04.3** 待明确目标后实施：外部分享入口、内容预览与显式发布；本地导出不等于已支持外部分享 |
-| SES-05 | **SES-05.1**：diagnose / show / /session 共用诊断，记录主请求信息并区分未知及未决；[Day 8](../history/archive/day08-log.md)，`c7bc78c` | — |
+| SES-05 | **SES-05.1**：diagnose / show / /session 共用诊断，记录主请求信息并区分未知及未决，关联[裁剪、摘要与检查证据](../history/log-20261214-session-diagnostics.md)；[Day 8](../history/archive/day08-log.md)，`c7bc78c` | — |
 
 ### 4.6 模型与用量
 

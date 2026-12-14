@@ -142,9 +142,10 @@ async def _execute(
             )
         # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
         view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas)
-        input_estimate = context.main_policy.estimate(view, schemas)
+        input_estimate, estimate_source = context.main_policy.estimate_with_source(view, schemas)
         request_details = {
             "model": redact(config.model, (config.api_key,)), "message_count": len(view),
+            "context_trace": {**context.trace, "sent_source": estimate_source, "recovered": bool(recovered_results)},
             "input_estimate": input_estimate, "input_budget": config.input_token_budget,
             "max_output_tokens": config.max_output_tokens, "max_steps": config.max_steps,
             "budget_sources": {field: redact(source, (config.api_key,))

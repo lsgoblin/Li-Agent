@@ -22,6 +22,7 @@ from agent_core.state import AgentState
 from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
+from .diagnostics import check_context_trace, tool_evidence
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
@@ -265,6 +266,8 @@ class SessionStore:
         header.pop("request_info", None)
         header.pop("request_info_usage", None)
         header.pop("selected_model", None)
+        header["timeline"] = []
+        header["approved_nodes"] = []
         header["request_metrics"] = []
         header["execution_metrics"] = []
         header["branch_summaries"] = []
@@ -325,6 +328,7 @@ class SessionStore:
                     or not isinstance(item["content"], str)):
                     raise ValueError("审批执行结果不匹配。")
                 state.messages.extend(approved_messages(pending["approval_request"], item["content"]))
+                header["approved_nodes"].append(len(state.messages))
                 state.stop_reason = ""
                 pending = None
             elif set(record) == {"execution_metrics"}:
@@ -332,6 +336,12 @@ class SessionStore:
             elif set(record) == {"request_metrics"}:
                 item = self._check_metrics(record["request_metrics"])
                 header["request_metrics"].append(item)
+                timeline = header["timeline"]
+                if item["purpose"] == "main" and timeline and timeline[-1].get("pending_request"):
+                    timeline[-1].pop("pending_request")
+                    timeline[-1].update(item)
+                else:
+                    timeline.append({"after_step": state.step, **item})
                 if item["purpose"] == "main" and "request_info" in header:
                     header["request_info_usage"] = item["usage"]
             elif set(record) == {"model_selection"}:
@@ -345,6 +355,9 @@ class SessionStore:
                 if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
                     or header.get("navigation_pending") or item["step"] != state.step + 1):
                     raise ValueError("请求诊断记录不在合法请求边界。")
+                header["timeline"].append({"step": item["step"], "purpose": "main", "pending_request": True,
+                                           "message_count": item["message_count"], "input_estimate": item["input_estimate"],
+                                           "context_trace": item.get("context_trace")})
                 header["request_info"] = item
                 header["request_info_usage"] = None
             elif set(record) == {"pending"}:
@@ -986,7 +999,7 @@ class SessionStore:
     @staticmethod
     def _check_request_info(item: Any) -> dict[str, Any]:
         numbers = {"step", "input_estimate", "input_budget", "max_steps", "message_count"}
-        optional = {"context_breakdown", "budget_sources", "output_token_reserve"}
+        optional = {"context_trace", "context_breakdown", "budget_sources", "output_token_reserve"}
         nullable_limits = {"max_output_tokens"}
         if (not isinstance(item, dict)
             or set(item) - optional != numbers | {"model"} | nullable_limits
@@ -1009,6 +1022,8 @@ class SessionStore:
             if (not isinstance(sources, dict) or set(sources) != budget_fields
                     or any(not isinstance(source, str) or not source.strip() for source in sources.values())):
                 raise ValueError("请求预算来源无效。")
+        if "context_trace" in item:
+            check_context_trace(item["context_trace"])
         if "context_breakdown" in item:
             counts = item["context_breakdown"]
             if (not isinstance(counts, dict) or set(counts) != set(PROMPT_CATEGORIES)
@@ -1136,6 +1151,8 @@ class SessionStore:
                     "tokens_in": state.tokens_in, "tokens_out": state.tokens_out,
                     "selected_model": header.get("selected_model"), "request_metrics": header["request_metrics"],
                     "execution_metrics": header["execution_metrics"],
+                    "timeline": header["timeline"],
+                    "tool_evidence": tool_evidence(messages, set(header["approved_nodes"])),
                     "messages": counts, "tool_calls": calls,
                     "image_count": image_total,
                     "tool_failure_markers": failures,
