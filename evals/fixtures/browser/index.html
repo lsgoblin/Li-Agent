@@ -1,0 +1,61 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>交互验收场</title>
+<style>
+body {margin:0;background:#16353c;color:white;font:24px system-ui}
+canvas {display:block}
+output {position:fixed;top:20px;left:24px}
+section {position:fixed;inset:40% 25%;text-align:center;background:#142831ef;padding:24px}
+button {font:inherit;padding:8px 18px}
+</style>
+<canvas></canvas><output></output>
+<section id="menu"><button id="start">进入</button></section>
+<section id="pause" hidden><button id="help">帮助</button> <button id="resume">恢复</button></section>
+<section id="guide" hidden>W 前进 · 3 选择 · 左键移除 · 右键放置 <button id="back">返回</button></section>
+<script>
+const canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d')
+const fault = location.search.slice(1)
+let distance = 0, slot = 1, block = Number(localStorage.getItem('block') ?? 1)
+function draw() {
+  canvas.width = innerWidth
+  canvas.height = innerHeight
+  ctx.fillStyle = '#16353c'
+  ctx.fillRect(0,0,innerWidth,innerHeight)
+  ctx.fillStyle = '#325960'
+  for (let y = distance * 16; y < innerHeight; y += 64) ctx.fillRect(0,y,innerWidth,2)
+  if (block) {
+    ctx.fillStyle = block === 1 ? '#fab653' : '#52e7b4'
+    ctx.fillRect(innerWidth/2-60,innerHeight/2-60,120,120)
+  }
+  document.querySelector('output').value = '距离 ' + distance + ' · 选槽 ' + slot + ' · 方块 ' + block
+}
+function enter() {
+  menu.hidden = pause.hidden = true
+  canvas.requestPointerLock()
+}
+start.onclick = resume.onclick = enter
+help.onclick = () => { pause.hidden = true; guide.hidden = false }
+back.onclick = () => { guide.hidden = true; pause.hidden = false }
+onkeydown = e => {
+  if (!document.pointerLockElement || !pause.hidden || !guide.hidden) return
+  if (e.key === 'Escape') {
+    pause.hidden = false
+    if (fault !== 'lock') document.exitPointerLock()
+  }
+  if (e.code === 'KeyW') distance++
+  if (e.key === '3') slot = 3
+  draw()
+}
+canvas.oncontextmenu = e => e.preventDefault()
+function edit(button) {
+  if (button === 0) block = 0
+  if (button === 2 && !block) block = slot
+  localStorage.setItem('block', block)
+  draw()
+}
+if (fault !== 'mouse') canvas.onmousedown = e => {
+  if (document.pointerLockElement && pause.hidden && guide.hidden) edit(e.button)
+}
+onresize = draw
+draw()
+</script>
