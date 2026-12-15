@@ -85,6 +85,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_CONTEXT_TOKEN_BUDGET` | 基础配置 `40000` | 应用上下文总预算 |
 | `AGENT_MAX_OUTPUT_TOKENS` | 基础配置 `4000` | `run` 等入口的单次输出上限。`chat` 和 `resume` 由服务端决定上限 |
 | `AGENT_CONTEXT_SAFETY_MARGIN` | `4000` | 输入预算中预留的安全余量 |
+| `AGENT_CONVERGENCE_HINTS` | `false` | 设为 `true` 后，同一验证结论累计三次且没有新增证据时，向模型提示补测或交付。原有停止条件优先。见[收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) |
 | `AGENT_USE_SUMMARY` | `true` | 超预算时尝试自动生成历史摘要 |
 | `AGENT_BASH_PATH` | 自动查找 | Bash 可执行文件路径 |
 | `AGENT_BASH_FALLBACK_ENCODING` | 不设置（UTF-8） | 显式指定整个输出流的兼容编码，如 gbk；不自动猜码 |
@@ -92,7 +93,7 @@ uv run li-agent chat --session SESSION_ID
 
 布尔配置仅接受 `true` 或 `false`。`run` 等使用基础配置的入口，将总预算减去输出上限和安全余量作为有效输入预算，默认为 32,000。一次执行内，如果上一主请求成功报告输入用量，且本次保留完全相同的发送前缀和工具定义，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、追问、恢复、换模型，以及没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。图片按张数乘以本地保守常量加入同一有效输入预算，实际图片计费以所用服务为准。
 
-默认每轮最多 200 次主循环模型请求，可通过 `--max-steps` 调整。该参数限制请求步数，不等于工具调用次数，也不限制费用金额。
+默认不限步数，主循环照常累计模型请求步数。`run`、普通或全屏 `chat`、`resume` 和 `rpc` 接受 `--max-steps N`，只有传入正整数才为本次命令设定每轮上限。
 
 ### 聊天与接续的 token 预算
 
@@ -120,12 +121,11 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 
 ### 用户与项目设置文件
 
-用户设置在 `~/.coding-agent/settings.json`，项目设置在有效工作区的 `.coding-agent/settings.json`。两处都接受 64 KiB 以内的 UTF-8 JSON 对象，运行参数写在 `runtime` 中。例如，用户文件写入 `{"runtime":{"maxSteps":120}}`，再在某个项目中写入：
+用户设置在 `~/.coding-agent/settings.json`，项目设置在有效工作区的 `.coding-agent/settings.json`。两处都接受 64 KiB 以内的 UTF-8 JSON 对象，运行参数写在 `runtime` 中。例如，用户文件写入 `{"runtime":{"useSummary":true}}`，项目可用以下配置关闭摘要并调整预算。
 
 ```json
 {
   "runtime": {
-    "maxSteps": 60,
     "useSummary": false,
     "contextSafetyMargin": 0,
     "contextTokenBudget": 32000,
@@ -140,7 +140,6 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 
 | 文件键 | 类型与范围 | 可覆盖的较高优先级来源 |
 | --- | --- | --- |
-| `runtime.maxSteps` | 大于等于 1 的整数 | `run`、`chat`、`resume` 的 `--max-steps` |
 | `runtime.useSummary` | JSON 布尔值 | `AGENT_USE_SUMMARY` |
 | `runtime.contextSafetyMargin` | 大于等于 0 的整数 | `AGENT_CONTEXT_SAFETY_MARGIN` |
 | `runtime.contextTokenBudget` | 大于等于 1 的整数，且须大于输出上限与安全余量之和 | `AGENT_CONTEXT_TOKEN_BUDGET` |
@@ -148,11 +147,13 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 | `runtime.modelMaxRetries` | 0～10 的整数 | `AGENT_MODEL_MAX_RETRIES` |
 | `runtime.discoveryTools` | JSON 布尔值 | `AGENT_DISCOVERY_TOOLS` |
 
+加载旧设置文件时会忽略 `runtime.maxSteps`。
+
 用户文件顶层还接受 `model`、`fallbackModels`、`bashPath` 和 `bashFallbackEncoding`，仅作为环境变量缺失时的默认值：`AGENT_MODEL`、`AGENT_FALLBACK_MODELS`、`AGENT_BASH_PATH`、`AGENT_BASH_FALLBACK_ENCODING` 优先；环境变量显式为空时不会回退到用户默认值。`model` 必须是非空字符串，`fallbackModels` 是非空模型名数组且模型名内不能含空白，Bash 编码必须是 Python 可识别的文本编码。项目文件顶层同名键不读取；Bash 路径与编码只能由用户设置或环境变量提供，项目设置不能改写。
 
 新会话的工作区由 `--workspace`、`AGENT_WORKSPACE` 或启动目录依次确定，显式 `--workspace .` 选择启动目录。恢复和打开已有会话时按已保存的工作区选取项目设置，chat 的 `/open` 随会话切换，`/new` 回到启动时指定的默认工作区。选择另一个工作区时继续使用启动时的 `.env` 及其来源记录，当前进程中显式设置的值优先。相对的工作区和会话目录仍按启动目录解析，`runtime` 没有路径键。仅查看、管理或导入导出本地会话的命令沿用已有目录设置。
 
-`approval` 查看和取消仅加载会话目录及用于核对审批的 Bash 启动配置；Bash 路径先取 `AGENT_BASH_PATH`，缺失时使用用户设置的 `bashPath`，损坏的用户设置会被忽略以保证取消可用。批准或拒绝后继续、以及切换模型后恢复时，若已有原轮请求记录，步数上限沿用该记录，当地的 `runtime.maxSteps` 不参与取值。
+`approval` 查看和取消仅加载会话目录及用于核对审批的 Bash 启动配置。Bash 路径先取 `AGENT_BASH_PATH`，缺失时使用用户设置的 `bashPath`，损坏的用户设置会被忽略以保证取消可用。使用独立的 `approval` 命令批准或拒绝后，原轮默认不限步数。在 chat 内处理审批时，继续使用当前 chat 启动时指定的 `--max-steps`。
 
 项目设置默认跳过，包括非交互运行。需要使用这些设置时，可以临时允许当前项目，也可以记住决定：
 
@@ -316,6 +317,12 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 
 队列和尚未提交的输入区修改属于当前进程；退出前请自行保存需要保留的内容，不应把它们当作跨进程持久化的会话消息。
 
+### 4.3 子 Agent 委派
+
+普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。主 Agent 一次委派一项，子 Agent 使用当前模型和工作区，在独立会话中执行。子会话从委派说明开始，主会话历史不随任务复用。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
+
+`delegate_task` 工具卡片显示任务说明、模型、子会话和执行状态。用 `/tree` 查看会话关联。子任务需要人工审批时，当前聊天显示子会话 ID、实际工作目录和命令。按 ↑/↓ 选择一次允许或拒绝，Enter 确认，Esc 拒绝。委派限时 180 秒，包含等待审批的时间。按 Ctrl+C 停止当前任务时，聊天同时停止子任务并等待清理。已进入工具执行但结果未确认时，仍按未决工具规则处理。
+
 ## 5. 会话保存、打开与恢复
 
 普通 run 和 chat 自动保存会话。可用名称标记用途，并按项目查找：
@@ -333,13 +340,14 @@ uv run li-agent chat --continue --workspace D:/test/agent-playground
 
 在 chat 中，`/new` 切到新会话，提交首条任务时才创建记录；`/open ID` 切换会话，`/open last` 打开当前工作区最近会话。`/name 名称` 修改当前会话名称。
 
-**打开后追问**用于正常完成的会话，以及显式等待编辑或导航输入的分支。**resume** 用于适用的未完成任务，继续原轮次和已有预算：
+**打开后追问**用于正常完成的会话，以及显式等待编辑或导航输入的分支。`resume` 从未完成任务保存的下一步接续。即使原轮曾达到步数上限，直接执行 `resume` 也会不限步数继续。
 
 ```powershell
+uv run li-agent resume SESSION_ID
 uv run li-agent resume SESSION_ID --max-steps 60
 ```
 
-增加 max-steps 是提高原轮总步数上限，不是重新获得 60 步。审批暂停、无进展和工具结果未确认等状态仍会拒绝恢复。chat 中的 `/resume` 使用同一套保护。
+若原轮已使用 40 步，`--max-steps 60` 还可执行 20 步。`diagnose` 显示停止原因、累计步数、本轮步数及保存的步数设置，不限步数显示为 `max_steps=unlimited`。`resume` 和 chat 中的 `/resume` 都拒绝直接续跑审批暂停、无进展或工具结果未确认的会话。
 
 `model_length` 表示模型响应被截断。终端会显示当次请求的输出上限设置和恢复命令。用聊天内 `/resume` 或 `uv run li-agent resume SESSION_ID` 从最后一条完整消息或工具结果重新请求。截断片段不会加入完整历史，未完整生成的工具调用不会执行。接续会增加一个实际请求步，服务端仍可能截断本次响应。
 
@@ -389,7 +397,7 @@ uv run li-agent approval SESSION_ID --decision cancel --token TOKEN
 
 标识绑定会话状态、命令参数、工作区和 Bash 路径。请求或绑定变化、标识错误时操作会失败，应重新查看，不要复用其他会话的标识。DENY 命令不能批准；目前仅支持 Bash ASK 请求，缺少结构化审批标记的旧日志不能自动审批。
 
-批准先保存执行前日志，再运行工具。执行中 Ctrl+C 会清理进程；中止、崩溃或保存失败后，如果结果尚未确认，按未决工具处理，不允许再次批准或用 resume 重放。若结果已完整落盘，后续只继续模型，不重新执行已完成命令。审批工具动作不增加模型请求步数，继续时保留原轮起点及记录的步数上限。
+批准先保存执行前日志，再运行工具。执行中 Ctrl+C 会清理进程。中止、崩溃或保存失败后，结果尚未确认的工具按未决工具处理，禁止再次批准或用 `resume` 重放。结果完整落盘后，后续从下一次模型请求继续。审批工具动作不增加模型请求步数，继续时保留原轮起点。
 
 审批期间的排队输入仍保留，可用 `/pending` 和 `/take` 取回再提交。本版本不会在审批命令返回后自动消费这些队列。
 
@@ -664,7 +672,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | Bash 不可用 | 确认已安装 Bash，或设置 `AGENT_BASH_PATH`；工具使用 Bash 语法 |
 | 找不到 `rg` | 安装 ripgrep 并加入 PATH，或暂时关闭可选搜索工具 |
 | 中文乱码 | 核对命令的输出编码，必要时配置回退编码 |
-| `max_steps` | 原轮请求次数达到上限，检查进展后可提高上限恢复适用会话 |
+| `max_steps` | 原轮请求步数达到上限，检查进展后可直接恢复，或用 `--max-steps` 设置新的总上限 |
 | `model_length` | 单次响应被截断。核对终端显示的预算来源，再按提示从最后一个完整结果重试该请求 |
 | `context_overflow` | 固定规则、历史、图片或摘要放不进输入预算；检查规则大小、图片张数及配置，不把预算值当成真实模型窗口 |
 | 图片模型未确认支持 | 会话含图片但当前请求模型不在生效的图片白名单；切回已确认模型或新建不含图片的会话，不请求模型、不改动已保存会话 |
@@ -729,9 +737,9 @@ Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂
 
 `reasoningEffort` 支持 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`。省略或填 `null` 时沿用端点默认。为选中模型显式设置后，主请求与摘要请求均发送兼容协议的 `reasoning_effort`。按账号和端点确认可用级别与图片能力。用户设置只声明模型和参数，实际能力由端点决定。
 
-403 后可用 `/model backup-model` 显式切换，再用 `/resume` 继续原轮。切换只保存用户选择，发起请求由恢复或后续输入触发。中转站整体拒绝访问时，同站模型也可能失败，步数照常计入上限。
+403 后可用 `/model backup-model` 显式切换，再用 `/resume` 继续原轮。切换会保存用户选择，恢复或后续输入会触发请求。中转站整体拒绝访问时，同站模型也可能失败，请求照常计入本轮步数。
 
-模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择；启动配置必须仍包含这个模型。历史请求的模型记录不被覆盖。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换来绕过保护。已选择模型的原轮 resume 沿用最后主请求记录的步数上限；新追问使用新的轮次预算。目录与切换仅覆盖单端点下本地配置的模型。
+模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择。启动配置必须仍包含这个模型，历史请求保留当时使用的模型。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换。模型切换后的恢复遵循[步数配置规则](#3-配置参考)，新追问使用新轮的设置。目录与切换覆盖单端点下本地配置的模型。
 
 含图片的会话在发送前会按实际请求模型复查图片能力：切到不在生效的图片白名单的模型时，`resume` 和 chat 追问都会明确报错，不请求模型，也不改动已保存会话或消费待提交输入；切回已确认模型后继续沿用原轮与图片。纯查看、取消和无需模型的恢复不受影响。
 

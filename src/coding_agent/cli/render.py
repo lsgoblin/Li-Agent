@@ -66,6 +66,10 @@ def bash_output(meta, width, *, expanded=False):
     return output, "\n".join(warnings)
 
 
+def _step_limit_text(max_steps: int | None) -> str:
+    return "unlimited" if max_steps is None else str(max_steps)
+
+
 def approval_text(request: dict, config: Config | ApprovalConfig, *, interactive: bool = False) -> str:
     """展示脱敏的待审批请求。独立 CLI 同时展示完整执行绑定和标识。"""
     safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
@@ -95,8 +99,6 @@ def approval_text(request: dict, config: Config | ApprovalConfig, *, interactive
     if "timeout" in exec_args and exec_args.get("timeout") != args.get("timeout"):
         lines.append("实际 timeout: " + str(exec_args["timeout"]))
     scope = f"工作区: {safe.get('workspace', '')}  Shell: {safe.get('shell', '')}"
-    if safe.get("max_steps") is not None:
-        scope += f"  max_steps: {safe['max_steps']}"
     lines.append(scope)
     if binding:
         lines.append("执行绑定:")
@@ -274,7 +276,7 @@ def render_diagnostics(
         "fork_draft": "分支等待编辑原文；用 chat 打开后显式提交，不能 resume。",
         "navigation": "历史节点等待新的继续要求；用 chat 打开，不能 resume。",
         "steered": "任务暂停在安全方向调整边界，尚未完成。",
-        "max_steps": "本轮达到步数上限；核对进展后可提高 --max-steps。",
+        "max_steps": "本轮达到步数上限。核对进展后可直接 resume 以不限步数继续，也可用 --max-steps 设置新的总上限。",
         "context_overflow": info.get("context_error") or "发送视图超出输入预算。",
         "model_length": "模型返回 length。",
         "invalid_response": "模型响应格式或结束标记无效。",
@@ -301,7 +303,7 @@ def render_diagnostics(
         reserve_label = f" output_token_reserve={reserve}" if reserve is not None else ""
         lines.append(f"最后主模型请求尝试：step={request['step']} model={request['model']} "
                      f"input_estimate={request['input_estimate']} input_budget={request['input_budget']} "
-                     f"max_output_tokens={output_label}{reserve_label} max_steps={request['max_steps']} "
+                     f"max_output_tokens={output_label}{reserve_label} max_steps={_step_limit_text(request['max_steps'])} "
                      f"messages_sent={request['message_count']}")
         if sources := request.get("budget_sources"):
             lines.append("预算来源  " + "  ".join(f"{field}={source}" for field, source in sources.items()))
@@ -310,7 +312,10 @@ def render_diagnostics(
         lines.append("最后主模型请求：unknown（旧日志未记录，或请求尚未形成完整快照）")
     lines.extend(_diagnostic_history(info))
     if info["uncheckpointed_request"]:
-        lines.append("尚未形成完整快照的请求尝试：" + json.dumps(info["uncheckpointed_request"], ensure_ascii=False))
+        attempt = info["uncheckpointed_request"]
+        if attempt["max_steps"] is None:
+            attempt = {**attempt, "max_steps": _step_limit_text(None)}
+        lines.append("尚未形成完整快照的请求尝试：" + json.dumps(attempt, ensure_ascii=False))
     if info["pending"]:
         lines.append("未决批次（与完整快照分开，不重复相加）：" + json.dumps(info["pending"], ensure_ascii=False))
     if info.get("summary_pending_until"):
@@ -334,7 +339,7 @@ def render_diagnostics(
         lines.append("可尝试 resume，仍需通过运行时的工作区、锁和预算校验。")
     if config:
         lines.append(redact(f"当前进程配置：model={config.model} input_budget={config.input_token_budget} "
-                            f"max_steps={config.max_steps}（与历史请求记录分别显示）", secrets))
+                            f"max_steps={_step_limit_text(config.max_steps)}（与历史请求记录分别显示）", secrets))
     for line in lines:
         console.print(terminal_text(line), markup=False, highlight=False, emoji=False)
     if info["can_recover_context"]:
@@ -414,6 +419,8 @@ def render_tree(entries: list[dict], *, current_session_id: str | None = None) -
                 name = json.dumps(entry["name"], ensure_ascii=False)
                 status = json.dumps(entry["stop_reason"], ensure_ascii=False)
                 label = f"{mark}{session_id} {name} steps={entry['step']} status={status}"
+                if entry.get("delegated_from") and entry["delegated_from"] == entry.get("parent_session_id"):
+                    label += " 子 Agent"
                 if entry.get("parent_turn") is not None:
                     label += " 来源轮次=" + json.dumps(entry["parent_turn"])
                 if entry.get("parent_message") is not None:

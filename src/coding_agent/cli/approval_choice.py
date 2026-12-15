@@ -14,7 +14,7 @@ from rich.text import Text
 from .render import console
 
 
-async def choose_approval(details: str, status: Callable[[int], str]) -> str:
+async def choose_approval(details: str, status: Callable[[int], str], *, child: bool = False) -> str:
     selected = None
     top = 0
     keys = KeyBindings()
@@ -76,6 +76,8 @@ async def choose_approval(details: str, status: Callable[[int], str]) -> str:
 
     def hint():
         text = "↑/↓ 选择 · Enter 确认 · Esc 拒绝"
+        if child:
+            text += " · Ctrl+C 停止任务"
         if pane.render_info is not None and pane.render_info.content_height > pane.render_info.window_height:
             text += " · PgUp/PgDn 查看命令"
         return text
@@ -90,4 +92,5 @@ async def choose_approval(details: str, status: Callable[[int], str]) -> str:
                                     height=2, style="reverse"),
                              Condition(lambda: get_app().output.get_size().rows >= 9)),
     ])
-    return await Application(layout=Layout(panel, focused_element=menu), key_bindings=keys, full_screen=False).run_async()
+    return await Application(layout=Layout(panel, focused_element=menu), key_bindings=keys, full_screen=False).run_async(
+        handle_sigint=not child)

@@ -103,6 +103,8 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 
 `skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从开始通知到工具返回或中断的耗时，可包含开始回调及调度时间。
 
+Chat 的 `delegate_task` 在主会话发出工具事件。结果元数据使用 `child_session_id` 和 `delegation_status`，状态为 `running`、`waiting_approval`、`done`、`failed`、`timed_out` 或 `cancelled`。状态为 `timed_out` 时同时设置 `timed_out=true`。停止主任务时，清理完成后以 `tool_update` 报告 `cancelled`，随后按通用中断约定发出 `tool_end`，并保留未确认批次的保护。子会话 JSONL 头记录 `delegated_from`，其余会话记录沿用同一契约。
+
 应用在主请求的 `turn_start.data.request` 附加步数、模型、输入估算、预算和分类等请求诊断，在 `message_end` 与 `turn_end` 附加 `request_usage`。后者为接口用量字段或 `null`。全屏侧栏按请求更新两份数据，摘要请求的用量独立。核心循环直接调用时不附加这些应用字段。
 
 主请求事件和 JSONL 的 `request_info.context_trace` 为可选诊断字段。旧日志缺失时显示未知。仅在形成主请求时记录，主请求组装前的溢出和取消依赖停止原因及已有指标。诊断字段不进入模型输入。
@@ -111,6 +113,8 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 - `trigger` 为 none 或 input_budget。`estimate/source` 记录裁剪前估算及来源，`input_estimate` 与 `sent_source` 对应发送视图。local 为通用字节估算，calibrated 为按型号校准的本地估算，prefix_usage 为前缀实测加当前模型的增量估算。模型与端点绑定仅在执行内存中使用，日志不另存端点。`recovered` 表示使用恢复缩减视图。
 - `covered_before/covered_after/target` 按原始消息计数，与 summary_until 同口径。`summary_input` 为最后选取批次的摘要输入估算，无估算或目标时相应字段为 null。`summary` 区分 disabled、not_needed、no_room、already_attempted、prepare_error、local_overflow、stream_error、response_error、candidate_overflow 和 applied。
 - 按日志顺序关联主请求和对应的 request_metrics。独立指标以 after_step 标明当时已保存的步数。每次重试独立展示，回放不向快照累加用量。审批后工具结果只认 approval_result 日志。检查种类与退出码来自已配对的 Bash 调用和结果，诊断不另存命令、输出、摘要正文或图像。
+
+请求诊断的 `max_steps` 默认为 `null`，显式设定上限时为正整数。同一字段保存在会话 JSONL 的 `request_info` 中，用于诊断历史请求。旧会话的整数记录可直接回放，恢复的步数上限由本次调用决定。旧版读取器需要升级才能读取含 `null` 的记录。
 
 `request.budget_sources` 与 JSONL `request_info.budget_sources` 记录 `context_token_budget`、`max_output_tokens` 和 `context_safety_margin` 的生效来源。每项是脱敏的来源标签，旧记录可以缺少此字段。请求省略 `max_tokens` 时记录 `max_output_tokens: null`，会话预算另存 `output_token_reserve` 及其来源。模型返回 `length` 时保存请求诊断和完整进度，部分正文和工具调用不会进入消息历史。接续以同一份完整历史发出新请求，实际请求步数继续累计。
 

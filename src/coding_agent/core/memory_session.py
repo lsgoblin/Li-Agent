@@ -27,9 +27,10 @@ class MemorySessionStore(SessionStore):
             self._logs[session_id] = records
             self._times[session_id] = time_ns()
 
-    def new_session(self, task, *, workspace=None, workspace_files=False, images=None, initial_model=None):
+    def new_session(self, task, *, workspace=None, workspace_files=False, images=None, initial_model=None,
+                    delegated_from=None):
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model)
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from)
         self._publish(session_id, data)
         return session_id
 

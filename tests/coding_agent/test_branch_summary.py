@@ -147,7 +147,8 @@ async def test_chat_summary_flag_and_retry_do_not_execute_draft(tmp_path, monkey
             drafts.append(default)
             return next(commands)
 
-    async def local_save(session_id, config, *, store, extension_runtime):
+    async def local_save(session_id, config, *, store, extension_runtime, delegation):
+        assert delegation
         assert not extension_runtime.active
         requested.append(session_id)
         with store.claim(session_id):

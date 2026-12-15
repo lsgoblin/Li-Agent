@@ -22,7 +22,7 @@ def test_config_explicit_connection_and_runtime_defaults() -> None:
     config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="test-key")
     assert config.base_url == "http://127.0.0.1:1"
     assert config.model == "test-model"
-    assert config.max_steps > 0
+    assert config.max_steps is None
     assert config.no_progress_limit >= 2
     assert config.context_token_budget == 40_000
     assert config.max_output_tokens == config.context_safety_margin == 4_000
@@ -167,10 +167,10 @@ def write_settings(path, payload):
 
 def test_file_precedence_preserves_false_zero_and_workspace_scope(settings_environment, monkeypatch):
     home, launch, a, b = settings_environment
-    settings(home, maxSteps=12, useSummary=True, contextSafetyMargin=50)
-    settings(launch, maxSteps=98)
-    settings(a, maxSteps=8, useSummary=False, contextSafetyMargin=0)
-    settings(b, maxSteps=9)
+    settings(home, maxSteps=12, modelMaxRetries=4, useSummary=True, contextSafetyMargin=50)
+    settings(launch, modelMaxRetries=9)
+    settings(a, maxSteps=8, modelMaxRetries=0, useSummary=False, contextSafetyMargin=0)
+    settings(b, maxSteps=False, modelMaxRetries=6)
     (a / ".env").write_text("AGENT_MODEL=other-model", encoding="utf-8")
     subdir = a / "subdir"
     subdir.mkdir()
@@ -179,12 +179,12 @@ def test_file_precedence_preserves_false_zero_and_workspace_scope(settings_envir
         remember_project_trust(workspace, True, resources=True)
 
     chosen = Config.from_env()
-    assert (chosen.max_steps, chosen.use_summary, chosen.context_safety_margin) == (8, False, 0)
+    assert (chosen.max_steps, chosen.model_max_retries, chosen.use_summary, chosen.context_safety_margin) == (None, 0, False, 0)
     assert chosen.model == "synthetic-model"
     chosen = Config.from_env(workspace=str(b))
-    assert (chosen.max_steps, chosen.use_summary, chosen.context_safety_margin) == (9, True, 50)
-    assert Config.from_env(workspace=str(subdir)).max_steps == 12
-    assert Config.from_env(workspace=".").max_steps == 98
+    assert (chosen.max_steps, chosen.model_max_retries, chosen.use_summary, chosen.context_safety_margin) == (None, 6, True, 50)
+    assert Config.from_env(workspace=str(subdir)).model_max_retries == 4
+    assert Config.from_env(workspace=".").model_max_retries == 9
 
     # Register cleanup for .env side effects even when the names started absent.
     for key in ("AGENT_USE_SUMMARY", "AGENT_CONTEXT_SAFETY_MARGIN", "NO_PROXY"):
@@ -210,7 +210,7 @@ def test_winning_value_and_combined_budget_errors_name_sources(settings_environm
     assert str(project) in str(error.value) and "runtime.useSummary" in str(error.value)
     assert "synthetic-key" not in str(error.value)
     monkeypatch.setenv("AGENT_USE_SUMMARY", "false")
-    assert Config.from_env(workspace=str(a)).max_steps == 2
+    assert Config.from_env(workspace=str(a)).max_steps is None
     assert Config.from_env(workspace=str(a), max_steps=3).max_steps == 3
 
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "12000")
@@ -236,7 +236,7 @@ def test_winning_value_and_combined_budget_errors_name_sources(settings_environm
     ('{"runtime": [}', "JSON"),
     ('{"runtime": null}', "runtime"),
     ('{"runtime": {"apiKey": "synthetic-key"}}', "runtime.apiKey"),
-    ('{"runtime": {"maxSteps": true}}', "runtime.maxSteps"),
+    ('{"runtime": {"modelMaxRetries": true}}', "runtime.modelMaxRetries"),
     ('{"runtime": {"contextSafetyMargin": -1}}', "runtime.contextSafetyMargin"),
 ])
 def test_settings_reject_invalid_files_and_forbidden_keys(settings_environment, content, key):
@@ -252,9 +252,9 @@ def test_settings_reject_invalid_files_and_forbidden_keys(settings_environment, 
 
 def test_run_and_resume_load_only_the_effective_project(settings_environment, monkeypatch):
     _, launch, a, b = settings_environment
-    settings(launch, maxSteps=False)
-    settings(a, maxSteps=False)
-    settings(b, maxSteps=9, contextSafetyMargin=0)
+    settings(launch, modelMaxRetries=False)
+    settings(a, modelMaxRetries=False)
+    settings(b, modelMaxRetries=9, contextSafetyMargin=0)
     remember_project_trust(b, True, resources=True)
     monkeypatch.setenv("AGENT_WORKSPACE", str(a))
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "4001")
@@ -276,10 +276,12 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
     args = ["resume", sid, "--sessions-dir", "local", "--no-stream"]
     result = runner.invoke(cli.app, args)
     assert result.exit_code == 0 and "saved answer" in result.output
-    settings(b, maxSteps=False, contextSafetyMargin=0)
+    settings(b, modelMaxRetries=False, contextSafetyMargin=0)
     result = runner.invoke(cli.app, args)
-    assert result.exit_code == 2 and str(b) in result.output and "runtime.maxSteps" in result.output
-    assert runner.invoke(cli.app, [*args, "--max-steps", "3"]).exit_code == 0
+    assert result.exit_code == 2 and str(b) in result.output and "runtime.modelMaxRetries" in result.output
+    monkeypatch.setenv("AGENT_MODEL_MAX_RETRIES", "3")
+    assert runner.invoke(cli.app, args).exit_code == 0
+    monkeypatch.delenv("AGENT_MODEL_MAX_RETRIES")
     monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "0")
     assert runner.invoke(cli.app, [*args, "--no-trust-project"]).exit_code == 0
 
@@ -287,8 +289,8 @@ def test_run_and_resume_load_only_the_effective_project(settings_environment, mo
 @pytest.mark.parametrize("once", [False, True])
 def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monkeypatch, once):
     _, _, a, b = settings_environment
-    settings(a, maxSteps=8, contextTokenBudget=42000)
-    settings(b, maxSteps=9)
+    settings(a, modelMaxRetries=8, contextTokenBudget=42000)
+    settings(b, modelMaxRetries=9)
     if not once:
         for workspace in (a, b):
             remember_project_trust(workspace, True, resources=True)
@@ -305,7 +307,7 @@ def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monk
             return next(inputs)
 
     async def run(task, config, **options):
-        seen.append((task, config.max_steps, config.context_token_budget))
+        seen.append((task, config.model_max_retries, config.context_token_budget))
         return state
 
     async def submit(session_id, task, config, **options):
@@ -321,12 +323,12 @@ def test_chat_open_and_new_use_the_selected_workspace(settings_environment, monk
     result = CliRunner().invoke(cli.app, [*args, "--trust-project"] if once else args)
     assert result.exit_code == 0, result.exception
     assert seen == [
-        ("first", Config.max_steps if once else 8, 100_000 if once else 42_000),
+        ("first", Config.model_max_retries if once else 8, 100_000 if once else 42_000),
         ("second", 9, 100_000),
     ]
 
 
-def test_selected_model_resume_uses_saved_limit(settings_environment, monkeypatch):
+def test_completed_resume_retains_historical_step_limit_record(settings_environment, monkeypatch):
     _, _, a, b = settings_environment
     settings(b, maxSteps=False)
     remember_project_trust(b, True, resources=True)
@@ -389,7 +391,7 @@ def test_same_repo_settings_link_only_allows_skills(settings_environment):
     trusted = resolve_skill_settings(replace(config, trust_project_skills=True))
     assert any(root.path.resolve() == shared / "custom-skills" for root in trusted.roots)
 
-    path.write_text('{"skills":["custom-skills"],"runtime":{"maxSteps":1}}', encoding="utf-8")
+    path.write_text('{"skills":["custom-skills"],"runtime":{"modelMaxRetries":1}}', encoding="utf-8")
     with pytest.raises(ValueError, match=r"\[runtime\].*超出工作区"):
         Config.from_env(workspace=str(subdir), trust_project_resources=True)
     assert Config.from_env(workspace=str(subdir)).max_steps == Config.max_steps
@@ -408,28 +410,28 @@ def test_project_resource_decisions_are_separate_from_legacy_skills(settings_env
     (a / ".git").mkdir()
     child = a / "child"
     child.mkdir()
-    project = settings(child, maxSteps=8)
+    project = settings(child, modelMaxRetries=8)
     payload = json.loads(project.read_text(encoding="utf-8"))
     payload["trustedProjectResources"] = {str(a): True}
     project.write_text(json.dumps(payload), encoding="utf-8")
-    user = settings(home, maxSteps=12)
+    user = settings(home, modelMaxRetries=4)
     remember_project_trust(child, True)
 
     def load(**flags):
         config = Config.from_env(workspace=str(child), **flags)
-        return config.max_steps, resolve_skill_settings(config).trusted
+        return config.model_max_retries, resolve_skill_settings(config).trusted
 
-    assert load() == (12, True)
+    assert load() == (4, True)
     runner = CliRunner()
     args = ["trust-project", "--workspace", str(child)]
     result = runner.invoke(cli.app, [*args, "--allow"])
     assert result.exit_code == 0
     assert json.loads(user.read_text(encoding="utf-8"))["trustedProjectResources"] == {str(a): True}
     assert load() == (8, True)
-    assert load(trust_project_resources=False) == (12, False)
-    assert Config.from_env(workspace=str(b)).max_steps == 12
+    assert load(trust_project_resources=False) == (4, False)
+    assert Config.from_env(workspace=str(b)).model_max_retries == 4
     assert runner.invoke(cli.app, [*args, "--deny"]).exit_code == 0
-    assert load() == (12, False)
+    assert load() == (4, False)
     assert load(trust_project_resources=True) == (8, True)
     assert not resolve_skill_settings(replace(
         Config.from_env(workspace=str(child), trust_project_resources=False), trust_project_skills=True,
@@ -441,7 +443,7 @@ def test_project_resource_decisions_are_separate_from_legacy_skills(settings_env
 
 def test_trust_commands_do_not_overwrite_busy_user_settings(settings_environment):
     home, _, a, _ = settings_environment
-    user = settings(home, maxSteps=12)
+    user = settings(home, modelMaxRetries=4)
     before = user.read_bytes()
     runner = CliRunner()
     with exclusive_file_lock(user.with_suffix(".lock"), "already locked"):
@@ -543,13 +545,13 @@ def test_project_top_level_model_and_bash_are_not_loaded(settings_environment, m
     monkeypatch.delenv("AGENT_MODEL", raising=False)
     monkeypatch.delenv("AGENT_BASH_PATH", raising=False)
     write_settings(a / ".coding-agent/settings.json", {
-        "model": "project-model", "bashPath": "/project/bash", "runtime": {"maxSteps": 7},
+        "model": "project-model", "bashPath": "/project/bash", "runtime": {"modelMaxRetries": 7},
     })
     remember_project_trust(a, True, resources=True)
     config = Config.from_env(workspace=str(a))
     assert config.model == "user-model"
     assert config.bash_path == "/user/bash"
-    assert config.max_steps == 7
+    assert config.model_max_retries == 7
 
 
 def test_model_catalog_combines_config_and_uses_explicit_image_policy(settings_environment, monkeypatch):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 from hashlib import sha256
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 import asyncio
@@ -19,9 +19,11 @@ from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
-from agent_core.tools import ToolRegistry
+from agent_core.tools import Tool, ToolRegistry, ToolResult
 
 from .config import Config
+from .core.convergence import Convergence
+from .core.approval import StaleApprovalError
 from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
                            shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown)
 from .core.export import redact
@@ -65,7 +67,21 @@ class _TurnTools:
     diagnostics: tuple[ExtensionDiagnostic, ...]
 
 
-def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions | None) -> _TurnTools:
+ChildApproval = Callable[[str, dict], Awaitable[str | None]]
+DELEGATION_TIMEOUT = 180
+DELEGATE_TASK = Tool(
+    "delegate_task",
+    "把一项可独立完成的工作交给当前已配置模型上的子 Agent，等待并使用返回结果继续原任务。"
+    "子 Agent 与你共用工作区和工具权限，但会话独立，只收到 task 中的说明。"
+    "请明确交付内容、必要上下文及是否只读，一次委派一项。",
+    {"type": "object", "properties": {"task": {"type": "string", "description": "完整的子任务说明"}},
+     "required": ["task"], "additionalProperties": False},
+    supports_updates=True,
+)
+
+
+def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions | None,
+                        *, delegation: bool = False) -> _TurnTools:
     tools = build_default_registry(
         config.workspace,
         bash_path=_shell_path(config),
@@ -73,6 +89,8 @@ def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions
         discovery_tools=config.discovery_tools,
         skill_catalog=catalog,
     )
+    if delegation:
+        tools.register(replace(DELEGATE_TASK))
     if extensions is None:
         extensions, diagnostics = load_workspace_extensions(tools, config, reserved_commands=COMMAND_NAMES, activate=True)
     else:
@@ -98,6 +116,7 @@ async def _execute(
     skill_catalog=None, recover_context: bool = False,
     extension_runtime: WorkspaceExtensions | None = None,
     prepared_tools: _TurnTools | None = None,
+    choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
     config = await _disk(session_config, config, store, initial.session_id)
     require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
@@ -114,8 +133,16 @@ async def _execute(
     )
     context.restore(initial)
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
-    active_tools = prepared_tools or _prepare_turn_tools(config, skill_catalog, extension_runtime)
+    if choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id):
+        choose_child_approval = None
+    active_tools = prepared_tools or _prepare_turn_tools(config, skill_catalog, extension_runtime,
+                                                        delegation=choose_child_approval is not None)
     tools, extensions, extension_diagnostics = active_tools.registry, active_tools.extensions, active_tools.diagnostics
+    if choose_child_approval is not None:
+        tools.get(DELEGATE_TASK.name).execute = partial(
+            _delegate_task, config=config, store=store, parent=initial.session_id,
+            skill_catalog=skill_catalog, extensions=extensions, choose_approval=choose_child_approval,
+        )
     rule_files: tuple[str, ...] = ()
     recovered_results: dict[int, dict] = {}
     prompt_sections: list[tuple[str, str]] = []
@@ -123,6 +150,8 @@ async def _execute(
     request_details: dict = {}
     request_usage = None
     pending_sample = None
+
+    convergence = Convergence() if config.convergence_hints else None
 
     async def prepare_messages(messages, schemas):
         nonlocal rule_files, prompt_sections, request_details
@@ -153,6 +182,12 @@ async def _execute(
         input_estimate, estimate_source = context.main_policy.estimate_with_source(view, schemas)
         if input_estimate > config.input_token_budget:
             raise OverflowError("扩展变换后的发送视图超出输入预算。")
+        hint = convergence.update(messages) if convergence else None
+        if hint and view and view[-1]["role"] == "tool":
+            candidate = [*view[:-1], {**view[-1], "content": view[-1]["content"] + "\n\n" + hint}]
+            estimate, source = context.main_policy.estimate_with_source(candidate, schemas)
+            if estimate <= config.input_token_budget:
+                view, input_estimate, estimate_source = candidate, estimate, source
         request_details = {
             "model": redact(config.model, (config.api_key,)), "message_count": len(view),
             "context_trace": {**context.trace, "sent_source": estimate_source, "recovered": bool(recovered_results)},
@@ -303,6 +338,7 @@ async def approval_details(session_id: str, config: Config | ApprovalConfig, *, 
 async def decide_approval(
     session_id: str, token: str, choice: str, config: Config | ApprovalConfig, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, extension_runtime: WorkspaceExtensions | None = None,
+    choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
     """只由显式用户入口调用；不放宽普通 resume，也不恢复未决工具。"""
     if choice != "cancel" and isinstance(config, ApprovalConfig):
@@ -357,9 +393,113 @@ async def decide_approval(
 
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        return await _execute(task, replace(config, workspace=request["workspace"],
-                              max_steps=request["max_steps"] or config.max_steps), store, initial,
-                              on_event=on_event, extension_runtime=extension_runtime)
+        options = {"choose_child_approval": choose_child_approval} if choose_child_approval is not None else {}
+        return await _execute(task, replace(config, workspace=request["workspace"]), store, initial,
+                              on_event=on_event, extension_runtime=extension_runtime, **options)
+
+
+async def _delegate_task(task: str, *, config: Config, store: SessionStore, parent: str, skill_catalog,
+                         extensions: WorkspaceExtensions, choose_approval: ChildApproval,
+                         on_update: Callable[[ToolResult], Awaitable[None]]) -> ToolResult:
+    if not isinstance(task, str) or not task.strip():
+        return ToolResult(False, "委派需要非空的子任务说明。")
+    child_id = None
+    model = redact(config.model, (config.api_key,))
+
+    def report(status: str, label: str, detail: str = "") -> ToolResult:
+        heading = f"子 Agent {label} · {model}"
+        if child_id is not None:
+            heading += f" · 会话 {child_id}"
+        meta = {"delegation_status": status, "child_session_id": child_id, "timed_out": status == "timed_out"}
+        if status in {"failed", "timed_out"}:
+            meta["error_signature"] = f"delegate_task:{status}:{task}"
+        return ToolResult(status in {"running", "waiting_approval", "done"},
+                          heading + (f"\n{detail}" if detail else ""), meta)
+
+    def create_session() -> None:
+        nonlocal child_id
+        child_id = store.new_session(task, workspace=config.workspace, initial_model=config.model, delegated_from=parent)
+
+    async def run_child() -> AgentState:
+        await _disk(create_session)
+        with store.claim(child_id):
+            await on_update(report("running", "运行中"))
+            initial = await _disk(store.load, child_id)
+            state = await _execute(task, config, store, initial, skill_catalog=skill_catalog,
+                                   extension_runtime=extensions)
+        while state.stop_reason == "requires_approval":
+            details = await approval_details(child_id, config, store=store)
+            await on_update(report("waiting_approval", "等待审批"))
+            choice = await choose_approval(child_id, details)
+            if choice is None:
+                break
+            if choice not in ("approve", "reject"):
+                raise ValueError("子任务审批决定无效。")
+            try:
+                await on_update(report("running", "运行中"))
+                state = await decide_approval(child_id, details["token"], choice, config, store=store,
+                                              extension_runtime=extensions)
+            except StaleApprovalError:
+                continue
+        return state
+
+    def save_stop() -> str:
+        if child_id is None:
+            return ""
+        with store.claim(child_id):
+            state = store.load(child_id, allow_pending=True)
+            if state.stop_reason == "interrupted_tools":
+                return "子会话有未决工具，请核对工作区，禁止自动重放。"
+            if state.stop_reason in ("", "requires_approval"):
+                state.stop_reason = "cancelled"
+                store.append_step(child_id, state)
+        return ""
+
+    child = asyncio.create_task(run_child())
+    cleanup = None
+
+    def stop_child() -> asyncio.Task[str]:
+        nonlocal cleanup
+
+        async def stop() -> str:
+            if not child.done():
+                child.cancel()
+            await asyncio.gather(child, return_exceptions=True)
+            try:
+                return await _disk(save_stop)
+            except (OSError, ValueError, RuntimeError) as exc:
+                return f"无法确认子会话的保存状态（{type(exc).__name__}）。"
+
+        # 超时收尾期间按 Ctrl+C 也只请求一次取消，并等待同一次清理。
+        if cleanup is None:
+            cleanup = asyncio.create_task(stop())
+        return cleanup
+
+    try:
+        done, _ = await asyncio.wait((child,), timeout=DELEGATION_TIMEOUT)
+        if not done:
+            detail = await asyncio.shield(stop_child())
+            return report("timed_out", f"超时（{DELEGATION_TIMEOUT:g} 秒）", detail)
+        try:
+            state = child.result()
+        except Exception as exc:
+            detail = await asyncio.shield(stop_child())
+            return report("failed", "失败", f"{type(exc).__name__}。{detail}")
+        if state.finished:
+            return report("done", "已完成", state.messages[-1].get("content") or "子会话没有返回正文。")
+        if state.stop_reason == "requires_approval":
+            detail = await asyncio.shield(stop_child())
+            return report("failed", "失败", "当前聊天无法显示审批面板，命令未执行。" + detail)
+        return report("failed", "失败", state.stop_reason)
+    except asyncio.CancelledError:
+        stopping = stop_child()
+        while not stopping.done():
+            try:
+                await asyncio.shield(stopping)
+            except asyncio.CancelledError:
+                continue
+        await on_update(report("cancelled", "已取消", stopping.result()))
+        raise
 
 
 async def run_task(
@@ -368,6 +508,7 @@ async def run_task(
     workspace_references: bool = False, images: list[ImageAttachment] | None = None,
     extension_runtime: WorkspaceExtensions | None = None,
     initial_model: str | None = None,
+    choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
     workspace = Path(config.workspace).resolve()
@@ -380,7 +521,8 @@ async def run_task(
         config = replace(config, model=initial_model)
     catalog = await _disk(discover_skills, config)
     async with _expand_user_input(task, config, catalog, workspace_references=workspace_references,
-                                  extension_runtime=extension_runtime) as (task, workspace_files, prepared_tools):
+                                  extension_runtime=extension_runtime,
+                                  delegation=choose_child_approval is not None) as (task, workspace_files, prepared_tools):
         store = store or SessionStore(config.session_dir)
         metadata = {"workspace_files": True} if workspace_files else {}
         if initial_model is not None:
@@ -395,6 +537,8 @@ async def run_task(
         with store.claim(session_id):
             initial = await _disk(store.load, session_id)
             options = {"has_steering": has_steering} if has_steering is not None else {}
+            if choose_child_approval is not None:
+                options["choose_child_approval"] = choose_child_approval
             if prepared_tools is not None:
                 options["prepared_tools"] = prepared_tools
             return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
@@ -403,7 +547,7 @@ async def run_task(
 
 @asynccontextmanager
 async def _expand_user_input(raw, config, catalog, history=(), *, workspace_references=False, branch_info=None,
-                             extension_runtime: WorkspaceExtensions | None = None):
+                             extension_runtime: WorkspaceExtensions | None = None, delegation: bool = False):
     """展开输入，并在预检与执行之间保留同一次激活得到的工具表。"""
     template = raw.strip().startswith(PROMPT_PREFIX)
     expanded = await (_disk(expand_prompt_input, raw, config) if template else _disk(expand_skill_input, raw, catalog))
@@ -413,7 +557,7 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
     if not template and with_files == raw:
         yield with_files, workspace_files, None
         return
-    prepared = _prepare_turn_tools(config, catalog, extension_runtime)
+    prepared = _prepare_turn_tools(config, catalog, extension_runtime, delegation=delegation)
     tools = prepared.registry
     try:
         system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
@@ -439,6 +583,7 @@ async def resume_task(
     session_id: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     recover_context: bool = False, extension_runtime: WorkspaceExtensions | None = None,
+    choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -454,11 +599,9 @@ async def resume_task(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        if await _disk(store.selected_model, session_id) is not None:
-            request = await _disk(store.last_request, session_id)
-            if request:
-                config = replace(config, max_steps=request["max_steps"])
         options = {"has_steering": has_steering} if has_steering is not None else {}
+        if choose_child_approval is not None:
+            options["choose_child_approval"] = choose_child_approval
         return await _execute(task, replace(config, workspace=workspace), store, initial,
                               on_event=on_event, recover_context=recover_context,
                               extension_runtime=extension_runtime, **options)
@@ -470,6 +613,7 @@ async def submit_turn(
     steering: bool = False, on_user_saved: Callable[[], None] | None = None,
     workspace_references: bool = False, images: list[ImageAttachment] | None = None,
     extension_runtime: WorkspaceExtensions | None = None,
+    choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
     """保存正常追问或待编辑分支的原文修改后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -482,9 +626,12 @@ async def submit_turn(
         catalog = await _disk(discover_skills, config)
         draft = await _disk(store.draft_prompt, session_id) is not None
         history = initial.messages[:-1] if draft else initial.messages
+        if choose_child_approval is not None and await _disk(store.delegated_from, session_id):
+            choose_child_approval = None
         async with _expand_user_input(
             prompt, config, catalog, history, workspace_references=workspace_references,
             branch_info=partial(store.branch_info, session_id), extension_runtime=extension_runtime,
+            delegation=choose_child_approval is not None,
         ) as (prompt, workspace_files, prepared_tools):
             metadata = {"workspace_files": True} if workspace_files else {}
             image_records = [item.to_record() for item in images] if images else None
@@ -522,6 +669,8 @@ async def submit_turn(
                 on_user_saved()
             task = next(m["content"] for m in initial.messages if m["role"] == "user")
             options = {"has_steering": has_steering} if has_steering is not None else {}
+            if choose_child_approval is not None:
+                options["choose_child_approval"] = choose_child_approval
             if prepared_tools is not None:
                 options["prepared_tools"] = prepared_tools
             elif extension_runtime is not None:
@@ -536,7 +685,7 @@ class CompactSummaryBudgetError(ValueError):
 
 async def compact_session(
     session_id: str, config: Config, *, focus: str = "", store: SessionStore | None = None,
-    extension_runtime: WorkspaceExtensions | None = None,
+    extension_runtime: WorkspaceExtensions | None = None, delegation: bool = False,
 ) -> AgentState:
     """在会话锁内生成并保存摘要，沿用原始历史和停止原因。"""
     if not isinstance(focus, str) or len(focus) > 4000:
@@ -558,6 +707,8 @@ async def compact_session(
             workspace, bash_path=_shell_path(config),
             bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
         )
+        if delegation and not await _disk(store.delegated_from, session_id):
+            tools.register(replace(DELEGATE_TASK))
         if extension_runtime is None:
             load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
         else:
@@ -572,6 +723,7 @@ async def compact_session(
         context.system_prompt, _ = await _disk(
             build_system_prompt, Path(workspace), tools.names(), _shell_path(config), config.input_token_budget,
         )
+
         async def save_batch():
             context.flush(state)
             await _disk(store.append_step, session_id, state)
@@ -587,7 +739,7 @@ async def compact_session(
 
 async def summarize_branch(
     session_id: str, config: Config, *, store: SessionStore | None = None, leaving: str | None = None,
-    extension_runtime: WorkspaceExtensions | None = None,
+    extension_runtime: WorkspaceExtensions | None = None, delegation: bool = False,
 ) -> dict:
     """为分叉或显式切换的目标保存摘要，不驱动主循环或消费原文。"""
     store = store or SessionStore(config.session_dir)
@@ -629,6 +781,8 @@ async def summarize_branch(
                     workspace = await _disk(store.workspace, session_id)
                     tools = build_default_registry(workspace, bash_path=_shell_path(config),
                         bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
+                    if delegation and not await _disk(store.delegated_from, session_id):
+                        tools.register(replace(DELEGATE_TASK))
                     if extension_runtime is None:
                         load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
                     else:

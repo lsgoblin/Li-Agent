@@ -149,7 +149,6 @@ def project_extension_trust(root: Path, settings: dict, override: bool | None) -
 
 
 _RUNTIME_FIELDS = {
-    "maxSteps": "max_steps",
     "useSummary": "use_summary",
     "contextSafetyMargin": "context_safety_margin",
     "contextTokenBudget": "context_token_budget",
@@ -173,6 +172,8 @@ def _runtime_settings(path: Path, settings: dict) -> dict:
     runtime = settings.get("runtime", {})
     if not isinstance(runtime, dict):
         raise ValueError(f"{path} [runtime] 必须是 JSON 对象。")
+    # 兼容旧设置文件，步数上限只接受本次调用提供的值。
+    runtime = {key: value for key, value in runtime.items() if key != "maxSteps"}
     for key in runtime:
         if key not in _RUNTIME_FIELDS:
             # JSON 属性名也来自不可信文件，只显示形如配置键的名称。
@@ -292,7 +293,7 @@ class Config:
     api_key: str = field(repr=False)
     base_url: str
     model: str
-    max_steps: int = 200
+    max_steps: int | None = None
     no_progress_limit: int = 3
     # 文件工具的工作区根目录，也是 Bash 的初始目录。
     workspace: str = "."
@@ -302,6 +303,7 @@ class Config:
     max_output_tokens: int | None = 4_000
     context_safety_margin: int = 4_000
     use_summary: bool = True
+    convergence_hints: bool = field(default=False, kw_only=True)
     bash_options: object | None = field(default=None, repr=False, compare=False)
     bash_path: str | None = None
     bash_fallback_encoding: str | None = None
@@ -343,6 +345,8 @@ class Config:
             raise _ConfigError("image_models 必须是非空模型名称的元组。", "image_models")
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
             raise _ConfigError("session_dir 必须是非空路径。", "session_dir")
+        if type(self.convergence_hints) is not bool:
+            raise _ConfigError("convergence_hints 必须是布尔值。", "convergence_hints")
         if type(self.use_summary) is not bool:
             raise _ConfigError("use_summary 必须是布尔值。", "use_summary")
         if type(self.discovery_tools) is not bool:
@@ -355,13 +359,15 @@ class Config:
                                    "bash_fallback_encoding") from None
         if type(self.model_max_retries) is not int or not 0 <= self.model_max_retries <= 10:
             raise _ConfigError("model_max_retries 必须在 0～10 之间。", "model_max_retries")
+        if self.max_steps is not None and (type(self.max_steps) is not int or self.max_steps < 1):
+            raise _ConfigError("max_steps 必须是大于等于 1 的整数。", "max_steps")
         budget_field = "max_output_tokens"
         if self.output_token_reserve is not None:
             budget_field = "output_token_reserve"
         fields = ("no_progress_limit", "context_token_budget", "context_safety_margin", budget_field)
         if self.max_output_tokens is not None and budget_field != "max_output_tokens":
             fields += ("max_output_tokens",)
-        for name in ("max_steps", *fields):
+        for name in fields:
             value = getattr(self, name)
             minimum = 0 if name == "context_safety_margin" else 1
             if type(value) is not int or value < minimum:
@@ -453,7 +459,7 @@ class Config:
     def from_env(
         cls, *, workspace: str | None = None, session_dir: str | None = None,
         max_steps: int | None = None, env: StartupEnv | None = None,
-        session_scope: Callable[[str], tuple[str | None, int | None]] | None = None,
+        session_scope: Callable[[str], str | None] | None = None,
         trust_project_resources: bool | None = None,
         trust_project_extensions: bool | None = None,
         trust_scope: Path | None = None,
@@ -491,7 +497,7 @@ class Config:
         session_dir = cls._session_dir(env, session_dir)
         if workspace is None:
             workspace = os.environ.get("AGENT_WORKSPACE", ".").strip()
-        project, saved_max_steps = session_scope(session_dir) if session_scope else (workspace, None)
+        project = session_scope(session_dir) if session_scope else workspace
 
         def apply_settings(path: Path, settings: dict) -> None:
             for key, value in _runtime_settings(path, settings).items():
@@ -514,6 +520,7 @@ class Config:
             ("max_output_tokens", int, "整数"),
             ("context_safety_margin", int, "整数"),
             ("model_max_retries", int, "整数"),
+            ("convergence_hints", _boolean, "true 或 false"),
             ("use_summary", _boolean, "true 或 false"),
             ("discovery_tools", _boolean, "true 或 false"),
             ("no_skills", _boolean, "true 或 false"),
@@ -563,8 +570,6 @@ class Config:
         else:
             set_value("image_models", tuple(name for name, profile in profiles.items() if profile.image_input),
                       f"{user_path} [models.imageInput]")
-        if saved_max_steps is not None:
-            set_value("max_steps", saved_max_steps, "已保存的请求 [max_steps]")
         if max_steps is not None:
             set_value("max_steps", max_steps, "命令行 [--max-steps]")
         budget_fields = BUDGET_FIELDS

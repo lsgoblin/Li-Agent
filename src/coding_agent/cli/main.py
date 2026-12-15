@@ -89,7 +89,7 @@ def run_command(
     task_file: Path | None = typer.Option(None, "--file", help="从 UTF-8 文本文件读取任务"),
     stdin: bool = typer.Option(False, "--stdin", help="显式从管道或重定向读取 UTF-8 任务"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="agent 的工作目录"),
-    max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限，默认不限步数"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
     json_events: bool = typer.Option(False, "--json", help="逐行输出 JSON 运行事件"),
@@ -164,7 +164,7 @@ def run_command(
 @app.command("resume")
 def resume_command(
     session_id: str,
-    max_steps: int | None = typer.Option(None, "--max-steps", help="本轮请求步数上限，恢复沿用已用步数"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="原轮总请求步数上限，默认不限步数"),
     recover_context: bool = typer.Option(False, "--recover-context", help="溢出时允许在发送视图中省略最新工具组过大的结果正文"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
     stream: bool = typer.Option(True, "--stream/--no-stream", help="实时显示正文与工具状态"),
@@ -181,7 +181,7 @@ def resume_command(
     renderer = None
     try:
         config = Config.from_env(session_dir=sessions_dir, max_steps=max_steps,
-                                 session_scope=_session_scope(session_id, resume=True),
+                                 session_scope=_session_scope(session_id),
                                  for_chat=True,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
@@ -220,7 +220,7 @@ def rpc_command(
     listen: int | None = typer.Option(None, "--listen", min=0, max=65535,
                                      help="在 127.0.0.1 监听此 TCP 端口；0 为自动分配"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="agent 的工作目录"),
-    max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限，默认不限步数"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     skill: list[str] | None = typer.Option(None, "--skill", help="额外技能文件或目录，可重复"),
     no_skills: bool | None = typer.Option(None, "--no-skills/--skills", help="关闭自动发现，仍加载 --skill"),
@@ -256,7 +256,7 @@ def rpc_command(
 def chat_command(
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="新会话工作目录"),
     session_id: str | None = typer.Option(None, "--session", help="打开已完成的会话"),
-    max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限"),
+    max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限，默认不限步数"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir", help="会话存储目录"),
     verbose_tools: bool = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数"),
     continue_recent: bool = typer.Option(False, "--continue", "-c", help="打开当前工作区最近会话"),
@@ -305,17 +305,14 @@ def chat_command(
         raise typer.Exit(code=2) from exc
 
 
-def _session_scope(session_id: str, *, store: SessionStore | None = None, resume: bool = False):
-    def lookup(directory: str) -> tuple[str | None, int | None]:
+def _session_scope(session_id: str, *, store: SessionStore | None = None):
+    def lookup(directory: str) -> str | None:
         try:
             sessions = store if store is not None else SessionStore(directory)
-            workspace = sessions.workspace(session_id)
-            # 应用层在会话锁内再次决定选模恢复的上限。
-            request = sessions.last_request(session_id) if resume and sessions.selected_model(session_id) else None
-            return workspace, request["max_steps"] if request else None
+            return sessions.workspace(session_id)
         except FileNotFoundError:
             # 没有项目可加载，由命令沿用自己的参数校验与会话错误。
-            return None, None
+            return None
     return lookup
 
 
@@ -563,7 +560,7 @@ def approval_command(
         if decision != "cancel":
             config = Config.from_env(
                 session_dir=config.session_dir, env=env,
-                session_scope=lambda _: (details["workspace"], details["max_steps"]),
+                session_scope=lambda _: details["workspace"],
                 trust_project_resources=trust_project,
             )
         renderer = StreamRenderer(config.model if isinstance(config, Config) else "审批")

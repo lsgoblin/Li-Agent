@@ -37,7 +37,7 @@ async def run(
     *,
     stream: StreamFn,
     tools: ToolRegistry,
-    max_steps: int = 40,
+    max_steps: int | None = None,
     max_retries: int = 0,
     retry_base_delay: float = 1.0,
     no_progress_limit: int = 3,
@@ -51,8 +51,8 @@ async def run(
     """每步调用一次模型；仅在完整响应结束后执行工具。"""
     if not isinstance(task, str) or not task.strip():
         raise ValueError("task 必须是非空字符串。")
-    if type(max_steps) is not int or max_steps < 1:
-        raise ValueError("max_steps 必须是正整数。")
+    if max_steps is not None and (type(max_steps) is not int or max_steps < 1):
+        raise ValueError("max_steps 必须是正整数或 None。")
     if type(max_retries) is not int or not 0 <= max_retries <= 10:
         raise ValueError("max_retries 必须在 0～10 之间。")
     if not 0 <= retry_base_delay <= 30:
@@ -202,7 +202,8 @@ async def run(
         await emit("run_start", turn_start_step=state.turn_start_step, tokens_out=state.tokens_out)
         if state.finished:
             return state
-        for step in range(state.step + 1, state.turn_start_step + max_steps + 1):
+        step_limit = state.turn_start_step + max_steps if max_steps is not None else None
+        while step_limit is None or state.step < step_limit:
             if has_steering is not None and has_steering():
                 state.stop_reason = "steered"
                 return state
@@ -219,7 +220,7 @@ async def run(
                 return state
 
             await checkpoint()
-            state.step = step
+            state.step += 1
             turn_active = True
             await emit("turn_start", message_index=len(state.messages))
             text: list[str] = []

@@ -297,6 +297,8 @@ class SessionStore:
             not isinstance(header["workspace"], str) or not Path(header["workspace"]).is_absolute()
         ):
             raise ValueError("会话工作区必须是绝对路径。")
+        if "delegated_from" in header:
+            self._validate_delegated_from(session_id, header["delegated_from"])
 
         state = AgentState(
             messages=[self._logged_user_message(header["task"], header)], session_id=session_id,
@@ -468,11 +470,11 @@ class SessionStore:
     def new_session(
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
-        initial_model: str | None = None,
+        initial_model: str | None = None, delegated_from: str | None = None,
     ) -> str:
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model)
-        if initial_model is not None:
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from)
+        if initial_model is not None or delegated_from is not None:
             self._publish(session_id, data)
             return session_id
         self.root.mkdir(parents=True, exist_ok=True)
@@ -483,7 +485,12 @@ class SessionStore:
         return session_id
 
     @staticmethod
-    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model) -> bytes:
+    def _validate_delegated_from(session_id: str, parent: str) -> None:
+        if not isinstance(parent, str) or re.fullmatch(r"[0-9a-f]{32}", parent) is None or parent == session_id:
+            raise ValueError("委派来源会话 ID 无效。")
+
+    @staticmethod
+    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from) -> bytes:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         header = {"version": 2, "session_id": session_id, "task": task}
@@ -494,6 +501,9 @@ class SessionStore:
             header["images"] = images
         if workspace is not None:
             header["workspace"] = str(Path(workspace).resolve())
+        if delegated_from is not None:
+            SessionStore._validate_delegated_from(session_id, delegated_from)
+            header["delegated_from"] = delegated_from
         records = [header]
         if initial_model is not None:
             if not isinstance(initial_model, str) or not initial_model or any(c.isspace() for c in initial_model):
@@ -969,6 +979,9 @@ class SessionStore:
     def workspace(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("workspace")
 
+    def delegated_from(self, session_id: str) -> str | None:
+        return self._read(session_id)[2].get("delegated_from")
+
     @staticmethod
     def _validate_name(name: str) -> str:
         if (
@@ -1000,7 +1013,8 @@ class SessionStore:
             "session_id": session_id,
             "name": header.get("name") or " ".join(header["task"].split())[:80],
             "workspace": header.get("workspace"),
-            "parent_session_id": header.get("parent_session_id"),
+            "parent_session_id": header.get("parent_session_id") or header.get("delegated_from"),
+            "delegated_from": header.get("delegated_from"),
             "parent_turn": header.get("parent_turn"),
             "parent_message": header.get("parent_message"),
             "parent_node": header.get("parent_node"),
@@ -1012,9 +1026,9 @@ class SessionStore:
 
     @staticmethod
     def _check_request_info(item: Any) -> dict[str, Any]:
-        numbers = {"step", "input_estimate", "input_budget", "max_steps", "message_count"}
+        numbers = {"step", "input_estimate", "input_budget", "message_count"}
         optional = {"context_trace", "context_breakdown", "budget_sources", "output_token_reserve"}
-        nullable_limits = {"max_output_tokens"}
+        nullable_limits = {"max_steps", "max_output_tokens"}
         if (not isinstance(item, dict)
             or set(item) - optional != numbers | {"model"} | nullable_limits
             or not isinstance(item["model"], str) or not item["model"].strip()
@@ -1117,9 +1131,8 @@ class SessionStore:
         state, _, header, pending = self._read(session_id)
         if pending is not None:
             raise UncertainSessionError("工具状态未确认，禁止审批或重放。")
-        request = approval_request(state, header.get("workspace"), shell, execution_binding=execution_binding, check_policy=check_policy, allow_unbound=not check_policy)
-        request["max_steps"] = header.get("request_info", {}).get("max_steps")
-        return request
+        return approval_request(state, header.get("workspace"), shell, execution_binding=execution_binding,
+                                check_policy=check_policy, allow_unbound=not check_policy)
 
     def choose_approval(self, session_id: str, token: str, shell: str, choice: str, *, execution_binding=None) -> dict:
         """调用方持有会话锁；批准日志刷盘完成后才允许执行。"""

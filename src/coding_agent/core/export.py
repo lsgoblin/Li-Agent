@@ -66,7 +66,7 @@ def render_html(header: dict, state: dict, pending: dict | None) -> str:
         "<pre>" + escape(json.dumps({
             "session_id": header["session_id"],
             "workspace": header.get("workspace"),
-            "parent_session_id": header.get("parent_session_id"),
+            "parent_session_id": header.get("parent_session_id") or header.get("delegated_from"),
             "parent_message": header.get("parent_message"),
             "parent_node": header.get("parent_node"),
             "stop_reason": "interrupted_tools" if pending else status,

@@ -154,6 +154,8 @@ class Transcript:
             block["meta"].pop("edit_diff", None)
         if not ended and data.get("result") is not None:
             block.update(text=data["result"].content, elapsed=data.get("elapsed", 0))
+            if block["meta"].get("delegation_status") == "waiting_approval":
+                block["status"] = "待审批·未执行"
         if ended:
             result = data.get("result")
             block.update(status=("中止·结果未确认" if result is None else
@@ -162,6 +164,8 @@ class Transcript:
                 "完成" if result.ok else "失败"),
                 text=result.to_message() if result is not None else block.get("text", "") + "\n请核对会话状态，禁止自动重放。",
                 elapsed=data.get("elapsed", 0))
+            if result is None and block.get("meta", {}).get("delegation_status") == "cancelled":
+                block["status"] = "已取消·结果未确认"
             if self.interactive and result is not None and result.ok and block["name"] == "edit":
                 if diff := result.meta.get("edit_diff"):
                     block["diff"] = EditDiff(diff)

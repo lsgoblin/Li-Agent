@@ -12,10 +12,10 @@ from coding_agent.core.tools.bash import BASH, execute, resolve_bash
 from coding_agent.core.context import CompactPolicy, SummaryContext
 
 
-def paused(store, workspace, command="printf approved > approved.txt # rm", *, marked=True):
+def paused(store, workspace, command="printf approved > approved.txt # rm", *, marked=True, max_steps=6):
     sid = store.new_session("执行明确请求", workspace=workspace)
     store.record_request(sid, {"step": 1, "model": "test", "input_estimate": 100,
-                              "input_budget": 32000, "max_output_tokens": 4000, "max_steps": 6, "message_count": 1})
+                              "input_budget": 32000, "max_output_tokens": 4000, "max_steps": max_steps, "message_count": 1})
     state = store.load(sid)
     state.step = 1
     state.tokens_in, state.tokens_out = 10, 3
@@ -37,12 +37,13 @@ def paused(store, workspace, command="printf approved > approved.txt # rm", *, m
 async def test_explicit_approval_executes_one_bound_command_and_keeps_budget(tmp_path, monkeypatch, store_type):
     store = store_type(tmp_path / "sessions")
     sid = paused(store, tmp_path)
-    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path))
+    config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path),
+                    max_steps=8)
     details = await app.approval_details(sid, config, store=store)
     assert not (tmp_path / "approved.txt").exists()
 
     async def inspect(task, actual_config, actual_store, initial, **kwargs):
-        assert actual_config.max_steps == 6
+        assert actual_config.max_steps == 8
         assert (tmp_path / "approved.txt").read_text() == "approved"
         assert not (tmp_path / "should-not-exist").exists()
         assert initial.step == 1 and initial.turn_start_step == 0
@@ -250,9 +251,12 @@ async def test_live_model_continues_after_approval_decision(api_config, tmp_path
         assert not store.pending(state.session_id)
 
 
-@pytest.mark.parametrize("choice", ["approve", "reject", "escape"])
-@pytest.mark.parametrize("context_changes", [False, True])
-async def test_approval_menu_only_uses_the_displayed_request(tmp_path, monkeypatch, choice, context_changes):
+@pytest.mark.parametrize(("full_screen", "choice", "context_changes"), [
+    (False, "approve", False), (False, "reject", False), (False, "escape", False),
+    (False, "approve", True), (False, "reject", True), (False, "escape", True),
+    (True, "approve", False),
+])
+async def test_approval_menu_only_uses_the_displayed_request(tmp_path, monkeypatch, full_screen, choice, context_changes):
     from io import StringIO
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.data_structures import Size
@@ -274,6 +278,7 @@ async def test_approval_menu_only_uses_the_displayed_request(tmp_path, monkeypat
     continued = []
 
     async def continue_task(task, config, store, state, **kwargs):
+        assert config.max_steps is None
         continued.append(state.messages[-1]["content"])
         if choice == "approve":
             assert marker.read_text() == "approved"
@@ -294,7 +299,7 @@ async def test_approval_menu_only_uses_the_displayed_request(tmp_path, monkeypat
     monkeypatch.setattr(app, "_execute", continue_task)
     select = {"approve": "\x1b[A\r", "reject": "\x1b[B\r", "escape": "\x1b"}[choice]
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
-        task = asyncio.create_task(cli.chat(config, session_id=sid))
+        task = asyncio.create_task(cli.chat(config, session_id=sid, full_screen=full_screen))
         try:
             await wait_for(lambda: "Esc 拒绝" in terminal.getvalue())
             assert "允许（仅本次）" in terminal.getvalue()

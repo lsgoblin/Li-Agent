@@ -44,7 +44,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| RUN-01 | **RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md) | — |
+| RUN-01 | **RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
 | RUN-02 | **RUN-02.1**：共享应用入口、多轮提交与保存后追问；[Day 5](../history/archive/day05-log.md) | — |
 | RUN-03 | **RUN-03.1**：正文/reasoning、工具开始/结束、轮次与运行结束通知；[Day 5](../history/archive/day05-log.md)、[事件协议](../spec/runtime-events.md) | **RUN-03.2** 已实现并获审核（本机范围）：工具中途更新事件及关联、顺序和结束语义；与 TOOL-06.2 联合验收 |
 | RUN-04 | **RUN-04.1**：Ctrl+C 清理模型、子进程与在途操作后返回输入；[Day 5](../history/archive/day05-log.md) | — |
@@ -118,7 +118,8 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| LOCAL-01 | **LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。 |
+| LOCAL-01 | **LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 的 Bash 审批与接续，保留非交互暂停行为。[Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。 |
+| LOCAL-02 | **LOCAL-02.1**：普通与全屏 Chat 复用本地运行时委派子任务，记录会话关联，展示状态并回传结果，沿用审批规则和取消收尾。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [验收记录](../history/log-20261213-chat-delegation.md) | — |
 
 ## 5. 下一步建议与验收范围
 

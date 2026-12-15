@@ -11,6 +11,7 @@ from time import monotonic
 from typing import Any
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.application import in_terminal, set_app
 from prompt_toolkit.completion import Completer, Completion
 from prompt_toolkit.filters import Always, Condition
 from prompt_toolkit.layout import Window, ConditionalContainer
@@ -307,8 +308,7 @@ async def _chat(
         if session_id is not None:
             raise ValueError("--continue 与 --session 只能选择一个。")
         entries = await run_disk(store.summaries, config.workspace)
-        if entries:
-            session_id = entries[0]["session_id"]
+        session_id = next((entry["session_id"] for entry in entries if not entry.get("delegated_from")), None)
     offer_approval = False
     if session_id is not None:
         opened = check_open(store, session_id)
@@ -490,12 +490,25 @@ async def _chat(
 
     inputs.notify = print_chat
 
+    async def child_approval(child_id: str, details: dict) -> str | None:
+        if not rich_terminal or not isinstance(prompt, PromptSession):
+            return None
+        status.phase = "子 Agent 等待审批"
+        body = f"子 Agent 会话 {child_id}\n" + approval_text(details, config, interactive=True)
+        try:
+            with set_app(prompt.app):
+                async with in_terminal():
+                    return await choose_approval(terminal_text(body), status.text, child=True)
+        except EOFError:
+            raise asyncio.CancelledError() from None
+
     async def apply_approval(selected_session: str, token: str, choice: str) -> None:
         nonlocal offer_approval
         renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
         try:
             state = await run_interruptibly(inputs.run(decide_approval(selected_session, token, choice, config,
-                store=store, on_event=renderer, extension_runtime=extension_runtime), prompt))
+                store=store, on_event=renderer, extension_runtime=extension_runtime,
+                choose_child_approval=child_approval), prompt))
         except BaseException:
             renderer.close()
             raise
@@ -867,7 +880,7 @@ async def _chat(
                     focus = stripped.split(maxsplit=1)[1] if args else ""
                     print_chat("正在压缩上下文，Ctrl+C 可中止。")
                     state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store,
-                        extension_runtime=extension_runtime))
+                        extension_runtime=extension_runtime, delegation=True))
                     if state is None:
                         print_chat("已中止压缩。")
                     elif state.summary_error:
@@ -930,7 +943,7 @@ async def _chat(
                     if info["source"] and not (info["result"] and info["result"]["text"]):
                         print_chat("正在生成分支摘要，Ctrl+C 可中止。")
                         await run_interruptibly(summarize_branch(session_id, config, store=store,
-                            extension_runtime=extension_runtime))
+                            extension_runtime=extension_runtime, delegation=True))
                     display(render_branch_info, await run_disk(store.branch_info, session_id))
                 elif command == "/new":
                     clear_pending()
@@ -970,7 +983,7 @@ async def _chat(
                     if with_summary:
                         print_chat("正在生成源分支后续探索的摘要，Ctrl+C 可中止；新分支已保留。")
                         await run_interruptibly(summarize_branch(session_id, config, store=store,
-                            extension_runtime=extension_runtime))
+                            extension_runtime=extension_runtime, delegation=True))
                         display(render_branch_info, await run_disk(store.branch_info, session_id))
                 elif command == "/open":
                     selected = args[0]
@@ -991,7 +1004,7 @@ async def _chat(
                         print_chat("正在生成离开分支摘要，Ctrl+C 可中止。")
                         item = await run_interruptibly(summarize_branch(
                             selected, selected_config, store=store, leaving=session_id,
-                            extension_runtime=extension_runtime,
+                            extension_runtime=extension_runtime, delegation=True,
                         ))
                         if item is None or item["error"]:
                             reason = "已取消" if item is None else item["error"]
@@ -1052,21 +1065,24 @@ async def _chat(
                     if resume_current:
                         resume_current = False
                         turn = resume_task(session_id, config, store=store, on_event=observe,
-                                           has_steering=inputs.has_steering, extension_runtime=extension_runtime)
+                                           has_steering=inputs.has_steering, extension_runtime=extension_runtime,
+                                           choose_child_approval=child_approval)
                     elif session_id is None:
                         options = {}
                         if startup_workspace is not None and config.model != default_model:
                             options["initial_model"] = config.model
                         turn = run_task(payload, config, store=store, on_event=observe,
                                         has_steering=inputs.has_steering, workspace_references=True,
-                                        images=images, extension_runtime=extension_runtime, **options)
+                                        images=images, extension_runtime=extension_runtime,
+                                        choose_child_approval=child_approval, **options)
                     else:
                         options = {}
                         if queue is not None:
                             options = {"steering": steering, "on_user_saved": queue.popleft}
                         turn = submit_turn(session_id, payload, config, store=store, on_event=observe,
                                            has_steering=inputs.has_steering, workspace_references=True,
-                                           images=images, extension_runtime=extension_runtime, **options)
+                                           images=images, extension_runtime=extension_runtime,
+                                           choose_child_approval=child_approval, **options)
                     try:
                         state = await inputs.run(turn, prompt)
                     except FileReferenceError:

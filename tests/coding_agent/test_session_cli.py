@@ -3,12 +3,17 @@
 import asyncio
 import re
 from dataclasses import asdict, replace
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
 
+from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
+from agent_core.tools import ToolRegistry
 from coding_agent import app as runtime
+from coding_agent.cli import main as cli
 from coding_agent.cli.main import app
 from coding_agent.config import Config
 from coding_agent.core.context import SummaryResult
@@ -87,17 +92,101 @@ def test_cli_step_limit_is_validated_before_creating_session(monkeypatch, tmp_pa
     assert SessionStore(tmp_path / "sessions").list_sessions() == []
 
 
+@pytest.mark.parametrize("full_screen", [False, True])
+@pytest.mark.parametrize("limit", [None, 3])
+def test_chat_cli_limits_steps_only_when_requested(monkeypatch, tmp_path, full_screen, limit):
+    environment(monkeypatch, tmp_path)
+    tty = SimpleNamespace(isatty=lambda: True)
+    monkeypatch.setattr(cli, "sys", SimpleNamespace(stdin=tty, stdout=tty))
+    seen = []
+
+    async def chat(config, *, configure_workspace, **options):
+        seen.append((config.max_steps, configure_workspace(str(tmp_path)).max_steps, options["full_screen"]))
+
+    monkeypatch.setattr(cli, "chat", chat)
+    options = ["--full-screen"] if full_screen else []
+    if limit is not None:
+        options.extend(["--max-steps", str(limit)])
+    result = runner.invoke(app, ["chat", *options])
+    assert result.exit_code == 0, result.output
+    assert seen == [(limit, limit, full_screen)]
+
+
+@pytest.mark.parametrize(("limit", "step"), [(None, 201), (2, 2), (200, 200)])
+def test_step_limit_counts_past_200_and_resumes_saved_tool_results(monkeypatch, tmp_path, limit, step):
+    environment(monkeypatch, tmp_path)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.setenv("AGENT_USE_SUMMARY", "false")
+    monkeypatch.setenv("AGENT_FALLBACK_MODELS", "alternate")
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "40000")
+    monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
+    monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
+    (tmp_path / "progress.txt").touch()
+    requests = []
+
+    async def stream(messages, schemas, *, model, **kwargs):
+        requests.append((model, messages[-1]))
+        number = len(requests)
+        yield StreamEvent("usage", usage=Usage(3, 1))
+        if number == 201:
+            yield StreamEvent("text_delta", text="finished")
+            yield StreamEvent("done", finish_reason="stop")
+        else:
+            yield StreamEvent("tool_call", tool_call_id=f"write-{number}", tool_name="write",
+                              tool_args_raw=f'{{"path":"progress.txt","content":"{number}"}}')
+            yield StreamEvent("done", finish_reason="tool_calls")
+
+    monkeypatch.setattr(runtime, "stream_chat", stream)
+    options = [] if limit is None else ["--max-steps", str(limit)]
+    result = runner.invoke(app, ["run", "task", "--workspace", str(tmp_path), "--no-skills", "--no-stream", *options])
+    assert result.exit_code == (0 if limit is None else 1), result.output
+    store = SessionStore(tmp_path / "sessions")
+    [sid] = store.list_sessions()
+    saved = store.load(sid)
+    reason = "done" if limit is None else "max_steps"
+    assert (saved.step, saved.stop_reason, len(requests)) == (step, reason, step)
+    assert (saved.tokens_in, saved.tokens_out) == (step * 3, step)
+    assert store.last_request(sid)["max_steps"] == limit
+
+    if limit == 200:
+        assert (tmp_path / "progress.txt").read_text() == "200"
+        # 旧日志中的整数上限和已选模型不会为新的续跑设置上限。
+        with store.claim(sid):
+            store.select_model(sid, "alternate")
+        monkeypatch.setattr(ToolRegistry, "get", lambda *_: pytest.fail("saved tool was replayed"))
+        resume = ["resume", sid, "--no-skills", "--no-stream"]
+        capped = runner.invoke(app, [*resume, "--max-steps", "200"])
+        assert capped.exit_code == 1 and "max_steps" in capped.output
+        assert store.load(sid) == saved and len(requests) == 200
+        result = runner.invoke(app, resume)
+        assert result.exit_code == 0, result.output
+        final = store.load(sid)
+        assert (final.step, final.turn_start_step, final.stop_reason) == (201, saved.turn_start_step, "done")
+        assert (final.tokens_in, final.tokens_out) == (603, 201)
+        assert final.messages[:-1] == saved.messages
+        assert len(requests) == 201 and requests[-1] == ("alternate", saved.messages[-1])
+        assert store.last_request(sid)["max_steps"] is None
+
+    diagnosis = runner.invoke(app, ["diagnose", sid])
+    assert diagnosis.exit_code == 0, diagnosis.output
+    if limit != 2:
+        assert "steps=201 turn_steps=201" in diagnosis.output and "max_steps=unlimited" in diagnosis.output
+    else:
+        assert "steps=2 turn_steps=2" in diagnosis.output and "max_steps=2" in diagnosis.output
+
+
 @pytest.mark.parametrize(("decision", "reason", "code"), [
     ("approve", "done", 0),
     ("reject", "done", 0),
-    ("reject", "max_steps", 1),
+    ("reject", "no_progress", 1),
     ("cancel", "requires_approval", 1),
     ("approve", "requires_approval", 2),
 ])
-def test_approval_decision_exit(monkeypatch, tmp_path, decision, reason, code):
+@pytest.mark.parametrize("max_steps", [6, None])
+def test_approval_decision_exit(monkeypatch, tmp_path, decision, reason, code, max_steps):
     environment(monkeypatch, tmp_path)
     store = SessionStore(tmp_path / "sessions")
-    sid = paused(store, tmp_path)
+    sid = paused(store, tmp_path, max_steps=max_steps)
     before = store.load(sid)
     details = asyncio.run(runtime.approval_details(sid, Config.from_env()))
     settings = tmp_path / ".coding-agent/settings.json"
@@ -107,7 +196,7 @@ def test_approval_decision_exit(monkeypatch, tmp_path, decision, reason, code):
     continued = []
 
     async def continue_locally(task, config, store, initial, **kwargs):
-        assert config.max_steps == 6
+        assert config.max_steps is None
         if decision == "reject":
             assert "用户拒绝" in initial.messages[-1]["content"]
         continued.append(initial)
