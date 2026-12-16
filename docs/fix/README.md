@@ -28,6 +28,11 @@
 | [FIX-013](#fix-013) | 缺陷 | 浅色终端的 Markdown 行内代码显示黑底 | 2026-12-12 | 已修 |
 | [FIX-014](#fix-014) | 缺陷 | 自动摘要来源超出预算后未生成历史摘要 | 2026-12-13 | 已修 |
 | [FIX-015](#fix-015) | 已知限制 | 截断后的彩色终端输出经转义仍超过输入预算 | 2026-12-13 | 已修 |
+| [FIX-017](#fix-017) | 缺陷 | 交互式 run、resume 和 approval 遇到 Bash 审批直接退出 | 2026-12-15 | 已修 |
+| [FIX-019](#fix-019) | 性能 | Live 每片重排全部历史 | 2026-12-16 | 已修 |
+| [FIX-020](#fix-020) | 性能 | 恢复后丢失主请求前缀计量 | 2026-12-16 | 已修 |
+| [FIX-021](#fix-021) | 缺陷 | 参数未拼完时断流缺少阶段证据 | 2026-12-16 | 已修 |
+| [FIX-022](#fix-022) | 已知限制 | 任务限定项目内写入时 Bash 仍能写到外部 | 2026-12-16 | 已知限制 |
 
 ---
 
@@ -255,3 +260,36 @@
 - 发现日期为 2026-12-13，状态为已修。见[64,000 输入预算回归及真实端点验收](../history/log-20261214-tool-result-budget.md)。
 - 现象与影响见体素游戏评估第 4.2 节。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
 - 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见配对组离线复现。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
+
+<a id="fix-017"></a>
+
+## FIX-017 交互式 run、resume 和 approval 遇到 Bash 审批直接退出
+
+- 2026-12-15 发现，2026-12-16 本地已修。位置为 `src/coding_agent/cli/main.py` 的 run、resume 和 approval 入口。见 [Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24)。
+- 现场会话第 48 步的布局检查命令含 `rm layout-check.js`，命中 ASK。整条命令未执行，保存为 `requires_approval` 后退出，终端未提供即时决定选项。离线分类确认移除清理段后其余部分为 ALLOW。
+
+- 12 月 16 日复现第 30 步审批后，第 34 步遇到新的请求直接退出。见 [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) 和[逐条审批测试](../../tests/coding_agent/test_cli_interactive_approval.py)。
+
+<a id="fix-019"></a>
+
+## FIX-019 Live 每片重排全部历史
+
+- 2026-12-16 本地已修。`StreamRenderer.visual_event` 每片同步调用完整排版和刷新。[固定流回放](../history/log-20261216-stream-prefix.md#stream)中 512 片连同结束事件共刷新 513 次。
+
+<a id="fix-020"></a>
+
+## FIX-020 恢复后丢失主请求前缀计量
+
+- 2026-12-16 本地已修。`SummaryContext.restore` 在同前缀恢复时无可用样本。[离线复现](../history/log-20261216-stream-prefix.md#prefix)中缺样本组估算 30,266，连续组 14,263，预算 18,000 下触发结果不同。旧快照缺少样本。
+
+<a id="fix-021"></a>
+
+## FIX-021 参数未拼完时断流缺少阶段证据
+
+- 2026-12-16 本地已修。模型适配器收到工具参数片但未形成完整工具调用时，外层未收到事件，无法区分首片前断流，超时可能触发重试。见[本地断流记录](../history/log-20261216-p1.md)。
+
+<a id="fix-022"></a>
+
+## FIX-022 任务限定项目内写入时 Bash 仍能写到外部
+
+- 2026-12-16 已知限制。本地工厂对照中有工作区外临时脚本及清理记录。[macOS 本地验证](../history/log-20261216-p1.md)覆盖已识别的工作区限定任务。未识别的自然语言、独立子目录范围与其他平台的能力仍有限。

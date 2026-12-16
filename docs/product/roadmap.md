@@ -44,12 +44,12 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| RUN-01 | **RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
+| RUN-01 | [持续运行验收样例](../history/log-20261216-p1.md)。**RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
 | RUN-02 | **RUN-02.1**：共享应用入口、多轮提交与保存后追问；[Day 5](../history/archive/day05-log.md) | — |
 | RUN-03 | **RUN-03.1**：正文/reasoning、工具开始/结束、轮次与运行结束通知；[Day 5](../history/archive/day05-log.md)、[事件协议](../spec/runtime-events.md) | **RUN-03.2** 已实现并获审核（本机范围）：工具中途更新事件及关联、顺序和结束语义；与 TOOL-06.2 联合验收 |
 | RUN-04 | **RUN-04.1**：Ctrl+C 清理模型、子进程与在途操作后返回输入；[Day 5](../history/archive/day05-log.md) | — |
 | RUN-05 | **RUN-05.1**：安全批次边界方向调整、结束后处理后续消息、取回未消费输入；[Day 7](../history/archive/day07-log.md) | — |
-| RUN-06 | **RUN-06.1**：识别模型错误并停止；[Day 2](../history/archive/day02-log.md) | **RUN-06.2** 待实施：暂时性错误有限重试、等待提示与中止；不重放已完成工具 |
+| RUN-06 | [分片诊断与中断恢复](../history/log-20261216-p1.md)。**RUN-06.1**：识别模型错误并停止；[Day 2](../history/archive/day02-log.md) | **RUN-06.2** 暂时性错误有限重试、等待提示与中止已通过本地回环验证，未重放已完成工具 |
 | RUN-07 | **RUN-07.1**：顺序执行完整工具批次；[Day 2](../history/archive/day02-log.md) | **RUN-07.2** 待实施：可并行工具调度，明确冲突、顺序、失败、取消及日志边界 |
 
 ### 4.3 编程工具
@@ -61,7 +61,7 @@
 | TOOL-03 | **TOOL-03.1**：write 创建/覆盖文件及父目录、安全替换和取消收尾；[Day 6](../history/archive/day06-log.md)，`838200a` | — |
 | TOOL-04 | **TOOL-04.1**：Bash 语义、shell 配置、自动查找和缺失提示；[Day 6](../history/archive/day06-log.md)，`01b4aa8` | — |
 | TOOL-05 | **TOOL-05.1**：可选 grep / find / ls 及结果边界；[Day 6](../history/archive/day06-log.md)，`12b4ccb` | — |
-| TOOL-06 | **TOOL-06.1**：有界头尾输出、UTF-8 优先与回退、超时/取消清理；[Day 1](../history/archive/day01-log.md)、[Day 6](../history/archive/day06-log.md) | **TOOL-06.2** 已实现并获审核（本机范围）：执行中持续输出、有界展示及取消收尾；依赖 RUN-03.2 |
+| TOOL-06 | [长日志与重复读取](../history/log-20261216-p1.md)。**TOOL-06.1**：有界头尾输出、UTF-8 优先与回退、超时/取消清理；[Day 1](../history/archive/day01-log.md)、[Day 6](../history/archive/day06-log.md) | **TOOL-06.2** 已实现并获审核（本机范围）：执行中持续输出、有界展示及取消收尾；依赖 RUN-03.2 |
 
 ### 4.4 项目上下文与配置
 
@@ -71,7 +71,7 @@
 | CTX-02 | **CTX-02.1**：用户/项目规则发现、Git 范围、层级及 .AGENTS.md 兼容；[Day 6](../history/archive/day06-log.md)，`be5f01e` | — |
 | CTX-03 | **CTX-03.1**：Config、环境变量及 .env 配置；通用 AGENT_* 配置已提交 dc67532；随后移除旧配置与默认值（改动已获审核）；[配置说明](manual.md#3-配置参考) | **CTX-03.2** 待实施：用户/项目配置、CLI 与环境的优先级、非法设置诊断及作用域 |
 | CTX-04 | — | **CTX-04.1** 待实施：项目资源加载信任、非交互行为及可执行资源边界；依赖 CTX-03.2 |
-| CTX-05 | **CTX-05.1** 与 TOOL-06.1 支持[最新工具结果动态预算](../history/log-20261214-tool-result-budget.md)。与 SES-01.1 共用[分批摘要和持久化恢复](../history/log-20261214-summary-batches.md)。实现预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量。[Day 3](../history/archive/day03-log.md) **CTX-05.3** 普通与全屏聊天及 `resume` 省略请求的输出上限参数，显示本地输出预留，支持预算诊断和截断接续。[Issue #1](https://github.com/lsgoblin/Li-Agent/issues/1) · [验收记录](../history/log-20261213-server-output-limit.md) | **CTX-05.2** 已核对[1M 本地预算与分档请求](../history/log-20261214-context-boundary.md)。[输入估算基线](../reports/20261214-token-baseline/README.md)与 [DeepSeek-V4.1-Flash 独立对照](../reports/20261214-token-calibration/README.md)已覆盖前缀变化、增量估算和完整组保留。其他模型、端点硬上限和长会话效果仍需验证 |
+| CTX-05 | [恢复校准、摘要与流式回放](../history/log-20261216-stream-prefix.md)（CTX-05.2 / UI-03）。**CTX-05.1** 与 TOOL-06.1 支持[最新工具结果动态预算](../history/log-20261214-tool-result-budget.md)。与 SES-01.1 共用[分批摘要和持久化恢复](../history/log-20261214-summary-batches.md)。实现预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量。[Day 3](../history/archive/day03-log.md) **CTX-05.3** 普通与全屏聊天及 `resume` 省略请求的输出上限参数，显示本地输出预留，支持预算诊断和截断接续。[Issue #1](https://github.com/lsgoblin/Li-Agent/issues/1) · [验收记录](../history/log-20261213-server-output-limit.md) | **CTX-05.2** 已核对[1M 本地预算与分档请求](../history/log-20261214-context-boundary.md)。[输入估算基线](../reports/20261214-token-baseline/README.md)与 [DeepSeek-V4.1-Flash 独立对照](../reports/20261214-token-calibration/README.md)已覆盖前缀变化、增量估算和完整组保留。其他模型、端点硬上限和长会话效果仍需验证 |
 | CTX-06 | **CTX-06.1**：手动 compact、指定重点、失败保护及继续对话；[Day 7](../history/archive/day07-log.md)，`751e72b` | — |
 
 ### 4.5 会话管理
@@ -118,7 +118,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| LOCAL-01 | **LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 的 Bash 审批与接续，保留非交互暂停行为。[Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。 |
+| LOCAL-01 | [项目内写入限制](../history/log-20261216-p1.md)。**LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 和 approval 接续时复用 chat 审批面板，非交互入口保留暂停行为。[逐条审批回归](../../tests/coding_agent/test_cli_interactive_approval.py) · [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) · [Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。 |
 | LOCAL-02 | **LOCAL-02.1**：普通与全屏 Chat 复用本地运行时委派子任务，记录会话关联，展示状态并回传结果，沿用审批规则和取消收尾。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [验收记录](../history/log-20261213-chat-delegation.md) | — |
 
 ## 5. 下一步建议与验收范围
