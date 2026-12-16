@@ -22,6 +22,7 @@ from agent_core.state import AgentState
 from agent_core.tools import Tool, ToolRegistry, ToolResult
 
 from .config import Config
+from .core.safety import project_only
 from .core.convergence import Convergence
 from .core.approval import StaleApprovalError
 from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
@@ -133,11 +134,24 @@ async def _execute(
     )
     context.restore(initial)
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
-    if choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id):
+    scoped = project_only(initial.messages)
+    if scoped or (choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id)):
         choose_child_approval = None
     active_tools = prepared_tools or _prepare_turn_tools(config, skill_catalog, extension_runtime,
                                                         delegation=choose_child_approval is not None)
     tools, extensions, extension_diagnostics = active_tools.registry, active_tools.extensions, active_tools.diagnostics
+    if scoped:
+        # 仅暴露受路径规则或子进程限制保护的内置工具。
+        restricted = ToolRegistry()
+        allowed = {"read", "edit", "write", "bash"}
+        if config.discovery_tools:
+            allowed.update(("find", "ls", "grep"))
+        for name in tools.names():
+            if name in allowed:
+                restricted.register(tools.get(name))
+        tools = restricted
+        bash = tools.get("bash")
+        bash.execute = partial(bash.execute, project_only=True)
     if choose_child_approval is not None:
         tools.get(DELEGATE_TASK.name).execute = partial(
             _delegate_task, config=config, store=store, parent=initial.session_id,
@@ -161,6 +175,8 @@ async def _execute(
                 _shell_path(config), config.input_token_budget,
                 skill_catalog,
             )
+            if scoped:
+                prompt_sections.append(("system", "用户限定仅在工作区内写入。脚本、重定向、缓存、临时文件和清理也必须在工作区内，禁止写入 /tmp。"))
             context.system_prompt = "\n\n".join(text for _, text in prompt_sections)
         view = None
         if not recovered_results:
@@ -313,7 +329,9 @@ def _shell_path(config):
 
 async def _approval_plan(store, session_id, shell, config):
     request = await _disk(store.approval, session_id, shell, check_policy=False)
-    context = resolve_context(request["arguments"]["command"], request["workspace"], config.bash_options, shell)
+    state = await _disk(store.load, session_id)
+    context = resolve_context(request["arguments"]["command"], request["workspace"], config.bash_options, shell,
+                              project_only=project_only(state.messages))
     binding = context_binding(context, config.bash_options)
     return request, context, binding
 
@@ -381,7 +399,7 @@ async def decide_approval(
                 result = await execute_bash(**request["execution_arguments"], workspace_root=request["workspace"], shell_path=shell,
                     fallback_encoding=config.bash_fallback_encoding, on_update=update,
                     approved_command=(context["command"], context["cwd"]),
-                    options=config.bash_options, _context=context)
+                    options=config.bash_options, _context=context, project_only=project_only(state.messages))
                 await _disk(store.finish_approval, session_id, token, result.to_message())
                 saved = True
             finally:

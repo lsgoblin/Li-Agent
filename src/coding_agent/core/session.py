@@ -1089,11 +1089,22 @@ class SessionStore:
 
     @staticmethod
     def _check_metrics(item: Any) -> dict:
-        if (not isinstance(item, dict) or set(item) != {"model", "purpose", "elapsed", "outcome", "usage"}
+        if (not isinstance(item, dict) or set(item) - {"stream"} != {"model", "purpose", "elapsed", "outcome", "usage"}
             or item["purpose"] not in ("main", "summary", "branch_summary")
             or any(not isinstance(item[k], str) or not item[k] for k in ("model", "outcome"))
             or type(item["elapsed"]) not in (int, float) or not math.isfinite(item["elapsed"]) or item["elapsed"] < 0):
             raise ValueError("请求指标无效。")
+        if "stream" in item:
+            trace = item["stream"]
+            if (not isinstance(trace, dict) or set(trace) != {"chunks", "first", "last", "phase", "errors"}
+                or type(trace["chunks"]) is not int or trace["chunks"] < 0
+                or trace["phase"] not in ("before", "other", "text", "reasoning", "tool")
+                or not isinstance(trace["errors"], list) or len(trace["errors"]) > 6
+                or any(not isinstance(name, str) or len(name) > 128 for name in trace["errors"])
+                or (not trace["chunks"] and (trace["first"] is not None or trace["last"] is not None))
+                or (trace["chunks"] and (any(type(trace[k]) not in (float, int) for k in ("first", "last"))
+                                         or not 0 <= trace["first"] <= trace["last"] <= item["elapsed"]))):
+                raise ValueError("分片指标无效。")
         usage = item["usage"]
         if usage is not None:
             names = {"prompt_tokens", "completion_tokens", "cache_read_tokens", "cache_write_tokens"}

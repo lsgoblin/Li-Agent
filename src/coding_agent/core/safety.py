@@ -76,3 +76,26 @@ class SafetyPolicy:
                 return Decision.ASK
 
         return Decision.ALLOW
+
+
+# 只从用户消息识别明确的项目内写入要求。作用范围为已绑定工作区。
+_PROJECT_ONLY = re.compile(
+    r"(?:仅|只)(?:允许|能|可|限)?(?:在|向)?(?:当前|此|该|本|指定的?)?(?:项目|工程|工作区|仓库|目录)"
+    r"(?:根?目录)?(?:中|内|下)(?:进行)?(?:写|创建|新增|修改|操作|生成|保存|删除|读写)"
+    r"|(?:仅|只)(?:允许|能|可|限)?(?:在)?(?:当前|此|该|本)?(?:项目|工作区|仓库)(?:目录)?内(?:[。，,！!]|$)"
+    r"|(?:仅|只)(?:能|可|允许)?(?:在|向)[^，。；\n]{1,160}目录(?:内|下)(?:写|创建|新增|修改|操作|生成|保存|删除|读写)"
+    r"|(?:写入范围|文件写入范围)[:：](?:仅限)?(?:项目|工作区|仓库)(?:目录)?(?:内)?"
+    r"|(?:禁止|不得|不要|不允许)在(?:项目|工作区|仓库|此|该)(?:目录)?(?:之|以)?外(?:写|创建|生成|修改|删除|操作)"
+    r"|(?:只能|仅能|只允许|仅允许|必须)(?:在|向)(?:当前|此|本|该)?(?:项目|仓库|工程|工作区)(?:根?目录)?(?:内|下)"
+    r"|(?:禁止|不得|不要)(?:写入|修改|删除|创建)(?:项目|工作区|仓库)(?:目录)?(?:之|以)?外"
+    r"|(?:write|create|modify)files?only(?:in|inside|within)(?:the)?(?:project|workspace|repository)"
+    r"|only(?:write|create|modify)(?:files?)?(?:in|inside|within)(?:the)?(?:project|workspace|repository)",
+    re.I,
+)
+
+
+def project_only(messages):
+    from .skill_message import display_user_message
+
+    return any(m["role"] == "user" and _PROJECT_ONLY.search(re.sub(r"\s+", "", display_user_message(m)))
+               for m in messages)

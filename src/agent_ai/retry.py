@@ -6,6 +6,8 @@ from openai import APIConnectionError
 
 
 def retry_delay(error, attempt, base_delay=1.0):
+    if getattr(error, "partial_stream", False):
+        return None
     status = getattr(error, "status_code", None)
     if not (isinstance(error, (APIConnectionError, TimeoutError)) or
             type(status) is int and (status in (408, 429) or 500 <= status < 600)):

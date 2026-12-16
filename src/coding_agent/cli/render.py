@@ -313,6 +313,12 @@ def render_diagnostics(
     else:
         lines.append("最后主模型请求：unknown（旧日志未记录，或请求尚未形成完整快照）")
     lines.extend(_diagnostic_history(info))
+    if metrics := info.get("request_metrics"):
+        latest = metrics[-1]
+        if trace := latest.get("stream"):
+            errors = " → ".join(trace["errors"]) or "无"
+            lines.append(f"最近流 {latest['purpose']} 分片={trace['chunks']} 阶段={trace['phase']} "
+                         f"首片秒={trace['first']} 末片秒={trace['last']} 异常链={errors}")
     if info["uncheckpointed_request"]:
         attempt = info["uncheckpointed_request"]
         if attempt["max_steps"] is None:

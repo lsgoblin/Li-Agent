@@ -53,7 +53,8 @@ def truncate_tail(content, max_lines=MAX_LINES, max_bytes=MAX_BYTES):
 
 
 class OutputAccumulator:
-    def __init__(self, max_lines=MAX_LINES, max_bytes=MAX_BYTES, *, encoding="utf-8"):
+    def __init__(self, max_lines=MAX_LINES, max_bytes=MAX_BYTES, *, encoding="utf-8", log_dir=None):
+        self.log_dir = log_dir
         if type(max_lines) is not int or type(max_bytes) is not int or max_lines < 1 or max_bytes < 1:
             raise ValueError("Output limits must be positive")
         self.max_lines, self.max_bytes = max_lines, max_bytes
@@ -105,7 +106,7 @@ class OutputAccumulator:
         if self.closed:
             raise ValueError("Cannot persist closed output")
         try:
-            self.file = NamedTemporaryFile(prefix="li-agent-bash-", suffix=".log", delete=False)
+            self.file = NamedTemporaryFile(dir=self.log_dir, prefix="li-agent-bash-", suffix=".log", delete=False)
             path = str(Path(self.file.name).resolve())
             for data in self.raw_chunks:
                 self._write(data)

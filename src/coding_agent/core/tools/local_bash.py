@@ -124,7 +124,7 @@ def shell_command(shell: str, command: str) -> tuple[list[str], bytes | None]:
     return [shell, "-c", command], None
 
 
-async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_path=None):
+async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_path=None, write_root=None):
     """Deliver both streams in callback receipt order; callbacks may be async.
 
     Reader backpressure and StreamReader limits bound queued bytes. This does not
@@ -136,6 +136,12 @@ async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_
         raise ValueError("工作区必须是目录。")
     shell = resolve_bash(shell_path)
     argv, input_bytes = shell_command(str(shell), command)
+    if write_root is not None:
+        if sys.platform != "darwin":
+            raise ValueError("当前平台无法限制 Bash 写入范围，请改用工作区文件工具。")
+        profile = ('(version 1)(allow default)(deny file-write*)'
+                   '(allow file-write* (subpath (param "ROOT")) (literal "/dev/null"))')
+        argv = ["/usr/bin/sandbox-exec", "-D", f"ROOT={write_root}", "-p", profile, *argv]
     if input_bytes is not None:
         # Keep the Linux owner alive until its pipes fall idle; the legacy
         # Windows bridge otherwise closes when the immediate Linux parent exits.

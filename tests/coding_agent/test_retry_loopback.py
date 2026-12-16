@@ -152,7 +152,8 @@ async def test_loopback_auth_error_fails_fast_without_retry(tmp_path):
     assert errors and errors[0].data["http_status"] == 401
 
 
-async def test_loopback_403_catalog_switch_resumes_with_model_effort_and_keeps_tool_history(tmp_path, monkeypatch):
+@pytest.mark.parametrize("limit", [None, 4000])
+async def test_loopback_403_catalog_switch_resumes_with_model_effort_and_keeps_tool_history(tmp_path, monkeypatch, limit):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     server = LoopbackModel([
         tool_response("write-once", "write", '{"path":"marker.txt","content":"once"}'),
@@ -163,6 +164,8 @@ async def test_loopback_403_catalog_switch_resumes_with_model_effort_and_keeps_t
     with server:
         config = _config(tmp_path, server.base_url, max_steps=3, model_max_retries=2,
                          model_profiles={"backup": ModelProfile(reasoning_effort="high")})
+        if limit is not None:
+            config = replace(config, max_output_tokens=limit)
         store = SessionStore(config.session_dir)
         first = await app.run_task("write a marker", config, store=store, on_event=events.append)
         assert first.stop_reason == "model_error:PermissionDeniedError" and first.step == 2
@@ -178,7 +181,10 @@ async def test_loopback_403_catalog_switch_resumes_with_model_effort_and_keeps_t
     assert [body["model"] for body in requests] == ["test-model", "test-model", "backup"]
     assert all("reasoning_effort" not in body for body in requests[:2])
     assert requests[-1]["reasoning_effort"] == "high"
-    assert requests[-1]["max_tokens"] == requests[0]["max_tokens"] == config.max_output_tokens
+    if config.max_output_tokens is None:
+        assert all("max_tokens" not in body for body in requests)
+    else:
+        assert all(body["max_tokens"] == config.max_output_tokens for body in requests)
     assert requests[-1]["messages"] == requests[1]["messages"]
     assert sum(event.kind == "tool_start" for event in events) == 1
     assert final.finished and final.step == 3 and final.turn_start_step == first.turn_start_step

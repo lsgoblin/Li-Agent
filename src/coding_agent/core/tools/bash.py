@@ -38,7 +38,7 @@ _UNSET = object()
 async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
                   shell_path: str | None = None, fallback_encoding: str | None = None,
                   approved_command: tuple[str, str] | None = None, on_update=None,
-                  options=None, _context=None,
+                  options=None, _context=None, project_only=False,
                   **unknown) -> ToolResult:
     arguments = {"command": command, **unknown}
     if timeout is not _UNSET:
@@ -52,7 +52,7 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
     if decision is Decision.DENY:
         return ToolResult(False, "命令被安全策略拒绝。", meta={"decision": "deny"})
     try:
-        context = _context or resolve_context(command, workspace_root, options, shell_path)
+        context = _context or resolve_context(command, workspace_root, options, shell_path, project_only=project_only)
     except (OSError, ValueError) as exc:
         return ToolResult(False, str(exc))
     actual_decision = SafetyPolicy(context["cwd"]).check_command(context["command"])
@@ -63,6 +63,12 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
     if (decision is Decision.ASK or actual_decision is Decision.ASK) and not approved:
         return ToolResult(False, "该命令需要人工审批，尚未执行。",
                           meta={"decision": "ask", "requires_approval": True, "approval_contract": 3})
+
+    root = None
+    if project_only:
+        root = str(Path(workspace_root).resolve(strict=True))
+        if (options and options.operations) or not Path(context["cwd"]).resolve().is_relative_to(root):
+            return ToolResult(False, "无法保证实际命令在限定工作区内写入。", meta={"decision": "deny"})
 
     accumulator = None
     started = monotonic()
@@ -126,13 +132,14 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
             await asyncio.gather(publisher, return_exceptions=True)
 
     try:
-        accumulator = OutputAccumulator(encoding=fallback_encoding or "utf-8")
+        accumulator = OutputAccumulator(encoding=fallback_encoding or "utf-8", log_dir=root)
         await publish(await snapshot())
         if on_update is not None:
             publisher = asyncio.create_task(updates())
         backend = options.operations if options is not None and options.operations else execute_local
         job = asyncio.create_task(backend(context["command"], context["cwd"], on_data=on_data,
-                                         timeout=duration, env=context["env"], shell_path=context["shell_path"]))
+                                         timeout=duration, env=context["env"], shell_path=context["shell_path"],
+                                         **({"write_root": root} if root else {})))
         try:
             if publisher is not None:
                 done, _ = await asyncio.wait({job, publisher}, return_when=asyncio.FIRST_COMPLETED)

@@ -6,6 +6,8 @@ from dataclasses import asdict, replace
 from decimal import Decimal
 from time import monotonic
 
+from agent_ai.openai_compatible import chunk_observer
+
 from ..config import PRICE_BUCKETS, Config, ModelPricing
 from .disk import run_disk
 from .export import redact
@@ -15,9 +17,31 @@ async def measured_stream(stream, messages, schemas, *, store, session_id, confi
     started = monotonic()
     usage = None
     outcome = "incomplete"
-    response = stream(messages, schemas)
+    trace = {"chunks": 0, "first": None, "last": None, "phase": "before", "errors": []}
+
+    def observe(kind, reported):
+        nonlocal usage
+        # 终帧后断线仍可在独立指标保留已回报用量，不把未确认响应交给主循环。
+        usage = reported
+        now = max(0.0, monotonic() - started)
+        if not trace["chunks"]:
+            trace["first"] = now
+        trace["last"] = now
+        trace["chunks"] += 1
+        if kind != "other" or trace["phase"] == "before":
+            trace["phase"] = kind
+
+    response = None
     try:
-        async for event in response:
+        response = stream(messages, schemas)
+        while True:
+            token = chunk_observer.set(observe)
+            try:
+                event = await anext(response)
+            except StopAsyncIteration:
+                break
+            finally:
+                chunk_observer.reset(token)
             if event.kind == "usage":
                 usage = event.usage
             if event.kind == "done" and event.finish_reason:
@@ -33,16 +57,25 @@ async def measured_stream(stream, messages, schemas, *, store, session_id, confi
         outcome = "cancelled"
         raise
     except Exception as exc:
+        if trace["phase"] in ("tool", "text", "reasoning"):
+            exc.partial_stream = True
+        cause = exc
+        secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
+        while cause is not None and len(trace["errors"]) < 6:
+            trace["errors"].append(redact(type(cause).__name__[:96], secrets))
+            cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
         status = getattr(exc, "status_code", None)
-        outcome = f"http_{status}" if type(status) is int else type(exc).__name__
+        outcome = f"http_{status}" if type(status) is int else trace["errors"][0]
         raise
     finally:
         try:
-            await response.aclose()
+            if response is not None:
+                await response.aclose()
         finally:
             await run_disk(store.record_metrics, session_id, {
                 "model": redact(config.model, (config.api_key,)), "purpose": purpose,
                 "elapsed": max(0.0, monotonic() - started), "outcome": outcome,
+                "stream": trace,
                 "usage": asdict(usage) if usage is not None else None,
             })
 

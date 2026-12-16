@@ -4,12 +4,17 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from typing import Any
+from contextvars import ContextVar
 
 from openai import NOT_GIVEN, AsyncOpenAI, AsyncStream
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionChunk
 
 from .types import REASONING_EFFORTS, StreamEvent, Usage
+
+
+# 仅在消费当前流时安装，观察 SDK 分片，不转发工具参数或正文。
+chunk_observer = ContextVar("chunk_observer", default=None)
 
 
 class _RawCompletionUsage(CompletionUsage):
@@ -87,6 +92,11 @@ async def stream_chat(
             async for chunk in response:
                 if chunk.usage is not None:
                     usage = parse_usage(chunk.usage)
+                if observe := chunk_observer.get():
+                    delta = chunk.choices[0].delta if chunk.choices else None
+                    observe("tool" if delta and delta.tool_calls else
+                            "text" if delta and delta.content else
+                            "reasoning" if delta and getattr(delta, "reasoning_content", None) else "other", usage)
 
                 if not chunk.choices:
                     continue

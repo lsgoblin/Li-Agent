@@ -27,7 +27,7 @@ class BashOptions:
             raise ValueError("spawn_hook 必须可调用。")
 
 
-def resolve_context(command, cwd, options=None, shell_path=None):
+def resolve_context(command, cwd, options=None, shell_path=None, *, project_only=False):
     options = options or BashOptions()
     if options.spawn_hook is not None and options.spawn_hook_is_pure is not True:
         raise ValueError("spawn_hook 只允许应用显式声明的同步、无副作用上下文解析函数。")
@@ -43,6 +43,9 @@ def resolve_context(command, cwd, options=None, shell_path=None):
     if not isinstance(context["env"], dict) or any(not isinstance(k, str) or not isinstance(v, str)
             or "\0" in k + v or "=" in k for k, v in context["env"].items()):
         raise ValueError("实际 env 必须是无空字节的字符串映射。")
+    if project_only:
+        root = str(Path(cwd).resolve(strict=True))
+        context = {**context, "env": {**context["env"], "TMPDIR": root, "TEMP": root, "TMP": root}}
     return {**context, "env": dict(context["env"]),
             "shell_path": str(resolve_bash(options.shell_path or getattr(options.operations, "shell_path", None) or shell_path))}
 

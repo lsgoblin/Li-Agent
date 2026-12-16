@@ -69,6 +69,9 @@ async def test_bash_reports_no_installation(tmp_path, monkeypatch):
     monkeypatch.delenv("ProgramFiles", raising=False)
     monkeypatch.delenv("ProgramFiles(x86)", raising=False)
     monkeypatch.setenv("PATH", str(tmp_path))
+    # POSIX 还会优先检查绝对路径，仅清空 PATH 不能模拟未安装。
+    is_file = Path.is_file
+    monkeypatch.setattr(Path, "is_file", lambda path: path != Path("/bin/bash") and is_file(path))
     bash = build_default_registry(str(tmp_path)).get("bash")
     result = await bash.execute("echo unexpected")
     assert not result.ok
