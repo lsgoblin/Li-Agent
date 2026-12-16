@@ -21,6 +21,9 @@ from coding_agent.core.images import load_images
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.export import redact
+from coding_agent.core.approval import StaleApprovalError
+from .approval_choice import choose_approval
+from .render import approval_text, terminal_text
 
 from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
 from .chat import chat
@@ -83,6 +86,33 @@ def _run_input(task: str | None, task_file: Path | None, stdin: bool) -> str:
     return task
 
 
+def _interactive_approvals() -> bool:
+    return bool(sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty()
+                and console.is_terminal and not console.is_dumb_terminal)
+
+
+async def _continue_approvals(state, config, renderer, *, store=None):
+    """等待时释放会话锁，决定时由应用层重新核对绑定。"""
+    while state.stop_reason == "requires_approval":
+        if renderer is not None:
+            renderer.close()
+        sid = state.session_id
+        details = await approval_details(sid, config, store=store)
+        body = terminal_text(approval_text(details, config, interactive=True))
+        try:
+            choice = await choose_approval(body, lambda width: f"会话 {sid[:8]} · 第 {state.step} 步"[:width])
+        except (EOFError, KeyboardInterrupt):
+            break
+        if choice not in ("approve", "reject"):
+            break
+        try:
+            state = await decide_approval(sid, details["token"], choice, config,
+                                          store=store, on_event=_skill_events(renderer))
+        except StaleApprovalError:
+            status_console.print("审批请求已变化，请重新核对命令与工作目录。")
+    return state
+
+
 @app.command("run")
 def run_command(
     task: str | None = typer.Argument(None, help="要 agent 完成的任务"),
@@ -133,6 +163,8 @@ def run_command(
             options["images"] = attachments
         state = asyncio.run(run_task(task, config,
                                      on_event=events or _skill_events(renderer), **options))
+        if not json_events and state.stop_reason == "requires_approval" and _interactive_approvals():
+            state = asyncio.run(_continue_approvals(state, config, renderer, store=options.get("store")))
         if events is not None:
             events.check_output()
     except NotImplementedError as exc:
@@ -190,7 +222,11 @@ def resume_command(
         if stream and not json_events:
             renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
         options = {"recover_context": True} if recover_context else {}
+        if not json_events and _interactive_approvals():
+            options["offer_approval"] = True
         state = asyncio.run(resume_task(session_id, config, on_event=events or _skill_events(renderer), **options))
+        if options.get("offer_approval") and state.stop_reason == "requires_approval":
+            state = asyncio.run(_continue_approvals(state, config, renderer))
         if events is not None:
             events.check_output()
     except (RuntimeError, ValueError, OSError) as exc:
@@ -564,7 +600,12 @@ def approval_command(
                 trust_project_resources=trust_project,
             )
         renderer = StreamRenderer(config.model if isinstance(config, Config) else "审批")
-        state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
+        try:
+            state = asyncio.run(decide_approval(session_id, token, decision, config, on_event=renderer))
+            if decision != "cancel" and state.stop_reason == "requires_approval" and _interactive_approvals():
+                state = asyncio.run(_continue_approvals(state, config, renderer))
+        finally:
+            renderer.close()
         renderer.finish(state)
         if isinstance(config, Config):
             render_model_length(state, config)

@@ -78,6 +78,8 @@ async def choose_approval(details: str, status: Callable[[int], str], *, child: 
         text = "↑/↓ 选择 · Enter 确认 · Esc 拒绝"
         if child:
             text += " · Ctrl+C 停止任务"
+        else:
+            text += " · Ctrl+C 暂停退出"
         if pane.render_info is not None and pane.render_info.content_height > pane.render_info.window_height:
             text += " · PgUp/PgDn 查看命令"
         return text

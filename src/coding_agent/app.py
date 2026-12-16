@@ -584,6 +584,7 @@ async def resume_task(
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
     recover_context: bool = False, extension_runtime: WorkspaceExtensions | None = None,
     choose_child_approval: ChildApproval | None = None,
+    offer_approval: bool = False,
 ) -> AgentState:
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
@@ -598,6 +599,9 @@ async def resume_task(
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
+        if offer_approval and initial.stop_reason == "requires_approval":
+            # 交还 CLI 展示绑定请求，禁止直接将暂停快照送入模型循环。
+            return initial
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         options = {"has_steering": has_steering} if has_steering is not None else {}
         if choose_child_approval is not None:
