@@ -96,3 +96,46 @@ def test_nonstream_reasoning_and_body_keep_literal_markdown(monkeypatch):
     render.render_state(AgentState(messages=[{"role":"assistant", "content":"```py\nx = 1\n```", "reasoning_content":"thinking\x1b[2J"}],finished=True,stop_reason="done"))
     assert out.getvalue().count("```py\nx = 1\n```") == 1
     assert "thinking" in err.getvalue() and "\x1b" not in err.getvalue()
+
+
+async def test_live_coalesces_and_flushes_at_pause_end_and_cancel(monkeypatch):
+    import asyncio
+
+    out = StringIO()
+    monkeypatch.setattr(render, "console", Console(file=out, force_terminal=True, width=80,
+                                                  height=12, _environ={"TERM": "xterm"}))
+    renderer = render.StreamRenderer("offline")
+    renderer(event("text_delta", text="first ", message_index=1))
+    assert "first" in out.getvalue()
+    renderer(event("text_delta", text="pause ", message_index=1))
+    await asyncio.sleep(.1)
+    assert "pause" in out.getvalue()
+    for i in range(512):
+        renderer(event("text_delta", text=f"chunk{i} ", message_index=1))
+    renderer(event("message_end"))
+    assert "chunk511" in out.getvalue() and renderer._pending_frame is None
+    renderer(event("text_delta", text="next ", message_index=2))
+    renderer(event("text_delta", text="partial", message_index=2))
+    renderer(event("run_end", stop_reason="cancelled", persisted=True))
+    assert "cancelled" in out.getvalue() and "partial" in out.getvalue()
+    renderer.close()
+    assert renderer.transcript.blocks[0]["text"] == "first pause " + "".join(
+        f"chunk{i} " for i in range(512))
+    assert renderer._pending_frame is None
+
+
+def test_live_after_approval_does_not_print_previous_segment(monkeypatch):
+    out = StringIO()
+    monkeypatch.setattr(render, "console", Console(file=out, force_terminal=True, width=80,
+                                                  height=24, _environ={"TERM": "xterm"}))
+    renderer = render.StreamRenderer("offline")
+    renderer(event("text_delta", text="before-approval", message_index=1))
+    renderer(event("run_end", stop_reason="requires_approval", persisted=True))
+    renderer.close()
+    start = out.tell()
+    renderer(event("run_start"))
+    renderer(event("text_delta", text="after-approval", message_index=3))
+    renderer(event("message_end"))
+    renderer.close()
+    assert "after-approval" in out.getvalue()[start:]
+    assert "before-approval" not in out.getvalue()[start:]

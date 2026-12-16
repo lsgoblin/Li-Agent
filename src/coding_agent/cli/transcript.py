@@ -136,7 +136,7 @@ class Transcript:
             self.top = self._tool_anchor = None
 
     def delta(self, kind, text, message_index):
-        if not self.blocks or self.blocks[-1].get("key") != (kind, message_index):
+        if self.committed == len(self.blocks) or self.blocks[-1].get("key") != (kind, message_index):
             self.blocks.append({"kind": kind, "key": (kind, message_index), "text": ""})
         self.blocks[-1]["text"] += text
         self.version += 1
@@ -230,7 +230,7 @@ class Transcript:
         return Group(*(part for part, _, _ in self._render_blocks(width, interactive_cards=interactive_cards)))
 
     def _render_blocks(self, width, *, review_height=None, include_recent_tools=False,
-                       start=None, stop=None, interactive_cards=None):
+                       start=None, stop=None, interactive_cards=None, preview_chars=None):
         if interactive_cards is None:
             interactive_cards = self.interactive
         focused_index = self.review_index if review_height is not None else None
@@ -243,6 +243,8 @@ class Transcript:
             if review_height is not None and index - start >= review_height:
                 break
             kind = block["kind"]
+            if preview_chars and kind in ("text_delta", "reasoning_delta"):
+                block = {**block, "text": block["text"][-preview_chars:]}
             if kind == "user":
                 part = Padding(Text(safe_text(block["text"]), style=self.theme.user_style), (1, 0))
             elif kind == "text_delta":
@@ -300,6 +302,17 @@ class Transcript:
             footer += " · " + self._tool_hint(interactive_cards)
         return [Text(f"{block['name']}  {args}", style="bold"), Text(content), Text(warnings),
                 Text(footer, style="italic")]
+
+    def live_lines(self, width, height):
+        """仅为 Live 预览排版最近一屏，结束时仍以完整块渲染 Markdown。"""
+        lines = []
+        for index in range(len(self.blocks) - 1, self.committed - 1, -1):
+            part, _ = self._render_lines(width, start=index, stop=index + 1,
+                                         preview_chars=max(1, width) * (height + 1))
+            lines[:0] = part
+            if len(lines) >= height:
+                break
+        return lines[-height:]
 
     def ansi_lines(self, width):
         return self._ansi_frame(width)[0]

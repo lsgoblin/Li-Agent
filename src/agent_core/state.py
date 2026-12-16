@@ -28,6 +28,7 @@ class AgentState:
     summary_attempted_until: int = 0
     summary_stage: str = ""
     summary_missing_usage: int = 0
+    prompt_sample: dict[str, Any] | None = None
 
     def next_turn(self, prompt: str) -> AgentState:
         """仅在正常完成后追加要求；累计历史与用量保持不变。"""

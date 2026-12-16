@@ -67,7 +67,7 @@ class SessionStore:
         names = {item.name for item in fields(AgentState)}
         if isinstance(data, dict):
             data = {"context_error": "", "summary_pending_until": 0, "summary_attempted_until": 0,
-                    "summary_missing_usage": 0, "summary_stage": "", **data}
+                    "summary_missing_usage": 0, "summary_stage": "", "prompt_sample": None, **data}
         # Day 3/4 快照缺少本轮起点，原单轮预算从累计第 0 步开始。
         if isinstance(data, dict) and set(data) == names - {"turn_start_step"}:
             data = {**data, "turn_start_step": 0}

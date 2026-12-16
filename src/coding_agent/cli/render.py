@@ -1,6 +1,8 @@
 """Rich 终端展示，供 CLI 消费运行结果与后续流式事件。"""
 
+import asyncio
 import json
+from time import monotonic
 import os
 import shlex
 from collections import defaultdict
@@ -592,15 +594,28 @@ class StreamRenderer:
             self.transcript = Transcript(verbose=verbose_tools, ui=ui)
             self.live = Live(console=console, auto_refresh=False, vertical_overflow="crop")
         self.visual_message = False
+        self._next_frame = 0.0
+        self._pending_frame = None
 
     def visual_event(self, event):
         data = event.data
         view = self.transcript
         if event.kind in ("text_delta", "reasoning_delta"):
+            first = view.committed == len(view.blocks) or view.blocks[-1].get("key") != (event.kind, data["message_index"])
             view.delta(event.kind, data["text"], data["message_index"])
             self.message_index = data["message_index"]
             self.complete = False
             self.visual_message = True
+            if self.live is not None and not first:
+                delay = self._next_frame - monotonic()
+                if delay > 0:
+                    if self._pending_frame is None:
+                        try:
+                            loop = asyncio.get_running_loop()
+                        except RuntimeError:
+                            return
+                        self._pending_frame = loop.call_later(delay, self._refresh)
+                    return
         elif event.kind == "message_end":
             self.complete = True
         elif event.kind in ("tool_start", "tool_update", "tool_end"):
@@ -621,17 +636,29 @@ class StreamRenderer:
         elif event.kind == "run_end":
             if self.message_index is not None and not self.complete:
                 view.notice("未完成输出：上方分片未保存为完整消息。")
-            view.notice(f"运行结束 · {data['stop_reason']} · " + ("已保存" if data['persisted'] else "未确认写入"))
+            label = {"requires_approval": "等待审批", "approved": "已执行获批命令"}.get(data["stop_reason"], "运行结束")
+            view.notice(f"{label} · {data['stop_reason']} · " + ("已保存" if data['persisted'] else "未确认写入"))
         if self.live is not None:
-            self.live.start()
-            # 展示最近屏幕；完整块仍由 view 保存，chat 支持翻页。
-            lines = view.ansi_lines(console.width)
-            self.live.update(Text.from_ansi("\n".join(lines[-max(1, console.height - 3):])), refresh=True)
+            self._refresh()
+
+    def _cancel_frame(self):
+        if self._pending_frame is not None:
+            self._pending_frame.cancel()
+            self._pending_frame = None
+
+    def _refresh(self):
+        self._cancel_frame()
+        self.live.start()
+        lines = self.transcript.live_lines(console.width, max(1, console.height - 3))
+        self.live.update(Text.from_ansi("\n".join(lines)), refresh=True)
+        self._next_frame = monotonic() + 0.05
 
     def close(self) -> None:
+        self._cancel_frame()
         if self.live is not None:
             self.live.update(self.transcript.renderable(console.width), refresh=False)
             self.live.stop()
+            self.transcript.commit()
         if self.line_open:
             (status_console if self.section == "reasoning_delta" else console).print()
             self.line_open = False

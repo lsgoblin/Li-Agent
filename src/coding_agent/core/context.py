@@ -281,18 +281,48 @@ _BASH_TRAILER = re.compile(
 )
 
 
-def _clean_latest_bash(messages):
-    """只在主请求副本清理 Bash 颜色，文件内容中的转义字符保持原样。"""
-    if messages[-1]["role"] != "tool":
-        return
-    start = len(messages) - 1
-    while messages[start]["role"] == "tool":
-        start -= 1
-    bash_ids = {c["id"] for c in messages[start]["tool_calls"] if c.get("function", {}).get("name") == "bash"}
-    for i in range(start + 1, len(messages)):
-        item = messages[i]
-        if item["tool_call_id"] in bash_ids and "\x1b" in item["content"]:
-            messages[i] = {**item, "content": _SGR.sub("", item["content"])}
+_FAILURE_LINE = re.compile(r"error|fail(?:ed|ure)?|traceback|exception|assert|失败|错误|:\d+:", re.I)
+
+
+def _tool_view(messages, *, deduplicate=True):
+    """每次从原始会话构建稳定的发送视图，不缓存执行结果。"""
+    view = list(messages)
+    reads = {}
+    calls = {}
+    for i, item in enumerate(messages):
+        if item["role"] == "assistant":
+            calls = {c["id"]: c.get("function", {}) for c in item.get("tool_calls") or ()}
+        if item["role"] != "tool" or item.get("approval_required"):
+            continue
+        key = item["tool_call_id"]
+        fn = calls.get(key, {})
+        text = item["content"]
+        if fn.get("name") == "bash":
+            text = _SGR.sub("", text)
+            if len(text) > 8192 and text.count("\n") >= 4 and _BASH_STATUS.match(text):
+                excerpt = _result_excerpt({**item, "content": text}, 7168)["content"]
+                # 头尾之外保留有限的失败定位行，避免淹没在测试进度中。
+                evidence = []
+                for row in text.splitlines():
+                    match = _FAILURE_LINE.search(row)
+                    if match and row not in excerpt:
+                        offset = max(0, match.start() - 96)
+                        evidence.append(row[offset:offset + 240])
+                        if len(evidence) == 4:
+                            break
+                if evidence:
+                    excerpt = excerpt.replace("\n[已截断", "\n" + "\n".join(evidence) + "\n[已截断", 1)
+                text = excerpt
+        elif (deduplicate and fn.get("name") == "read" and len(text) >= 1024
+              and not text.startswith("工具执行失败：")):
+            signature = (_json_bytes(fn.get("arguments")), text)
+            if signature in reads:
+                text = f"[本次重新读取内容完全相同，见此前工具结果 {reads[signature]}]"
+            else:
+                reads[signature] = key
+        if text != item["content"]:
+            view[i] = {**item, "content": text}
+    return view
 
 
 def _result_excerpt(item, limit):
@@ -543,6 +573,7 @@ class SummaryContext:
     def __init__(self, policy: CompactPolicy, stream: StreamFn, *, enabled: bool = True) -> None:
         self.policy = replace(policy, sample=None)
         self.main_policy = policy
+        self._sample_changed = False
         self.stream = stream
         self.enabled = enabled
         self.overflow_reason = ""
@@ -558,6 +589,10 @@ class SummaryContext:
         self.on_progress = None
         self.trace: dict[str, Any] = {}
 
+    def clear_sample(self):
+        self.main_policy = self.policy
+        self._sample_changed = True
+
     def observe_request(self, messages, tools, prompt_tokens: int | None) -> None:
         """替换本次执行的最近主请求样本，缺失用量时丢弃旧样本。"""
         sample = None
@@ -565,6 +600,26 @@ class SummaryContext:
             sample = PromptSample(len(messages), _prompt_digest(messages, tools), prompt_tokens,
                                   self.policy.model, self.policy.endpoint_digest)
         self.main_policy = replace(self.policy, sample=sample)
+        self._sample_changed = True
+
+    def _sample_scope(self, count, tokens, digest):
+        # 绑定计量和配置，不保存端点、工具定义或消息正文。
+        policy = self.policy
+        return sha256(_json_bytes([
+            "v1", policy.model, policy.endpoint_digest.hex(),
+            None, count, tokens, digest,
+        ])).hexdigest()
+
+    def _restore_sample(self, data):
+        if not isinstance(data, dict):
+            return None
+        count, tokens, digest = (data.get(k) for k in ("count", "tokens", "digest"))
+        if (type(count) is not int or count < 1 or type(tokens) is not int or tokens < 1
+                or not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)
+                or data.get("scope") != self._sample_scope(count, tokens, digest)):
+            return None
+        policy = self.policy
+        return PromptSample(count, bytes.fromhex(digest), tokens, policy.model, policy.endpoint_digest)
 
     @staticmethod
     def _insert(messages: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
@@ -592,8 +647,8 @@ class SummaryContext:
             message for i, message in enumerate(messages)
             if i >= self.summary_until or i == first_user or message["role"] == "system"
         ]
-        raw = self._request(originals)
-        _clean_latest_bash(raw)
+        source_view = self._request(originals)
+        raw = _tool_view(source_view)
         self.overflow_reason = ""
         base = self._insert(raw, self.summary)
         estimate, source = self.main_policy.estimate_with_source(base, tools)
@@ -625,6 +680,9 @@ class SummaryContext:
 
         if not over and not (self.enabled and self.pending_until):
             return finish(base)
+        # 裁剪或摘要可能移除引用目标，重新使用独立可读的结果。
+        raw = _tool_view(source_view, deduplicate=False)
+        base = self._insert(raw, self.summary)
         approvals = {m["tool_call_id"] for m in groups[-1][1:] if m.get("approval_required")}
         try:
             fallback = compact(base, self.main_policy, tools=tools, protected_results=approvals,
@@ -775,7 +833,7 @@ class SummaryContext:
             self.summary = text
             self.summary_until = self.attempted_until
             self.error = ""
-            self.main_policy = self.policy
+            self.clear_sample()
             self.trace["summary"] = "applied"
             offset = stop
             self.stage = "pending" if offset < len(pending) else ""
@@ -789,6 +847,14 @@ class SummaryContext:
     def flush(self, state: AgentState, *, consume=True) -> None:
         """同步摘要状态与已报告用量，重复调用不重复计费。"""
         state.context_error = self.overflow_reason if state.stop_reason == "context_overflow" else ""
+        # 未发起请求时保留快照，例如切换模型后已达步数上限。
+        if self._sample_changed:
+            sample = self.main_policy.sample
+            state.prompt_sample = None
+            if sample is not None:
+                count, tokens, digest = sample.message_count, sample.prompt_tokens, sample.digest.hex()
+                state.prompt_sample = {"count": count, "tokens": tokens, "digest": digest,
+                                       "scope": self._sample_scope(count, tokens, digest)}
         state.summary = self.summary
         state.summary_until = self.summary_until
         state.summary_error = self.error
@@ -813,4 +879,5 @@ class SummaryContext:
         self._blocked = False
         self.overflow_reason = ""
         self.usage = Usage()
-        self.main_policy = self.policy
+        self.main_policy = replace(self.policy, sample=self._restore_sample(state.prompt_sample))
+        self._sample_changed = False

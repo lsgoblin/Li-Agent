@@ -52,6 +52,8 @@ def approval_request(state: AgentState, workspace: str | None, shell: str, *, ch
         if raw is Decision.DENY or actual is Decision.DENY or Decision.ASK not in (raw, actual):
             raise ValueError("该命令不属于可审批的 ASK 请求；拒绝规则不能被批准绕过。")
     payload = {"state": asdict(state), "workspace": workspace, "shell": shell}
+    if state.prompt_sample is None:  # 保持既有审批快照的绑定字节不变。
+        payload["state"].pop("prompt_sample")
     if execution_binding is not None:
         payload["execution_binding"] = execution_binding
     token = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()

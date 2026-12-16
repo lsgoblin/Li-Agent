@@ -100,7 +100,7 @@ def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions
 
 def _context_policy(config: Config) -> CompactPolicy:
     return CompactPolicy(config.input_token_budget, model=config.model,
-                         endpoint_digest=sha256(config.base_url.encode()).digest())
+                         endpoint_digest=sha256(repr((config.base_url, config.reasoning_effort)).encode()).digest())
 
 
 def _configured_stream(config: Config):
@@ -261,7 +261,7 @@ async def _execute(
     async def task_stream(messages, schemas):
         nonlocal request_usage, pending_sample
         request_usage = pending_sample = None
-        context.main_policy = context.policy
+        context.clear_sample()
         await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
         response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")

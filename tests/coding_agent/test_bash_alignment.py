@@ -63,6 +63,8 @@ def test_history_keeps_arguments_and_exact_token(tmp_path, extra, contract, expe
         state.messages[-2]["approval_contract"] = contract
     shell = str(bash.resolve_bash(None))
     payload = {"state": asdict(state), "workspace": str(tmp_path.resolve()), "shell": shell}
+    # 旧版审批快照没有前缀校准字段。
+    assert payload["state"].pop("prompt_sample") is None
     token = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     request = approval_request(state, str(tmp_path), shell)
     assert request["token"] == token and request["arguments"] == original
