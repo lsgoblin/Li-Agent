@@ -30,6 +30,10 @@ from .images import validate_image_records
 from .skill_message import display_text, display_user_message
 
 
+def _jsonl(records) -> bytes:
+    return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+
+
 class UncertainSessionError(RuntimeError):
     """工具可能已执行但尚未保存结果，禁止自动重放。"""
 
@@ -245,8 +249,12 @@ class SessionStore:
         with path.open("rb") as file:
             return self._replay(session_id, file)
 
-    def _read(self, session_id: str) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
-        return self._read_path(session_id, self._path(session_id))
+    def _open_log(self, session_id: str):
+        return self._path(session_id).open("rb")
+
+    def _read(self, session_id: str):
+        with self._open_log(session_id) as file:
+            return self._replay(session_id, file)
 
     @staticmethod
     def _file_stamp(stat: os.stat_result) -> tuple[int, ...]:
@@ -462,24 +470,6 @@ class SessionStore:
         initial_model: str | None = None, delegated_from: str | None = None,
     ) -> str:
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from)
-        if initial_model is not None or delegated_from is not None:
-            self._publish(session_id, data)
-            return session_id
-        self.root.mkdir(parents=True, exist_ok=True)
-        with self._path(session_id).open("xb") as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-        return session_id
-
-    @staticmethod
-    def _validate_delegated_from(session_id: str, parent: str) -> None:
-        if not isinstance(parent, str) or re.fullmatch(r"[0-9a-f]{32}", parent) is None or parent == session_id:
-            raise ValueError("委派来源会话 ID 无效。")
-
-    @staticmethod
-    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from) -> bytes:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         header = {"version": 2, "session_id": session_id, "task": task}
@@ -498,7 +488,24 @@ class SessionStore:
             if not isinstance(initial_model, str) or not initial_model or any(c.isspace() for c in initial_model):
                 raise ValueError("模型名称无效。")
             records.append({"model_selection": initial_model})
-        return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        data = _jsonl(records)
+        if initial_model is not None or delegated_from is not None:
+            self._publish(session_id, data)
+        else:
+            self._create(session_id, data)
+        return session_id
+
+    def _create(self, session_id, data):
+        self.root.mkdir(parents=True, exist_ok=True)
+        with self._path(session_id).open("xb") as file:
+            file.write(data)
+            file.flush()
+            os.fsync(file.fileno())
+
+    @staticmethod
+    def _validate_delegated_from(session_id: str, parent: str) -> None:
+        if not isinstance(parent, str) or re.fullmatch(r"[0-9a-f]{32}", parent) is None or parent == session_id:
+            raise ValueError("委派来源会话 ID 无效。")
 
     def append_step(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._write_head(session_id)
@@ -519,7 +526,8 @@ class SessionStore:
         self._append_record(session_id, valid_end, {"base": [len(old.messages), action_base], "state": changes})
 
     def _records(self, session_id: str, valid_end: int) -> list[dict[str, Any]]:
-        return [json.loads(line) for line in self._path(session_id).read_bytes()[:valid_end].splitlines()]
+        with self._open_log(session_id) as file:
+            return [json.loads(line) for line in file.read(valid_end).splitlines()]
 
     def _publish(self, session_id: str, content: bytes) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -750,9 +758,7 @@ class SessionStore:
         """调用方持有目标锁；先回放校验，再追加完整结果。"""
         _, valid_end, _, _ = self._read(session_id)
         record = {"branch_switch_summary" if switching else "branch_summary": item}
-        records = self._records(session_id, valid_end) + [record]
-        content = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8")
-        self._parse(session_id, content)
+        self._parse(session_id, _jsonl([*self._records(session_id, valid_end), record]))
         self._append_record(session_id, valid_end, record)
 
     def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None,
@@ -778,7 +784,8 @@ class SessionStore:
 
             new_id = uuid4().hex
             records = self._records(session_id, valid_end)
-            records[0].pop("parent_node", None)
+            for key in ("parent_node", "parent_message", "parent_turn"):
+                records[0].pop(key, None)
             selected_node = None
             if node is not None:
                 selected_node = next((p for p in self._message_nodes(records, state.messages) if p["node"] == node), None)
@@ -792,35 +799,25 @@ class SessionStore:
                     raise ValueError("找不到该用户消息，请先查看 history --messages。")
                 records = records[:point["record_index"] + 1]
                 records.append({"fork_draft": True})
-                if "name" in header:
-                    records.append({"name": header["name"]})
-                records[0].pop("parent_turn", None)
                 records[0].update(parent_message=message)
             elif selected_node is not None:
                 records = records[:selected_node["record_index"] + 1]
-                prefix, _, selected_header, _ = self._parse(session_id, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8"))
+                prefix, _, selected_header, _ = self._parse(session_id, _jsonl(records))
                 if not prefix.finished and not selected_header.get("navigation_pending"):
                     records.append({"navigation": True})
-                if "name" in header:
-                    records.append({"name": header["name"]})
-                records[0].pop("parent_message", None)
-                records[0].pop("parent_turn", None)
             else:
-                records[0].pop("parent_message", None)
                 turns = self._completed_turns(records, state.messages)
                 selected = turns[-1] if turn is None else next((item for item in turns if item["turn"] == turn), None)
                 if selected is None:
                     raise ValueError(f"找不到已完成的第 {turn} 轮，请先查看 history。")
                 if turn is not None:
                     records = records[:selected["record_index"] + 1]
-                    if "name" in header:
-                        records.append({"name": header["name"]})
                 records[0].update(parent_turn=selected["turn"])
+            if (message is not None or node is not None or turn is not None) and "name" in header:
+                records.append({"name": header["name"]})
             if node is not None:
                 records[0]["parent_node"] = node
-            prefix = self._parse(session_id, "".join(
-                json.dumps(r, ensure_ascii=False) + "\n" for r in records
-            ).encode("utf-8"))[0]
+            prefix = self._parse(session_id, _jsonl(records))[0]
             if summary:
                 end = len(state.messages)
                 start = len(prefix.messages) - (1 if message is not None else 0)
@@ -830,15 +827,20 @@ class SessionStore:
                 }})
             elif header.get("branch_summary_source"):
                 records.append({"branch_summary_source": None})
-            records[0].update(session_id=new_id, parent_session_id=session_id)
+            records[0]["parent_session_id"] = session_id
             records[0].pop("imported_from_session_id", None)
-            for record in records[1:]:
-                if "state" in record and "base" not in record:
-                    record["state"]["session_id"] = new_id
-            data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
-            self._parse(new_id, data)
-            self._publish(new_id, data)
+            self._publish(new_id, self._copy_log(new_id, records))
             return new_id
+
+    def _copy_log(self, new_id, records):
+        """重绑定头记录和旧版完整快照，发布前按新 ID 回放校验。"""
+        records[0]["session_id"] = new_id
+        for record in records[1:]:
+            if "state" in record and "base" not in record:
+                record["state"]["session_id"] = new_id
+        data = _jsonl(records)
+        self._parse(new_id, data)
+        return data
 
     def render_export_html(self, session_id: str, *, secrets: tuple[str, ...] = ()) -> str:
         """从会话快照渲染脱敏导出，仅读取原记录。"""
@@ -856,10 +858,10 @@ class SessionStore:
             if suffix == ".jsonl":
                 _, valid_end, _, _ = self._read(session_id)
                 records = redact(self._records(session_id, valid_end), secrets)
-                content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+                content = _jsonl(records)
             else:
-                content = self.render_export_html(session_id, secrets=secrets)
-            with staged_write(target, content.encode("utf-8")) as temporary:
+                content = self.render_export_html(session_id, secrets=secrets).encode("utf-8")
+            with staged_write(target, content) as temporary:
                 os.link(temporary, target)
         return target
 
@@ -892,13 +894,9 @@ class SessionStore:
             records[0]["workspace"] = str(directory)
         new_id = uuid4().hex
         records = redact(records, secrets)
-        records[0].update(session_id=new_id, imported_from_session_id=original_id)
-        for record in records[1:]:
-            if "state" in record and "base" not in record:
-                record["state"]["session_id"] = new_id
-        content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        records[0]["imported_from_session_id"] = original_id
         try:
-            self._parse(new_id, content)
+            content = self._copy_log(new_id, records)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
             raise ValueError("脱敏后的日志结构无效，导入已停止。") from exc
         self._publish(new_id, content)
@@ -925,9 +923,7 @@ class SessionStore:
         self._append_record(session_id, valid_end, {"pending": data})
 
     def _append_record(self, session_id: str, valid_end: int, record: dict[str, Any]) -> None:
-        data = (
-            json.dumps(record, ensure_ascii=False) + "\n"
-        ).encode("utf-8")
+        data = _jsonl([record])
         # 缓存仅在持锁追加时使用；出错后下一次操作以磁盘记录为准。
         path = self._path(session_id)
         cached = self._write_heads.get(session_id)
