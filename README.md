@@ -63,7 +63,9 @@ uv run li-agent chat --workspace D:/work/demo
 
 首次运行会创建会话并打印 ID。`run` 正常结束返回 0，未完成返回 1，配置或存储错误返回 2。模型说“完成”只表示本轮结束，是否改对应看测试和实际运行。
 
-普通和全屏 `chat` 以及 `resume` 的单次输出上限由模型服务端决定。本地输入预算为输出预留 32,000 token。[预算说明](docs/product/manual.md#聊天与接续的-token-预算)
+默认不限步数。需要限制本轮模型请求时，在命令行加 `--max-steps N`。
+
+`run`、`rpc`、`chat` 和 `resume` 默认由服务端决定单次输出上限。本地输出预留只参与输入预算计算。[预算说明](docs/product/manual.md#聊天与接续的-token-预算)
 
 ## 常用命令
 

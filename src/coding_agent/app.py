@@ -9,12 +9,14 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 import asyncio
+import os
 from inspect import isawaitable
 from time import monotonic
 from uuid import uuid4
 import json
 from copy import deepcopy
 
+from agent_ai.tokenization import FLASH, FlashCounter
 from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
@@ -100,7 +102,9 @@ def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions
 
 
 def _context_policy(config: Config) -> CompactPolicy:
-    return CompactPolicy(config.input_token_budget, model=config.model,
+    directory = os.getenv("AGENT_DEEPSEEK_TOKENIZER_DIR", "").strip()
+    counter = FlashCounter(Path(directory), config.reasoning_effort) if directory and config.model == FLASH else None
+    return CompactPolicy(config.input_token_budget, model=config.model, counter=counter,
                          endpoint_digest=sha256(repr((config.base_url, config.reasoning_effort)).encode()).digest())
 
 
@@ -195,13 +199,17 @@ async def _execute(
         # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
         view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas,
                                           policy=context.main_policy)
-        input_estimate, estimate_source = context.main_policy.estimate_with_source(view, schemas)
+        input_estimate, estimate_source = await context.main_policy.calculate(
+            context.main_policy.estimate_with_source, view, schemas,
+        )
         if input_estimate > config.input_token_budget:
             raise OverflowError("扩展变换后的发送视图超出输入预算。")
         hint = convergence.update(messages) if convergence else None
         if hint and view and view[-1]["role"] == "tool":
             candidate = [*view[:-1], {**view[-1], "content": view[-1]["content"] + "\n\n" + hint}]
-            estimate, source = context.main_policy.estimate_with_source(candidate, schemas)
+            estimate, source = await context.main_policy.calculate(
+                context.main_policy.estimate_with_source, candidate, schemas,
+            )
             if estimate <= config.input_token_budget:
                 view, input_estimate, estimate_source = candidate, estimate, source
         request_details = {
@@ -585,7 +593,8 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
         fixed.append({"role": "user", "content": with_files})
         branches = (await _disk(branch_info))["summaries"] if (workspace_files or template) and branch_info is not None else ()
         view = request_view(fixed, system_prompt=system, branch_summaries=branches)
-        if should_compact(view, _context_policy(config), tools=tools.schemas()):
+        policy = _context_policy(config)
+        if await policy.calculate(should_compact, view, policy, tools=tools.schemas()):
             if workspace_files:
                 raise FileReferenceError("含文件引用的输入超过上下文预算；原始输入未提交，请减少引用内容。")
             if template:

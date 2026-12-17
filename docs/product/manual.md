@@ -83,7 +83,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
 | `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
 | `AGENT_CONTEXT_TOKEN_BUDGET` | 基础配置 `40000` | 应用上下文总预算 |
-| `AGENT_MAX_OUTPUT_TOKENS` | 基础配置 `4000` | `run` 等入口的单次输出上限。`chat` 和 `resume` 由服务端决定上限 |
+| `AGENT_MAX_OUTPUT_TOKENS` | 不设置 | 仅显式设置时限制 `run`、`rpc` 等入口的单次输出。`chat` 和 `resume` 由服务端决定上限 |
 | `AGENT_CONTEXT_SAFETY_MARGIN` | `4000` | 输入预算中预留的安全余量 |
 | `AGENT_CONVERGENCE_HINTS` | `false` | 设为 `true` 后，同一验证结论累计三次且没有新增证据时，向模型提示补测或交付。原有停止条件优先。见[收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) |
 | `AGENT_USE_SUMMARY` | `true` | 超预算时尝试自动生成历史摘要 |
@@ -91,7 +91,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_BASH_FALLBACK_ENCODING` | 不设置（UTF-8） | 显式指定整个输出流的兼容编码，如 gbk；不自动猜码 |
 | `AGENT_DISCOVERY_TOOLS` | `false` | 是否启用 grep、find、ls |
 
-布尔配置仅接受 `true` 或 `false`。`run` 等使用基础配置的入口，将总预算减去输出上限和安全余量作为有效输入预算，默认为 32,000。追问或恢复也可复用上次计量。如果上一主请求成功报告输入用量，且模型、端点、推理档位、发送前缀和工具定义均未变化，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、换模型或没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。图片按张数乘以本地保守常量加入同一有效输入预算，实际图片计费以所用服务为准。
+布尔配置仅接受 `true` 或 `false`。`run`、`rpc` 默认省略 `max_tokens`，服务端决定输出上限。默认总预算 40,000 时，本地预留 4,000，扣除安全余量后输入预算为 32,000。总预算 1,000,000 时预留 32,000，按默认安全余量计算可输入 964,000。若曾从旧模板复制 `AGENT_MAX_OUTPUT_TOKENS=4000`，删除该行及设置文件中不需要的 `runtime.maxOutputTokens` 后重新启动。追问或恢复也可复用上次计量。如果上一主请求成功报告输入用量，且模型、端点、推理档位、发送前缀和工具定义均未变化，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、换模型或没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。图片按张数乘以本地保守常量加入同一有效输入预算，实际图片计费以所用服务为准。
 
 默认不限步数，主循环照常累计模型请求步数。`run`、普通或全屏 `chat`、`resume` 和 `rpc` 接受 `--max-steps N`，只有传入正整数才为本次命令设定每轮上限。
 
@@ -129,7 +129,6 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
     "useSummary": false,
     "contextSafetyMargin": 0,
     "contextTokenBudget": 32000,
-    "maxOutputTokens": 4000,
     "modelMaxRetries": 1,
     "discoveryTools": true
   }
@@ -142,7 +141,7 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 | --- | --- | --- |
 | `runtime.useSummary` | JSON 布尔值 | `AGENT_USE_SUMMARY` |
 | `runtime.contextSafetyMargin` | 大于等于 0 的整数 | `AGENT_CONTEXT_SAFETY_MARGIN` |
-| `runtime.contextTokenBudget` | 大于等于 1 的整数，且须大于输出上限与安全余量之和 | `AGENT_CONTEXT_TOKEN_BUDGET` |
+| `runtime.contextTokenBudget` | 大于等于 1 的整数，且须大于输出预留（或显式上限）与安全余量之和 | `AGENT_CONTEXT_TOKEN_BUDGET` |
 | `runtime.maxOutputTokens` | 大于等于 1 的整数 | `AGENT_MAX_OUTPUT_TOKENS` |
 | `runtime.modelMaxRetries` | 0～10 的整数 | `AGENT_MODEL_MAX_RETRIES` |
 | `runtime.discoveryTools` | JSON 布尔值 | `AGENT_DISCOVERY_TOOLS` |
@@ -484,6 +483,16 @@ compact 需要模型接口。分支摘要与 compact 摘要分别保存，共同
 
 本地输入预算决定何时压缩。模型实际窗口与输出限制以所用服务为准。应用会在可用时采用服务端返回的输入和输出用量。首次发送、换模型或无法复用相同前缀时改用本地粗估，粗估可能明显高于或低于实际。
 
+### 7.1 可选的 DeepSeek 离线文本计数
+
+模型名为 `DeepSeek-V4.1-Flash` 时，可从[官方模型仓库](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/tree/main)将 `tokenizer.json` 和 `chat_template.jinja` 保存到同一目录。无需模型权重或 Python 编码脚本。使用 `uv run --extra deepseek` 安装可选依赖并启动。例子使用仓库根目录下的本地文件。
+
+```sh
+AGENT_DEEPSEEK_TOKENIZER_DIR="$PWD/output/deepseek-v41-tokenizer-3bd368ab" uv run --extra deepseek li-agent chat
+```
+
+也可以在启动目录的 `.env` 中把 `AGENT_DEEPSEEK_TOKENIZER_DIR` 设为该目录的绝对路径。清空变量即可停用。程序首次加载时校验两个文件的 SHA-256，要求与 [固定版本](../../src/agent_ai/tokenization.py) 一致。更新文件后请重启。计数在本地执行，无额外模型请求。未配置、缺少依赖、文件不匹配、图片输入或不支持的推理档位均沿用原估算。保留安全余量，网关可能添加额外内容。
+
 ## 8. 导入、导出与记录管理
 
 ```text
@@ -656,7 +665,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 
 主模型调用前记录模型 ID、请求步数、输入估算、输入预算、发出的输出上限设置和发送消息数。会话预算另记录输出预留。记录写入失败时不继续发起该次模型请求。旧记录缺少请求信息时显示 `unknown`。分叉到更早位置时只展示该历史前缀中已有的请求信息。
 
-`input_estimate` 是最后一次主模型请求当时用于预算判断的发送视图估算，包含工具和摘要。新消息或 compact 后需要按当时的视图重新估算。诊断中 `local` 表示通用字节估算，`calibrated` 表示 DeepSeek-V4.1-Flash 的本地校准估算，`prefix_usage` 表示已有前缀使用端点报告值，新增消息单独估算。查看真实输入量请核对该请求的用量记录。累计 token 仅为已报告数量，不能直接当作完整计费量；未决批次的计数单独显示，不能重复相加。
+`input_estimate` 是最后一次主模型请求当时用于预算判断的发送视图估算，包含工具和摘要。新消息或 compact 后需要按当时的视图重新估算。诊断中 `local` 表示通用字节估算，`calibrated` 表示 DeepSeek-V4.1-Flash 的本地校准估算，`prefix_usage` 表示已有前缀使用端点报告值，新增消息单独估算。`tokenizer` 表示使用官方词表和模板，`prefix_tokenizer` 表示前缀使用端点报告值，再加上本地分词增量。查看真实输入量请核对该请求的用量记录。累计 token 仅为已报告数量，不能直接当作完整计费量；未决批次的计数单独显示，不能重复相加。
 
 最新工具结果过大时，主请求会先去掉 Bash 颜色码。裁掉旧历史后仍放不下时，模型会看到结果头尾和带调用 ID 的截断提示。用 `export SESSION_ID PATH.jsonl` 按 `tool_call_id` 查询会话原文。若 Bash 在执行时已截断输出，可按结果中的完整日志路径查阅。无需为找回省略内容重新执行命令。
 

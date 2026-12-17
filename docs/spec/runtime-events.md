@@ -110,7 +110,7 @@ Chat 的 `delegate_task` 在主会话发出工具事件。结果元数据使用 
 主请求事件和 JSONL 的 `request_info.context_trace` 为可选诊断字段。旧日志缺失时显示未知。仅在形成主请求时记录，主请求组装前的溢出和取消依赖停止原因及已有指标。诊断字段不进入模型输入。
 
 - `before/after` 是本次裁剪前后、扩展变换前的消息数，含系统提示及已插入的摘要。最终消息数用 `message_count`。`kept/removed` 是原始历史组的闭区间列表，从 1 起算，工具调用和配对结果算一组。移除包括已被历史摘要覆盖的原文。系统提示与合成摘要不占历史组号。
-- `trigger` 为 none 或 input_budget。`estimate/source` 记录裁剪前估算及来源，`input_estimate` 与 `sent_source` 对应发送视图。local 为通用字节估算，calibrated 为按型号校准的本地估算，prefix_usage 为前缀实测加当前模型的增量估算。快照以校验值绑定模型、端点和推理档位，不另存端点。`recovered` 表示使用恢复缩减视图。
+- `trigger` 为 none 或 input_budget。`estimate/source` 记录裁剪前估算及来源，`input_estimate` 与 `sent_source` 对应发送视图。local 为通用字节估算，calibrated 为按型号校准的本地估算，prefix_usage 为前缀实测加当前模型的增量估算。tokenizer 为官方模板离线分词，prefix_tokenizer 为前缀实测加本地分词增量。快照以校验值绑定模型、端点和推理档位，不另存端点。`recovered` 表示使用恢复缩减视图。
 - `covered_before/covered_after/target` 按原始消息计数，与 summary_until 同口径。`summary_input` 为最后选取批次的摘要输入估算，无估算或目标时相应字段为 null。`summary` 区分 disabled、not_needed、no_room、already_attempted、prepare_error、local_overflow、stream_error、response_error、candidate_overflow 和 applied。
 - 每次请求的 `request_metrics.stream` 可记录 SDK 已解析分片数 `chunks`、相对请求开始的首末片秒数 `first/last`、最近内容阶段 `phase` 和至多六层异常类型 `errors`。无片时阶段为 before，时间为空。text、reasoning、tool 表示内容类别，other 表示仅见其他片。工具参数即使尚未拼完也阻止自动重试。时间包含客户端消费间隔。断流前已报告的用量可见于独立指标，零值保留，缺失为 null。旧记录可无 stream。
 - 按日志顺序关联主请求和对应的 request_metrics。独立指标以 after_step 标明当时已保存的步数。每次重试独立展示，回放不向快照累加用量。审批后工具结果只认 approval_result 日志。检查种类与退出码来自已配对的 Bash 调用和结果，诊断不另存命令、输出、摘要正文或图像。

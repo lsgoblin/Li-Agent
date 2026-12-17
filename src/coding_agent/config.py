@@ -16,7 +16,7 @@ from agent_ai.types import REASONING_EFFORTS
 
 
 BUDGET_FIELDS = ("context_token_budget", "max_output_tokens", "context_safety_margin")
-CHAT_OUTPUT_TOKEN_RESERVE = 32_000
+DEFAULT_OUTPUT_RESERVE = 32_000
 
 
 def _dotenv_entries(path: str | Path):
@@ -300,7 +300,7 @@ class Config:
     session_dir: str = ".agent-sessions"
 
     context_token_budget: int = 40_000
-    max_output_tokens: int | None = 4_000
+    max_output_tokens: int | None = None
     context_safety_margin: int = 4_000
     use_summary: bool = True
     convergence_hints: bool = field(default=False, kw_only=True)
@@ -318,7 +318,7 @@ class Config:
     trust_project_extensions: bool | None = None
     image_models: tuple[str, ...] = ()
     model_profiles: dict[str, ModelProfile] = field(default_factory=dict, repr=False)
-    output_token_reserve: int | None = field(default=None, kw_only=True)
+    _chat_budget: bool = field(default=False, kw_only=True, repr=False)
     _budget_origins: dict[str, tuple[int | None, str]] = field(
         default_factory=dict, repr=False, compare=False, kw_only=True,
     )
@@ -361,11 +361,8 @@ class Config:
             raise _ConfigError("model_max_retries 必须在 0～10 之间。", "model_max_retries")
         if self.max_steps is not None and (type(self.max_steps) is not int or self.max_steps < 1):
             raise _ConfigError("max_steps 必须是大于等于 1 的整数。", "max_steps")
-        budget_field = "max_output_tokens"
-        if self.output_token_reserve is not None:
-            budget_field = "output_token_reserve"
-        fields = ("no_progress_limit", "context_token_budget", "context_safety_margin", budget_field)
-        if self.max_output_tokens is not None and budget_field != "max_output_tokens":
+        fields = ("no_progress_limit", "context_token_budget", "context_safety_margin")
+        if self.max_output_tokens is not None:
             fields += ("max_output_tokens",)
         for name in fields:
             value = getattr(self, name)
@@ -374,11 +371,22 @@ class Config:
                 raise _ConfigError(f"{name} 必须是大于等于 {minimum} 的整数。", name)
 
         if self.input_token_budget < 1:
+            budget_field = "output_token_reserve" if self.max_output_tokens is None else "max_output_tokens"
             budget_label = "输出预留" if budget_field == "output_token_reserve" else "输出上限"
             raise _ConfigError(
                 f"context_token_budget 必须大于{budget_label}与安全余量之和。",
                 "context_token_budget", budget_field, "context_safety_margin",
             )
+
+    @property
+    def output_token_reserve(self) -> int | None:
+        if self.max_output_tokens is not None:
+            return None
+        if self._chat_budget:
+            return DEFAULT_OUTPUT_RESERVE
+        # 小预算沿用原有输入空间，大窗口最多预留 32k。预留不传给端点。
+        available = self.context_token_budget - self.context_safety_margin
+        return min(DEFAULT_OUTPUT_RESERVE, max(4_000, available - 32_000))
 
     @property
     def input_token_budget(self) -> int:
@@ -392,6 +400,12 @@ class Config:
         if self.output_token_reserve is not None:
             fields += ("output_token_reserve",)
         for name in fields:
+            if name == "output_token_reserve":
+                result[name] = "会话默认输出预留" if self._chat_budget else "本地输出预留"
+                continue
+            if name == "max_output_tokens" and self.max_output_tokens is None:
+                result[name] = "服务端决定"
+                continue
             current = getattr(self, name)
             value, source = self._budget_origins.get(name, (current, f"调用方配置 [{name}]"))
             # dataclasses.replace 可以在组装后改变预算，旧来源只适用于当时的值。
@@ -501,6 +515,8 @@ class Config:
 
         def apply_settings(path: Path, settings: dict) -> None:
             for key, value in _runtime_settings(path, settings).items():
+                if key == "maxOutputTokens" and value is None and not for_chat:
+                    raise ValueError(f"{path} [runtime.maxOutputTokens] 必须是正整数。")
                 set_value(_RUNTIME_FIELDS[key], value, f"{path} [runtime.{key}]")
 
         apply_settings(user_path, user_settings)
@@ -572,15 +588,15 @@ class Config:
                       f"{user_path} [models.imageInput]")
         if max_steps is not None:
             set_value("max_steps", max_steps, "命令行 [--max-steps]")
-        budget_fields = BUDGET_FIELDS
         if for_chat:
             if "context_token_budget" not in values:
                 set_value("context_token_budget", 100_000, "会话默认总预算")
             set_value("max_output_tokens", None, "服务端决定")
-            set_value("output_token_reserve", CHAT_OUTPUT_TOKEN_RESERVE, "会话默认输出预留")
-            budget_fields += ("output_token_reserve",)
+            values["_chat_budget"] = True
+        if values.get("max_output_tokens") is None:
+            sources["output_token_reserve"] = "会话默认输出预留" if for_chat else "本地输出预留"
         budget_origins = {name: (values.get(name, getattr(cls, name)), sources.get(name, f"默认值 [{name}]"))
-                          for name in budget_fields}
+                          for name in BUDGET_FIELDS}
 
         try:
             return cls(

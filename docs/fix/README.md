@@ -28,7 +28,9 @@
 | [FIX-013](#fix-013) | 缺陷 | 浅色终端的 Markdown 行内代码显示黑底 | 2026-12-12 | 已修 |
 | [FIX-014](#fix-014) | 缺陷 | 自动摘要来源超出预算后未生成历史摘要 | 2026-12-13 | 已修 |
 | [FIX-015](#fix-015) | 已知限制 | 截断后的彩色终端输出经转义仍超过输入预算 | 2026-12-13 | 已修 |
+| [FIX-016](#fix-016) | 缺陷 | 基础配置自动限制单次输出为 4,000 | 2026-12-15 | 已修 |
 | [FIX-017](#fix-017) | 缺陷 | 交互式 run、resume 和 approval 遇到 Bash 审批直接退出 | 2026-12-15 | 已修 |
+| [FIX-018](#fix-018) | 缺陷 | npm 安装命令简写与全称的审批分类不同 | 2026-12-15 | 未修 |
 | [FIX-019](#fix-019) | 性能 | Live 每片重排全部历史 | 2026-12-16 | 已修 |
 | [FIX-020](#fix-020) | 性能 | 恢复后丢失主请求前缀计量 | 2026-12-16 | 已修 |
 | [FIX-021](#fix-021) | 缺陷 | 参数未拼完时断流缺少阶段证据 | 2026-12-16 | 已修 |
@@ -251,15 +253,22 @@
 ## FIX-014 自动摘要来源超出预算后未生成历史摘要
 
 - 发现日期为 2026-12-13，状态为已修。见[分批真实端点和故障恢复验收](../history/log-20261214-summary-batches.md)。
-- 现象与影响见体素游戏评估第 4.1 节。首轮自动摘要在请求发送前超出预算，会话结束时仍无可用摘要。
-- 位置为 `src/coding_agent/core/context.py` 的 `summarize` 与 `SummaryContext.__call__`。使用原会话回放可复现。
+- 现象与影响见[体素游戏评估第 4.1 节](../reports/20261213-voxelcraft/README.md)。首轮自动摘要在请求发送前超出预算，会话结束时仍无可用摘要。
+- 位置为 `src/coding_agent/core/context.py` 的 `summarize` 与 `SummaryContext.__call__`。使用[原会话回放](../reports/20261213-voxelcraft/replay.txt)可复现。
 
 <a id="fix-015"></a>
 ## FIX-015 截断后的彩色终端输出经转义仍超过输入预算
 
 - 发现日期为 2026-12-13，状态为已修。见[64,000 输入预算回归及真实端点验收](../history/log-20261214-tool-result-budget.md)。
-- 现象与影响见体素游戏评估第 4.2 节。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
-- 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见配对组离线复现。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
+- 现象与影响见[体素游戏评估第 4.2 节](../reports/20261213-voxelcraft/README.md)。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
+- 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见[配对组离线复现](../reports/20261213-voxelcraft/replay.txt)。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
+
+<a id="fix-016"></a>
+
+## FIX-016 基础配置自动限制单次输出为 4,000
+
+- 2026-12-15 发现，已修。位置为 `src/coding_agent/config.py` 和 `.env.example`。
+- 未指定输出上限时，`run` 在第 2 步输出 4,000 token 后以 `model_length` 停止。详见[请求与端点验收](../history/log-20261215-output-limit.md)。
 
 <a id="fix-017"></a>
 
@@ -269,6 +278,13 @@
 - 现场会话第 48 步的布局检查命令含 `rm layout-check.js`，命中 ASK。整条命令未执行，保存为 `requires_approval` 后退出，终端未提供即时决定选项。离线分类确认移除清理段后其余部分为 ALLOW。
 
 - 12 月 16 日复现第 30 步审批后，第 34 步遇到新的请求直接退出。见 [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) 和[逐条审批测试](../../tests/coding_agent/test_cli_interactive_approval.py)。
+
+<a id="fix-018"></a>
+
+## FIX-018 npm 安装命令简写与全称的审批分类不同
+
+- 2026-12-15 发现，未修。位置为 `src/coding_agent/core/safety.py` 的 ASK_PATTERNS。
+- [工厂游戏会话](../reports/20261215-factory/README.md)第 30 步安装测试依赖时未要求批准。离线分类下，同一依赖的 npm i 与 npm install 分别为 ALLOW 和 ASK。
 
 <a id="fix-019"></a>
 

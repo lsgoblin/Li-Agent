@@ -25,7 +25,8 @@ def test_config_explicit_connection_and_runtime_defaults() -> None:
     assert config.max_steps is None
     assert config.no_progress_limit >= 2
     assert config.context_token_budget == 40_000
-    assert config.max_output_tokens == config.context_safety_margin == 4_000
+    assert config.max_output_tokens is None
+    assert config.output_token_reserve == config.context_safety_margin == 4_000
     assert config.input_token_budget == 32_000
     assert config.api_key not in repr(config)
     assert config.use_summary is True
@@ -218,7 +219,7 @@ def test_winning_value_and_combined_budget_errors_name_sources(settings_environm
         Config.from_env(workspace=str(a))
     assert all(label in str(error.value) for label in (
         str(project), "runtime.contextSafetyMargin", "进程环境 [AGENT_CONTEXT_TOKEN_BUDGET]",
-        "默认值 [max_output_tokens]",
+        "本地输出预留",
     ))
     monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "")
     monkeypatch.delenv("AGENT_CONTEXT_SAFETY_MARGIN")
