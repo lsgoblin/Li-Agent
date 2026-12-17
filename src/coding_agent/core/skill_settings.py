@@ -86,13 +86,11 @@ def resolve_skill_settings(config: Config) -> SkillSettings:
                          for p in project["skills"])
         if trusted:
             roots.append(SkillRoot(workspace / ".coding-agent/skills", "project"))
-        if trusted:
             for directory in (workspace, *workspace.parents):
                 roots.append(SkillRoot(directory / ".agents/skills", "project", False))
                 if directory == root:
                     break
-        # 本地来源先于包资源，同名时本地技能保留；项目包仅随项目信任加载。
-        if trusted:
+            # 本地来源先于包资源，同名时本地技能保留；项目包仅随项目信任加载。
             roots.extend(SkillRoot(directory, "project-package")
                          for directory in resource_dirs(root / ".coding-agent/packages", "skills"))
         # 本轮数组按项目覆盖用户；与 Pi 的覆盖/过滤表达式分开，未实现其包资源语法。

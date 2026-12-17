@@ -46,107 +46,49 @@ class IgnoreMatcher:
         return False
 
 
-def _strip_trailing_spaces(line: str) -> str:
-    end = len(line)
-    while end and line[end - 1] == " ":
-        backslashes = 0
-        index = end - 2
-        while index >= 0 and line[index] == "\\":
-            backslashes += 1
-            index -= 1
-        if backslashes % 2:
-            break
-        end -= 1
-    return line[:end]
-
-
-def _class_end(pattern: str, start: int) -> int | None:
-    index = start + 1
-    if index < len(pattern) and pattern[index] in "!^":
-        index += 1
-    if index < len(pattern) and pattern[index] == "]":
-        index += 1
-    while index < len(pattern):
-        if pattern[index] == "\\":
-            index += 2
-            continue
-        if pattern[index] == "]":
-            return index
-        index += 1
-    return None
+# 按最长通配符优先扫描。字符类起始的 !、^ 和 ] 不得回退为结束符。
+_GLOB = re.compile(r"""
+    \\.                         # 被转义的单个字符
+  | \[ [!^]?+ \]?+              # 字符类起始
+       (?: [^\\\]] | \\. )*+ \]
+  | \*\*/?                     # **/ 或 **
+  | .                           # 包括不成对的 [ 和末尾的反斜杠
+""", re.VERBOSE | re.DOTALL)
+_WILDCARDS = {"**/": "(?:[^/]+/)*", "**": ".*", "*": "[^/]*", "?": "[^/]"}
 
 
 def _glob_to_regex(pattern: str) -> str:
-    parts: list[str] = []
-    index = 0
-    while index < len(pattern):
-        char = pattern[index]
-        if char == "\\":
-            if index + 1 < len(pattern):
-                parts.append(re.escape(pattern[index + 1]))
-                index += 2
-            else:
-                parts.append(re.escape("\\"))
-                index += 1
-        elif char == "*":
-            if index + 1 < len(pattern) and pattern[index + 1] == "*":
-                if index + 2 < len(pattern) and pattern[index + 2] == "/":
-                    parts.append("(?:[^/]+/)*")
-                    index += 3
-                else:
-                    parts.append(".*")
-                    index += 2
-            else:
-                parts.append("[^/]*")
-                index += 1
-        elif char == "?":
-            parts.append("[^/]")
-            index += 1
-        elif char == "[":
-            end = _class_end(pattern, index)
-            if end is None:
-                parts.append(r"\[")
-                index += 1
-            else:
-                content = pattern[index + 1:end]
-                if content.startswith("!"):
-                    content = "^" + content[1:]
-                elif content.startswith("^"):
-                    content = "\\" + content
-                content = content.replace("\\", "\\\\")
-                parts.append("[" + content + "]")
-                index = end + 1
-        else:
-            parts.append(re.escape(char))
-            index += 1
-    return "".join(parts)
+    def translate(match: re.Match[str]) -> str:
+        token = match.group()
+        if token in _WILDCARDS:
+            return _WILDCARDS[token]
+        if len(token) == 1 or token.startswith("\\"):
+            return re.escape(token[-1])
+        content = token[1:-1]
+        if content.startswith("!"):
+            content = "^" + content[1:]
+        elif content.startswith("^"):
+            content = "\\" + content
+        return "[" + content.replace("\\", "\\\\") + "]"
+
+    return _GLOB.sub(translate, pattern)
 
 
 def _parse_line(line: str) -> tuple[str, bool, bool, bool] | None:
     """返回 (pattern, negated, directory_only, anchored)。"""
-    line = _strip_trailing_spaces(line.rstrip("\r\n"))
-    if not line:
+    raw = line.rstrip("\r\n")
+    line = raw.rstrip(" ")
+    if not line.strip() or line.lstrip().startswith("#"):
         return None
-    stripped = line.strip()
-    if not stripped:
-        return None
-    if stripped.startswith("#") and not stripped.startswith("\\#"):
-        return None
-    negated = False
-    if line.startswith("!"):
-        negated = True
-        line = line[1:]
-    elif line.startswith("\\!"):
+    if len(line) < len(raw) and (len(line) - len(line.rstrip("\\"))) % 2:
+        line += " "  # 奇数个反斜杠只转义相邻的一个空格。
+    negated = line.startswith("!")
+    if negated or line.startswith("\\!"):
         line = line[1:]
     directory_only = line.endswith("/")
-    if directory_only:
-        line = line.rstrip("/")
-    anchored = line.startswith("/") or "/" in line
-    if line.startswith("/"):
-        line = line[1:]
-    if not line:
-        return None
-    return line, negated, directory_only, anchored
+    line = line.rstrip("/")
+    pattern = line.removeprefix("/")
+    return (pattern, negated, directory_only, "/" in line) if pattern else None
 
 
 def _compile(pattern: str, anchored: bool) -> re.Pattern[str]:
