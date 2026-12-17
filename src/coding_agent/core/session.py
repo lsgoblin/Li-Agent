@@ -278,10 +278,12 @@ class SessionStore:
     def _parse(self, session_id: str, data: bytes) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
         return self._replay(session_id, BytesIO(data))
 
-    def _replay(self, session_id, lines):
+    def _replay(self, session_id, lines, records=None):
         line = next(lines, b"")
         if not line.endswith(b"\n") or not isinstance(header := json.loads(line.decode("utf-8")), dict):
             raise ValueError("会话缺少完整头记录。")
+        if records is not None:
+            records.append(header.copy())
         valid_end = len(line)
         # 以下字段仅由日志回放派生，不能信任导入头记录中的同名值。
         for key in ("draft_prompt", "navigation_pending", "branch_summary_source",
@@ -308,9 +310,9 @@ class SessionStore:
             messages=[self._logged_user_message(header["task"], header)], session_id=session_id,
         )
         pending = None
-        return self._apply_records(session_id, (state, valid_end, header, pending), lines)
+        return self._apply_records(session_id, (state, valid_end, header, pending), lines, records)
 
-    def _apply_records(self, session_id, head, lines):
+    def _apply_records(self, session_id, head, lines, records=None):
         state, valid_end, header, pending = head
         task = header["task"]
         for line in lines:
@@ -320,6 +322,8 @@ class SessionStore:
             valid_end += len(line)
             if not isinstance(record, dict):
                 raise ValueError("无效的会话记录。")
+            if records is not None:
+                records.append(record)
             keys = record.keys()
             if keys == {"name"}:
                 header["name"] = self._validate_name(record["name"])
@@ -395,6 +399,9 @@ class SessionStore:
                         raise ValueError("旧版会话不支持增量快照。")
                     data = self._expand_checkpoint(state, record)
                 next_state = self._state(data, task, session_id)
+                if records is not None and "base" not in record:
+                    # 审批会追加消息，不能改写旧版完整快照中的原始列表。
+                    next_state.messages = next_state.messages.copy()
                 self._check_transition(state, next_state, header, pending)
                 state, pending = next_state, None
                 header.pop("navigation_pending", None)
@@ -524,9 +531,11 @@ class SessionStore:
         changes.update(messages=added, recent_actions=checked.recent_actions[action_base:])
         self._append_record(session_id, valid_end, {"base": [len(old.messages), action_base], "state": changes})
 
-    def _records(self, session_id: str, valid_end: int) -> list[dict[str, Any]]:
+    def _read_records(self, session_id: str):
+        records = []
         with self._open_log(session_id) as file:
-            return [json.loads(line) for line in file.read(valid_end).splitlines()]
+            head = self._replay(session_id, file, records)
+        return head, records
 
     def _publish(self, session_id: str, content: bytes) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -579,8 +588,8 @@ class SessionStore:
 
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self.claim(session_id):
-            state, valid_end, _, _ = self._read(session_id)
-            return self._completed_turns(self._records(session_id, valid_end), state.messages)
+            (state, _, _, _), records = self._read_records(session_id)
+            return self._completed_turns(records, state.messages)
 
     @staticmethod
     def _user_points(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -606,8 +615,8 @@ class SessionStore:
     def user_history(self, session_id: str) -> list[dict[str, Any]]:
         """消息编号是完整历史中的位置，工具结果也占位置。"""
         with self.claim(session_id):
-            _, valid_end, _, _ = self._read(session_id)
-            return self._user_points(self._records(session_id, valid_end))
+            _, records = self._read_records(session_id)
+            return self._user_points(records)
 
     @staticmethod
     def _message_nodes(records: list[dict[str, Any]], messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -644,8 +653,8 @@ class SessionStore:
 
     def message_nodes(self, session_id: str) -> list[dict[str, Any]]:
         with self.claim(session_id):
-            state, valid_end, _, _ = self._read(session_id)
-            return self._message_nodes(self._records(session_id, valid_end), state.messages)
+            (state, _, _, _), records = self._read_records(session_id)
+            return self._message_nodes(records, state.messages)
 
     def navigation_pending(self, session_id: str) -> bool:
         return bool(self._read(session_id)[2].get("navigation_pending"))
@@ -777,7 +786,7 @@ class SessionStore:
         if node is not None and (type(node) is not int or node < 1 or message is not None or turn is not None):
             raise ValueError("node 必须是正整数，且不能与 message 或 turn 同用。")
         with self.claim(session_id):
-            state, valid_end, header, pending = self._read(session_id)
+            (state, _, header, pending), records = self._read_records(session_id)
             if pending is not None:
                 raise UncertainSessionError("工具状态未确认，禁止分叉；请先人工核对。")
             if not state.finished:
@@ -787,7 +796,6 @@ class SessionStore:
                 raise ValueError("会话缺少有效工作区绑定。")
 
             new_id = uuid4().hex
-            records = self._records(session_id, valid_end)
             for key in ("parent_node", "parent_message", "parent_turn"):
                 records[0].pop(key, None)
             selected_node = None
@@ -798,7 +806,7 @@ class SessionStore:
                 if selected_node["mode"] == "edit":
                     message = node
             if message is not None:
-                point = next((p for p in self._user_points(records) if p["message"] == message), None)
+                point = selected_node or next((p for p in self._user_points(records) if p["message"] == message), None)
                 if point is None:
                     raise ValueError("找不到该用户消息，请先查看 history --messages。")
                 records = records[:point["record_index"] + 1]
@@ -821,8 +829,8 @@ class SessionStore:
                 records.append({"name": header["name"]})
             if node is not None:
                 records[0]["parent_node"] = node
-            prefix = self._parse(session_id, _jsonl(records))[0]
             if summary:
+                prefix = self._parse(session_id, _jsonl(records))[0]
                 end = len(state.messages)
                 start = len(prefix.messages) - (1 if message is not None else 0)
                 records.append({"branch_summary_source": {
@@ -860,9 +868,8 @@ class SessionStore:
             raise ValueError("请选择会话存储目录之外的导出位置。")
         with self.claim(session_id):
             if suffix == ".jsonl":
-                _, valid_end, _, _ = self._read(session_id)
-                records = redact(self._records(session_id, valid_end), secrets)
-                content = _jsonl(records)
+                _, records = self._read_records(session_id)
+                content = _jsonl(redact(records, secrets))
             else:
                 content = self.render_export_html(session_id, secrets=secrets).encode("utf-8")
             with staged_write(target, content) as temporary:

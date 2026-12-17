@@ -234,7 +234,7 @@ def test_branch_save_validates_new_record_without_reloading_history(tmp_path, mo
     child = store.fork(parent, message=4, summary=True)
     item = summary_item(store, child)
     before = store.load(child)
-    monkeypatch.setattr(store, "_records", lambda *args: pytest.fail("重复读取完整日志"))
+    monkeypatch.setattr(store, "_read_records", lambda *args: pytest.fail("重复读取完整日志"))
     with store.claim(child):
         with pytest.raises(ValueError, match="分支摘要内容无效"):
             store.save_branch_summary(child, {**item, "tokens_in": -1})
