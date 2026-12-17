@@ -452,6 +452,13 @@ async def _chat(
     await restore_history()
     attach_completions()
 
+    async def reset_prompt():
+        nonlocal prompt
+        prompt = make_prompt()
+        bind_status()
+        await restore_history()
+        attach_completions()
+
     def commit_pending(*, keep_tools: bool = False) -> None:
         """把未提交的记录一次性写入终端滚动区。"""
         view = getattr(status, "transcript", None)
@@ -651,11 +658,11 @@ async def _chat(
                 refresh_extensions()
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
+                raw_arg = stripped[len(command):].lstrip()
                 if command not in COMMANDS:
                     custom = extension_runtime.commands.get(command[1:]) if command.startswith("/") else None
                     if custom is None:
                         raise ValueError("未知命令，输入 /help 查看可用命令。")
-                    raw_arg = stripped.split(maxsplit=1)[1] if args else ""
                     try:
                         result = custom.handler(ExtensionCommandContext(
                             args=raw_arg, workspace=bound_workspace(), session_id=session_id))
@@ -773,7 +780,6 @@ async def _chat(
                 if command in ("/image", "/paste-image"):
                     if command == "/paste-image" and args:
                         raise ValueError("用法：/paste-image")
-                    raw_arg = stripped.split(maxsplit=1)[1].strip() if args else ""
                     if command == "/image" and not raw_arg:
                         if not pending_images:
                             feedback("暂无待发送图片。用 /image <路径> 或 /paste-image 附加。")
@@ -829,11 +835,10 @@ async def _chat(
                     if command != "/exit":
                         raise ValueError("请先用 /take 取回排队输入，或 /clear-queue 清空。")
                 if command == "/import":
-                    source = stripped.split(maxsplit=1)[1] if args else ""
-                    if not source:
+                    if not raw_arg:
                         raise ValueError("用法：/import <文件路径.jsonl>")
                     secrets = (config.api_key, *Config.export_secrets_from_env())
-                    imported = await run_disk(store.import_session, source, secrets=secrets)
+                    imported = await run_disk(store.import_session, raw_arg, secrets=secrets)
                     print_chat(f"已导入会话 {imported}，使用 /open {imported} 打开已完成会话。", markup=False)
                     display(render_sessions, [store.describe(imported)])
                     continue
@@ -856,22 +861,18 @@ async def _chat(
                     else:
                         raise ValueError("用法：/share 或 /share copy")
                     continue
+                if command in ("/export", "/compact", "/name") and session_id is None:
+                    raise ValueError("尚未提交任务，请先创建会话。")
                 if command == "/export":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
-                    output = stripped.split(maxsplit=1)[1] if args else ""
-                    if not output:
+                    if not raw_arg:
                         raise ValueError("用法：/export <路径.html 或 路径.jsonl>")
                     secrets = (config.api_key, *Config.export_secrets_from_env())
-                    path = await run_disk(store.export, session_id, output, secrets=secrets)
+                    path = await run_disk(store.export, session_id, raw_arg, secrets=secrets)
                     print_chat(f"已导出 {path}", markup=False)
                     continue
                 if command == "/compact":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
-                    focus = stripped.split(maxsplit=1)[1] if args else ""
                     print_chat("正在压缩上下文，Ctrl+C 可中止。")
-                    state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store,
+                    state = await run_interruptibly(compact_session(session_id, config, focus=raw_arg, store=store,
                         extension_runtime=extension_runtime, delegation=True))
                     if state is None:
                         print_chat("已中止压缩。")
@@ -881,11 +882,8 @@ async def _chat(
                         print_chat(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
                     continue
                 if command == "/name":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
-                    name = stripped.split(maxsplit=1)[1] if args else ""
-                    await run_disk(store.set_name, session_id, name)
-                    print_chat(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
+                    await run_disk(store.set_name, session_id, raw_arg)
+                    print_chat(f"会话名称已更新为 {raw_arg}", markup=False, highlight=False, emoji=False)
                     continue
                 expected = 1 if command == "/open" else 0
                 with_summary = False
@@ -921,9 +919,9 @@ async def _chat(
                     entries = await run_disk(store.summaries, workspace)
                     display(render_tree, entries, current_session_id=session_id)
                     print_chat("使用 /open <ID> 切换，/history 查看轮次，/fork <轮次> 创建分支。", markup=False)
+                elif command in ("/history", "/resume", "/fork") and session_id is None:
+                    raise ValueError("尚未提交任务，请先创建会话。")
                 elif command == "/history":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
                     messages = args == ["--messages"]
                     all_nodes = args == ["--all"]
                     read = store.message_nodes if all_nodes else store.user_history if messages else store.history
@@ -942,18 +940,11 @@ async def _chat(
                     config = await config_for(None)
                     session_id = None
                     refresh_extensions()
-                    prompt = make_prompt()
-                    bind_status()
-                    await restore_history()
-                    attach_completions()
+                    await reset_prompt()
                     print_chat("已切换到新会话。")
                 elif command == "/resume":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
                     resume_current = True
                 elif command == "/fork":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
                     parent_id = session_id
                     try:
                         selected_message = int(args[1]) if len(args) == 2 and args[0] == "--message" else None
@@ -963,10 +954,7 @@ async def _chat(
                         raise ValueError("用法：/fork [轮次] 或 /fork --message N 或 /fork --node N，编号须为正整数。") from None
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
                     clear_pending()
-                    prompt = make_prompt()
-                    bind_status()
-                    await restore_history()
-                    attach_completions()
+                    await reset_prompt()
                     print_chat(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         print_chat("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
@@ -1008,10 +996,7 @@ async def _chat(
                     offer_approval = opened.stop_reason == "requires_approval"
                     refresh_extensions()
                     clear_pending()
-                    prompt = make_prompt()
-                    bind_status()
-                    await restore_history()
-                    attach_completions()
+                    await reset_prompt()
                     print_chat(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue

@@ -273,18 +273,11 @@ class SessionStore:
             raise ValueError("会话缺少完整头记录。")
         valid_end = len(line)
         # 以下字段仅由日志回放派生，不能信任导入头记录中的同名值。
-        header.pop("draft_prompt", None)
-        header.pop("navigation_pending", None)
-        header.pop("branch_summary_source", None)
-        header.pop("branch_summary_result", None)
-        header.pop("request_info", None)
-        header.pop("request_info_usage", None)
-        header.pop("selected_model", None)
-        header["timeline"] = []
-        header["approved_nodes"] = []
-        header["request_metrics"] = []
-        header["execution_metrics"] = []
-        header["branch_summaries"] = []
+        for key in ("draft_prompt", "navigation_pending", "branch_summary_source",
+                    "branch_summary_result", "request_info", "request_info_usage", "selected_model"):
+            header.pop(key, None)
+        for key in ("timeline", "approved_nodes", "request_metrics", "execution_metrics", "branch_summaries"):
+            header[key] = []
         if (
             type(header.get("version")) is not int
             or header["version"] not in (1, 2)
@@ -316,9 +309,10 @@ class SessionStore:
             valid_end += len(line)
             if not isinstance(record, dict):
                 raise ValueError("无效的会话记录。")
-            if set(record) == {"name"}:
+            keys = record.keys()
+            if keys == {"name"}:
                 header["name"] = self._validate_name(record["name"])
-            elif set(record) == {"approval_choice"}:
+            elif keys == {"approval_choice"}:
                 item = record["approval_choice"]
                 if (not isinstance(item, dict) or set(item) not in ({"token", "shell", "choice", "binding_session", "workspace"},
                         {"token", "shell", "choice", "binding_session", "workspace", "execution_binding"})
@@ -337,7 +331,7 @@ class SessionStore:
                 elif item["choice"] == "reject":
                     state.messages.append({"role": "user", "content": f"用户拒绝执行 bash 请求 {request['call']['id']}。不要执行该命令，请采用其他方案。"})
                     state.stop_reason = ""
-            elif set(record) == {"approval_result"}:
+            elif keys == {"approval_result"}:
                 item = record["approval_result"]
                 if (not isinstance(item, dict) or set(item) != {"token", "content"}
                     or pending is None or pending.get("approval_token") != item["token"]
@@ -347,9 +341,9 @@ class SessionStore:
                 header["approved_nodes"].append(len(state.messages))
                 state.stop_reason = ""
                 pending = None
-            elif set(record) == {"execution_metrics"}:
+            elif keys == {"execution_metrics"}:
                 header["execution_metrics"].append(self._check_execution(record["execution_metrics"]))
-            elif set(record) == {"request_metrics"}:
+            elif keys == {"request_metrics"}:
                 item = self._check_metrics(record["request_metrics"])
                 header["request_metrics"].append(item)
                 timeline = header["timeline"]
@@ -360,13 +354,13 @@ class SessionStore:
                     timeline.append({"after_step": state.step, **item})
                 if item["purpose"] == "main" and "request_info" in header:
                     header["request_info_usage"] = item["usage"]
-            elif set(record) == {"model_selection"}:
+            elif keys == {"model_selection"}:
                 model = record["model_selection"]
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
                     or pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}):
                     raise ValueError("当前状态不允许模型切换或模型名称无效。")
                 header["selected_model"] = model
-            elif set(record) == {"request_info"}:
+            elif keys == {"request_info"}:
                 item = self._check_request_info(record["request_info"])
                 if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
                     or header.get("navigation_pending") or item["step"] != state.step + 1):
@@ -376,7 +370,7 @@ class SessionStore:
                                            "context_trace": item.get("context_trace")})
                 header["request_info"] = item
                 header["request_info_usage"] = None
-            elif set(record) == {"pending"}:
+            elif keys == {"pending"}:
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止执行工具。")
                 if header["version"] != 2:
@@ -384,7 +378,7 @@ class SessionStore:
                 if pending is not None or state.finished:
                     raise ValueError("工具执行前记录顺序无效。")
                 pending = self._pending(record["pending"], state)
-            elif set(record) in ({"state"}, {"state", "base"}):
+            elif keys in ({"state"}, {"state", "base"}):
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
                 data = record["state"]
@@ -401,7 +395,7 @@ class SessionStore:
                     self._completes(state, next_state, pending)
                 state, pending = next_state, None
                 header.pop("navigation_pending", None)
-            elif set(record) == {"navigation"}:
+            elif keys == {"navigation"}:
                 if (record["navigation"] is not True or pending is not None
                     or state.finished or state.stop_reason not in ("", "steered")
                     or state.messages[-1]["role"] not in ("assistant", "tool")
@@ -409,7 +403,7 @@ class SessionStore:
                     raise ValueError("历史导航只能暂停在完整、安全的消息边界。")
                 state.stop_reason = "steered"
                 header["navigation_pending"] = True
-            elif set(record) == {"fork_draft"}:
+            elif keys == {"fork_draft"}:
                 if (
                     record["fork_draft"] is not True or header["version"] != 2
                     or "draft_prompt" in header or pending is not None
@@ -418,7 +412,7 @@ class SessionStore:
                 ):
                     raise ValueError("分支待编辑记录必须位于未执行的用户消息之后。")
                 header["draft_prompt"] = display_user_message(state.messages[-1])
-            elif set(record) in ({"fork_prompt"}, {"fork_prompt", "workspace_files"}):
+            elif keys in ({"fork_prompt"}, {"fork_prompt", "workspace_files"}):
                 prompt = record["fork_prompt"]
                 if "draft_prompt" not in header or not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("分支提交记录无效。")
@@ -433,7 +427,7 @@ class SessionStore:
                     header.pop("workspace_files", None)
                 header.pop("draft_prompt")
                 self._state(asdict(state), task, session_id)
-            elif set(record) == {"branch_summary_source"}:
+            elif keys == {"branch_summary_source"}:
                 plan = record["branch_summary_source"]
                 if pending is not None or not (state.finished or "draft_prompt" in header or header.get("navigation_pending")):
                     raise ValueError("当前状态不能设置分支摘要来源。")
@@ -442,7 +436,7 @@ class SessionStore:
                                                 "tokens_in": 0, "tokens_out": 0, "usage_known": False})
                 header["branch_summary_source"] = plan
                 header.pop("branch_summary_result", None)
-            elif set(record) in ({"branch_summary"}, {"branch_switch_summary"}):
+            elif keys in ({"branch_summary"}, {"branch_switch_summary"}):
                 switching = "branch_switch_summary" in record
                 item = self._check_branch_summary(record["branch_switch_summary" if switching else "branch_summary"])
                 if pending is not None or not (state.finished or "draft_prompt" in header or header.get("navigation_pending")):
