@@ -248,3 +248,20 @@ async def test_live_temporary_chat_handles_steering_and_followup(api_config, tmp
     assert [item["turn"] for item in store.history(sid)] == [1, 2]
     assert not inputs.steering and not inputs.followups
     assert not store.root.exists()
+
+
+def test_memory_and_disk_share_jsonl_and_isolate_open_snapshots(tmp_path):
+    exports = []
+    for store_type in (SessionStore, MemorySessionStore):
+        store = store_type(tmp_path / store_type.__name__)
+        sid = store.new_session("任务\n第二行\u2028尾", workspace=tmp_path, initial_model="alternate")
+        with store._open_log(sid) as snapshot:
+            before = snapshot.read()
+            store.set_name(sid, "新名字")
+            if store_type is MemorySessionStore:
+                assert not snapshot.read()
+                assert not store.root.exists()
+        data = store.export(sid, tmp_path / f"{sid}.jsonl").read_bytes()
+        assert data.startswith(before) and len(data) > len(before)
+        exports.append(data.replace(sid.encode(), b"SESSION"))
+    assert exports[0] == exports[1]

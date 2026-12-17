@@ -12,7 +12,7 @@ from collections.abc import Callable
 
 from agent_ai.tokenization import FLASH, FlashCounter
 from agent_ai.retry import retry_delay
-from agent_ai.types import Usage
+from agent_ai.types import StreamResponse, Usage
 from agent_core.loop import StreamFn
 from agent_core.state import AgentState
 
@@ -564,45 +564,14 @@ async def summarize(
     if estimate > policy.input_token_budget:
         raise OverflowError("摘要请求超过输入预算。")
 
-    text: list[str] = []
-    usage: Usage | None = None
-    finish_reason: str | None = None
-    saw_done = False
-    invalid = False
-
+    reply = StreamResponse(summary=True)
     async for event in stream(request, []):
-        if saw_done:
-            invalid = True
-            continue
-
-        if event.kind == "text_delta":
-            text.append(event.text)
-        elif event.kind == "reasoning_delta":
-            continue
-        elif event.kind == "usage" and event.usage is not None:
-            if usage is not None:
-                invalid = True
-            elif on_usage is not None:
-                on_usage(event.usage)
-            usage = event.usage
-        elif event.kind == "done":
-            saw_done = True
-            finish_reason = event.finish_reason
-        else:
-            invalid = True
-
-    if invalid or not saw_done or finish_reason is None:
-        return SummaryResult(usage=usage, error="invalid_response")
-    if finish_reason != "stop":
-        return SummaryResult(
-            usage=usage, error=f"model_{finish_reason}"
-        )
-
-    summary = "".join(text).strip()
-    if not summary:
-        return SummaryResult(usage=usage, error="empty_summary")
-
-    return SummaryResult(text=summary, usage=usage)
+        if reply.accept(event) and event.kind == "usage" and on_usage is not None:
+            on_usage(event.usage)
+    if error := reply.error():
+        return SummaryResult(usage=reply.usage, error=error)
+    summary = "".join(reply.text).strip()
+    return SummaryResult(text=summary, usage=reply.usage, error="" if summary else "empty_summary")
 
 
 class SummaryContext:

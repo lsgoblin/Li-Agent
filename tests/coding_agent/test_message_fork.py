@@ -312,3 +312,27 @@ async def test_live_steering_and_first_message_forks(api_config, tmp_path):
         assert result.messages[0]["content"] == "Do not use tools. Reply exactly FIRST-EDIT."
         assert len([m for m in result.messages if m["role"] == "user"]) == 1
         assert store.load(source.session_id) == source
+
+
+def test_history_and_export_use_one_validated_log_snapshot(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path / "sessions")
+    sid, _, _ = history(store, tmp_path)
+    path = store._path(sid)
+    original = path.read_bytes()
+    with path.open("ab") as file:
+        file.write(b'{"name":')
+    opened = []
+    open_log = store._open_log
+
+    def track(session_id):
+        opened.append(session_id)
+        return open_log(session_id)
+
+    monkeypatch.setattr(store, "_open_log", track)
+    assert store.history(sid)
+    assert store.user_history(sid)
+    assert store.message_nodes(sid)
+    assert store.fork(sid, node=1)
+    exported = store.export(sid, tmp_path / "history.jsonl")
+    assert opened == [sid] * 5
+    assert list(map(json.loads, exported.read_bytes().splitlines())) == list(map(json.loads, original.splitlines()))

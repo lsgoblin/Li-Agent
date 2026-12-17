@@ -412,13 +412,19 @@ def update(name: str, wheel: str | Path, *, scope: str = "user",
     return install(wheel, scope=scope, workspace=workspace, expect_name=name, executable=executable)
 
 
-def enable(name: str, *, scope: str = "user", workspace: Path | str | None = None) -> PackageInfo:
-    key = normalize_name(name)
+@contextmanager
+def _edit_package(key, scope, workspace):
     root = scope_root(scope, Path(workspace) if workspace is not None else None)
     with _edit_index(root) as index:
         record = index["packages"].get(key)
         if record is None:
             raise PackageError(f"未安装扩展包：{key}")
+        yield root, index, record
+
+
+def enable(name: str, *, scope: str = "user", workspace: Path | str | None = None) -> PackageInfo:
+    key = normalize_name(name)
+    with _edit_package(key, scope, workspace) as (root, index, record):
         meta = record["versions"][record["active"]]
         if "extension_sha256" not in meta:
             raise PackageError(f"{key} 的活动版本没有已安装的可执行入口。")
@@ -447,11 +453,7 @@ def pin(name: str, version: str, *, scope: str = "user",
     if not isinstance(version, str) or not _VERSION.fullmatch(version.strip()):
         raise PackageError(f"版本号不合法：{version!r}")
     version = version.strip()
-    root = scope_root(scope, Path(workspace) if workspace is not None else None)
-    with _edit_index(root) as index:
-        record = index["packages"].get(key)
-        if record is None:
-            raise PackageError(f"未安装扩展包：{key}")
+    with _edit_package(key, scope, workspace) as (root, index, record):
         if version not in record["versions"]:
             available = "、".join(sorted(record["versions"])) or "无"
             raise PackageError(f"{key} 未安装版本 {version}；可用版本：{available}")
@@ -465,11 +467,7 @@ def pin(name: str, version: str, *, scope: str = "user",
 def remove(name: str, *, scope: str = "user",
            workspace: Path | str | None = None) -> PackageInfo:
     key = normalize_name(name)
-    root = scope_root(scope, Path(workspace) if workspace is not None else None)
-    with _edit_index(root) as index:
-        record = index["packages"].get(key)
-        if record is None:
-            raise PackageError(f"未安装扩展包：{key}")
+    with _edit_package(key, scope, workspace) as (root, index, record):
         info = _info(root, key, record, scope)
         package_dir = root / key
         trash = root / ".trash" / uuid.uuid4().hex

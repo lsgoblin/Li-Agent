@@ -5,6 +5,11 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
+from copy import deepcopy
+from inspect import isawaitable
+from uuid import uuid4
+
+from .state import AgentState
 
 
 @dataclass(frozen=True)
@@ -22,3 +27,27 @@ class RunEvent:
 
 
 EventHook = Callable[[RunEvent], None | Awaitable[None]]
+
+
+def event_emitter(state: AgentState, on_event: EventHook | None, *, logger=None):
+    """每轮独立编号，读取最新步骤；观察者失败不能中断持久化。"""
+    run_id = uuid4().hex
+    sequence = 0
+
+    async def emit(kind, **data) -> None:
+        nonlocal sequence, on_event
+        sequence += 1
+        if on_event is None:
+            return
+        try:
+            event = RunEvent(kind, run_id, sequence, state.session_id, state.step, deepcopy(data))
+            result = on_event(event)
+            if isawaitable(result):
+                await result
+        except Exception as exc:
+            # 显示失败不能打断工具结果配对或磁盘保存；不记录异常正文。
+            on_event = None
+            if logger is not None:
+                logger.warning("运行事件回调已停用：%s", type(exc).__name__)
+
+    return emit
