@@ -12,15 +12,13 @@ import asyncio
 import os
 from inspect import isawaitable
 from time import monotonic
-from uuid import uuid4
 import json
-from copy import deepcopy
 
 from agent_ai.tokenization import FLASH, FlashCounter
 from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
-from agent_core.events import EventHook, RunEvent
-from agent_core.state import AgentState
+from agent_core.events import EventHook, RunEvent, event_emitter
+from agent_core.state import AgentState, PROTECTED_STOPS
 from agent_core.tools import Tool, ToolRegistry, ToolResult
 
 from .config import Config
@@ -379,23 +377,12 @@ async def decide_approval(
         if choice == "approve":
             args = request["arguments"]
             # Choice is already durably bound; display cannot authorize or replay it.
-            run_id, sequence = uuid4().hex, 0
-            observer = on_event
             started = monotonic()
             state = await _disk(store.load, session_id, allow_pending=True)
             common = {"tool_call_id": "approved_" + token[:24], "tool_name": "bash",
                       "arguments": json.dumps(args, ensure_ascii=False), "skipped": False}
 
-            async def notify(kind, **data):
-                nonlocal sequence, observer
-                sequence += 1
-                if observer is not None:
-                    try:
-                        value = observer(RunEvent(kind, run_id, sequence, session_id, state.step, deepcopy(data)))
-                        if isawaitable(value):
-                            await value
-                    except Exception:
-                        observer = None
+            notify = event_emitter(state, on_event)
 
             async def update(result):
                 await notify("tool_update", **common, result=result, elapsed=monotonic() - started)
@@ -739,7 +726,7 @@ async def compact_session(
             raise ValueError("分支原文尚待编辑提交，不能 compact。")
         config = await _disk(session_config, config, store, session_id)
         state = await _disk(store.load, session_id)
-        if state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
+        if state.stop_reason in PROTECTED_STOPS:
             raise ValueError(f"当前停止原因禁止压缩：{state.stop_reason}。")
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():

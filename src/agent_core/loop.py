@@ -10,13 +10,12 @@ from copy import deepcopy
 from inspect import isawaitable
 from typing import Any
 from time import monotonic
-from uuid import uuid4
 
 from agent_ai.types import StreamEvent, StreamResponse
 from agent_ai.retry import retry_delay
 
-from .state import AgentState
-from .events import EventHook, RunEvent
+from .state import AgentState, PROTECTED_STOPS
+from .events import EventHook, RunEvent, event_emitter
 from .tools import ToolRegistry, ToolResult
 
 StreamFn = Callable[
@@ -80,7 +79,7 @@ async def run(
     first_task = next((m.get("content") for m in state.messages if m.get("role") == "user"), None)
     if first_task != task:
         raise ValueError("恢复状态与原始任务不一致。")
-    if state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
+    if state.stop_reason in PROTECTED_STOPS:
         raise ValueError(f"当前停止原因禁止自动恢复：{state.stop_reason}。")
     if not state.finished:
         state.stop_reason = ""
@@ -92,23 +91,7 @@ async def run(
     turn_active = False
     active_tools: dict[str, tuple[StreamEvent, float]] = {}
     failure = ""
-    run_id = uuid4().hex
-    sequence = 0
-
-    async def emit(kind, **data) -> None:
-        nonlocal sequence, on_event
-        sequence += 1
-        if on_event is None:
-            return
-        try:
-            event = RunEvent(kind, run_id, sequence, state.session_id, state.step, deepcopy(data))
-            result = on_event(event)
-            if isawaitable(result):
-                await result
-        except Exception as exc:
-            # 显示失败不能打断工具结果配对或磁盘保存；不记录异常正文。
-            on_event = None
-            logging.getLogger(__name__).warning("运行事件回调已停用：%s", type(exc).__name__)
+    emit = event_emitter(state, on_event, logger=logging.getLogger(__name__))
 
     async def checkpoint() -> None:
         nonlocal checkpoint_failed
@@ -165,15 +148,12 @@ async def run(
                 )
                 if state.record_action(signature, no_progress_limit) and not state.stop_reason:
                     state.stop_reason = "no_progress"
-        state.messages.append({
-            "role": "tool",
-            "tool_call_id": call.tool_call_id,
-            "content": result.to_message(),
-            **({"approval_required": True,
-                **({"approval_contract": result.meta["approval_contract"]}
-                   if "approval_contract" in result.meta else {})}
-               if result.meta.get("requires_approval") else {}),
-        })
+        message = {"role": "tool", "tool_call_id": call.tool_call_id, "content": result.to_message()}
+        if result.meta.get("requires_approval"):
+            message["approval_required"] = True
+            if "approval_contract" in result.meta:
+                message["approval_contract"] = result.meta["approval_contract"]
+        state.messages.append(message)
 
     async def end_tool(call: StreamEvent, result: ToolResult, elapsed: float, *, skipped: bool = False) -> None:
         del active_tools[call.tool_call_id]
@@ -185,18 +165,17 @@ async def run(
             arguments, result = await execute_tool(call, started)
             return call, arguments, result, monotonic() - started
 
-        completed = {}
         starts = [(call, await start_tool(call, skipped=False)) for call in group]
         async with asyncio.TaskGroup() as tasks:
             jobs = [tasks.create_task(execute(call, started)) for call, started in starts]
             for ready in asyncio.as_completed(jobs):
-                call, arguments, result, elapsed = await ready
-                completed[call.tool_call_id] = (arguments, result)
+                call, _, result, elapsed = await ready
                 await end_tool(call, result, elapsed)
 
         # 完成事件可以乱序，动作签名和持久化消息仍按模型请求顺序写入。
-        for call in group:
-            append_tool_result(call, *completed[call.tool_call_id])
+        for job in jobs:
+            call, arguments, result, _ = job.result()
+            append_tool_result(call, arguments, result)
 
     try:
         await emit("run_start", turn_start_step=state.turn_start_step, tokens_out=state.tokens_out)

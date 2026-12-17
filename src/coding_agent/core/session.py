@@ -18,7 +18,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from agent_core.state import AgentState
+from agent_core.state import AgentState, PROTECTED_STOPS
 from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
@@ -368,7 +368,7 @@ class SessionStore:
             elif keys == {"model_selection"}:
                 model = record["model_selection"]
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
-                    or pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}):
+                    or pending is not None or state.stop_reason in PROTECTED_STOPS):
                     raise ValueError("当前状态不允许模型切换或模型名称无效。")
                 header["selected_model"] = model
             elif keys == {"request_info"}:
@@ -1117,7 +1117,7 @@ class SessionStore:
 
     def select_model(self, session_id: str, model: str) -> None:
         state, end, _, pending = self._read(session_id)
-        if pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
+        if pending is not None or state.stop_reason in PROTECTED_STOPS:
             raise ValueError("当前状态禁止切换模型；先处理审批或未决工具。")
         if not isinstance(model, str) or not model or any(c.isspace() for c in model):
             raise ValueError("模型名称无效。")
