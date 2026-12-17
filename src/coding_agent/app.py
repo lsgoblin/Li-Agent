@@ -528,6 +528,12 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
         raise
 
 
+def _turn_options(has_steering, choose_child_approval, prepared_tools=None):
+    options = {"has_steering": has_steering, "choose_child_approval": choose_child_approval,
+               "prepared_tools": prepared_tools}
+    return {name: value for name, value in options.items() if value is not None}
+
+
 async def run_task(
     task: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
@@ -562,11 +568,7 @@ async def run_task(
         session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
         with store.claim(session_id):
             initial = await _disk(store.load, session_id)
-            options = {"has_steering": has_steering} if has_steering is not None else {}
-            if choose_child_approval is not None:
-                options["choose_child_approval"] = choose_child_approval
-            if prepared_tools is not None:
-                options["prepared_tools"] = prepared_tools
+            options = _turn_options(has_steering, choose_child_approval, prepared_tools)
             return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
                                   extension_runtime=extension_runtime, **options)
 
@@ -630,9 +632,7 @@ async def resume_task(
             # 交还 CLI 展示绑定请求，禁止直接将暂停快照送入模型循环。
             return initial
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"has_steering": has_steering} if has_steering is not None else {}
-        if choose_child_approval is not None:
-            options["choose_child_approval"] = choose_child_approval
+        options = _turn_options(has_steering, choose_child_approval)
         return await _execute(task, replace(config, workspace=workspace), store, initial,
                               on_event=on_event, recover_context=recover_context,
                               extension_runtime=extension_runtime, **options)
@@ -699,12 +699,8 @@ async def submit_turn(
             if on_user_saved is not None:
                 on_user_saved()
             task = next(m["content"] for m in initial.messages if m["role"] == "user")
-            options = {"has_steering": has_steering} if has_steering is not None else {}
-            if choose_child_approval is not None:
-                options["choose_child_approval"] = choose_child_approval
-            if prepared_tools is not None:
-                options["prepared_tools"] = prepared_tools
-            elif extension_runtime is not None:
+            options = _turn_options(has_steering, choose_child_approval, prepared_tools)
+            if prepared_tools is None and extension_runtime is not None:
                 options["extension_runtime"] = extension_runtime
             return await _execute(task, replace(config, workspace=workspace), store, initial,
                                   on_event=on_event, skill_catalog=catalog, **options)
@@ -712,6 +708,20 @@ async def submit_turn(
 
 class CompactSummaryBudgetError(ValueError):
     """手动压缩的摘要请求超出输入预算。"""
+
+
+async def _summary_tools(config, workspace, store, session_id, extension_runtime, delegation):
+    tools = build_default_registry(
+        workspace, bash_path=_shell_path(config),
+        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
+    )
+    if delegation and not await _disk(store.delegated_from, session_id):
+        tools.register(replace(DELEGATE_TASK))
+    if extension_runtime is None:
+        load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
+    else:
+        extension_runtime.add_tools(tools)
+    return tools
 
 
 async def compact_session(
@@ -734,16 +744,9 @@ async def compact_session(
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
-        tools = build_default_registry(
-            workspace, bash_path=_shell_path(config),
-            bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
+        tools = await _summary_tools(
+            config, workspace, store, session_id, extension_runtime, delegation,
         )
-        if delegation and not await _disk(store.delegated_from, session_id):
-            tools.register(replace(DELEGATE_TASK))
-        if extension_runtime is None:
-            load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
-        else:
-            extension_runtime.add_tools(tools)
         context = SummaryContext(
             _context_policy(config),
             partial(measured_stream, _configured_stream(config), store=store, session_id=session_id,
@@ -810,14 +813,9 @@ async def summarize_branch(
                 item.update(text=result.text, error=result.error)
                 if result.text:
                     workspace = await _disk(store.workspace, session_id)
-                    tools = build_default_registry(workspace, bash_path=_shell_path(config),
-                        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
-                    if delegation and not await _disk(store.delegated_from, session_id):
-                        tools.register(replace(DELEGATE_TASK))
-                    if extension_runtime is None:
-                        load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
-                    else:
-                        extension_runtime.add_tools(tools)
+                    tools = await _summary_tools(
+                        config, workspace, store, session_id, extension_runtime, delegation,
+                    )
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
                     context.branch_summaries = (

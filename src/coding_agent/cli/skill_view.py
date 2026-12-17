@@ -82,9 +82,7 @@ class SkillCache:
     def _load(self, workspace: str) -> SkillCatalog:
         key = str(Path(workspace).resolve())
         if self.catalog is None or self.workspace != key:
-            if self.catalog is not None and self.workspace == key:
-                self.previous, self.previous_workspace = self.catalog, key
-            elif self.workspace is not None and self.workspace != key:
+            if self.workspace is not None and self.workspace != key:
                 self.previous = self.previous_workspace = None
             self.catalog = discover_skills(replace(self.config, workspace=key))
             self.workspace = key
