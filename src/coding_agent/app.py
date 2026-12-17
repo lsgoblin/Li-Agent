@@ -528,6 +528,12 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
         raise
 
 
+def _turn_options(has_steering, choose_child_approval, prepared_tools=None):
+    options = {"has_steering": has_steering, "choose_child_approval": choose_child_approval,
+               "prepared_tools": prepared_tools}
+    return {name: value for name, value in options.items() if value is not None}
+
+
 async def run_task(
     task: str, config: Config, *, store: SessionStore | None = None,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
@@ -562,11 +568,7 @@ async def run_task(
         session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
         with store.claim(session_id):
             initial = await _disk(store.load, session_id)
-            options = {"has_steering": has_steering} if has_steering is not None else {}
-            if choose_child_approval is not None:
-                options["choose_child_approval"] = choose_child_approval
-            if prepared_tools is not None:
-                options["prepared_tools"] = prepared_tools
+            options = _turn_options(has_steering, choose_child_approval, prepared_tools)
             return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
                                   extension_runtime=extension_runtime, **options)
 
@@ -630,9 +632,7 @@ async def resume_task(
             # 交还 CLI 展示绑定请求，禁止直接将暂停快照送入模型循环。
             return initial
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"has_steering": has_steering} if has_steering is not None else {}
-        if choose_child_approval is not None:
-            options["choose_child_approval"] = choose_child_approval
+        options = _turn_options(has_steering, choose_child_approval)
         return await _execute(task, replace(config, workspace=workspace), store, initial,
                               on_event=on_event, recover_context=recover_context,
                               extension_runtime=extension_runtime, **options)
@@ -699,12 +699,8 @@ async def submit_turn(
             if on_user_saved is not None:
                 on_user_saved()
             task = next(m["content"] for m in initial.messages if m["role"] == "user")
-            options = {"has_steering": has_steering} if has_steering is not None else {}
-            if choose_child_approval is not None:
-                options["choose_child_approval"] = choose_child_approval
-            if prepared_tools is not None:
-                options["prepared_tools"] = prepared_tools
-            elif extension_runtime is not None:
+            options = _turn_options(has_steering, choose_child_approval, prepared_tools)
+            if prepared_tools is None and extension_runtime is not None:
                 options["extension_runtime"] = extension_runtime
             return await _execute(task, replace(config, workspace=workspace), store, initial,
                                   on_event=on_event, skill_catalog=catalog, **options)

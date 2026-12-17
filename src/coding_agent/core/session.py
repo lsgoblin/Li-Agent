@@ -168,8 +168,10 @@ class SessionStore:
         data["recent_actions"] = old.recent_actions[:base[1]] + changes["recent_actions"]
         return data
 
-    @staticmethod
-    def _extends(old: AgentState, new: AgentState) -> None:
+    def _check_transition(self, old: AgentState, new: AgentState, header: dict, pending: dict | None) -> list[dict]:
+        added = new.messages[len(old.messages):]
+        if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
+            raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
         if (
             new.step < old.step
             or new.tokens_in < old.tokens_in
@@ -177,9 +179,7 @@ class SessionStore:
             or new.messages[:len(old.messages)] != old.messages
         ):
             raise ValueError("快照的步数、用量或完整历史发生倒退。")
-        added = new.messages[len(old.messages):]
-        new_turn = any(m.get("role") == "user" for m in added)
-        if new_turn:
+        if any(m.get("role") == "user" for m in added):
             if (
                 len(added) != 1 or added[0].get("role") != "user"
                 or not isinstance(added[0].get("content"), str)
@@ -199,6 +199,9 @@ class SessionStore:
             or (old.finished and not new.finished)
         ):
             raise ValueError("不能在恢复时重置本轮起点或完成状态。")
+        if pending is not None:
+            self._completes(old, new, pending)
+        return added
 
     @staticmethod
     def _completes(old: AgentState, new: AgentState, pending: dict[str, Any]) -> None:
@@ -361,10 +364,7 @@ class SessionStore:
                     raise ValueError("当前状态不允许模型切换或模型名称无效。")
                 header["selected_model"] = model
             elif keys == {"request_info"}:
-                item = self._check_request_info(record["request_info"])
-                if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
-                    or header.get("navigation_pending") or item["step"] != state.step + 1):
-                    raise ValueError("请求诊断记录不在合法请求边界。")
+                item = self._check_request_info(record["request_info"], state, header, pending)
                 header["timeline"].append({"step": item["step"], "purpose": "main", "pending_request": True,
                                            "message_count": item["message_count"], "input_estimate": item["input_estimate"],
                                            "context_trace": item.get("context_trace")})
@@ -387,12 +387,7 @@ class SessionStore:
                         raise ValueError("旧版会话不支持增量快照。")
                     data = self._expand_checkpoint(state, record)
                 next_state = self._state(data, task, session_id)
-                added = next_state.messages[len(state.messages):]
-                if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
-                    raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
-                self._extends(state, next_state)
-                if pending is not None:
-                    self._completes(state, next_state, pending)
+                self._check_transition(state, next_state, header, pending)
                 state, pending = next_state, None
                 header.pop("navigation_pending", None)
             elif keys == {"navigation"}:
@@ -510,12 +505,7 @@ class SessionStore:
         if "draft_prompt" in header:
             raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
         checked = self._validate_state(state, header["task"], session_id)
-        added = checked.messages[len(old.messages):]
-        if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
-            raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
-        self._extends(old, checked)
-        if pending is not None:
-            self._completes(old, checked, pending)
+        added = self._check_transition(old, checked, header, pending)
         if header["version"] == 1:
             self._append_record(session_id, valid_end, {"state": asdict(checked)})
             return
@@ -1019,7 +1009,7 @@ class SessionStore:
         }
 
     @staticmethod
-    def _check_request_info(item: Any) -> dict[str, Any]:
+    def _check_request_info(item: Any, state: AgentState, header: dict, pending: dict | None) -> dict[str, Any]:
         numbers = {"step", "input_estimate", "input_budget", "message_count"}
         optional = {"context_trace", "context_breakdown", "budget_sources", "output_token_reserve"}
         nullable_limits = {"max_steps", "max_output_tokens"}
@@ -1052,15 +1042,15 @@ class SessionStore:
                 or any(type(value) is not int or value < 0 for value in counts.values())
                 or sum(counts.values()) != item["input_estimate"]):
                 raise ValueError("请求上下文估算明细无效。")
+        if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
+            or header.get("navigation_pending") or item["step"] != state.step + 1):
+            raise ValueError("请求诊断记录不在合法请求边界。")
         return item
 
     def record_request(self, session_id: str, item: dict[str, Any]) -> None:
         """调用方持有会话锁；保存请求尝试信息，不保存提示或凭据。"""
         state, valid_end, header, pending = self._write_head(session_id)
-        self._check_request_info(item)
-        if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
-            or header.get("navigation_pending") or item["step"] != state.step + 1):
-            raise ValueError("请求诊断记录不在合法请求边界。")
+        self._check_request_info(item, state, header, pending)
         self._append_record(session_id, valid_end, {"request_info": item})
 
     def selected_model(self, session_id: str) -> str | None:
