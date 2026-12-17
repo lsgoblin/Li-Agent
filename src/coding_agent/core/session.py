@@ -42,6 +42,7 @@ class SessionSnapshot(NamedTuple):
     """一次回放的独立结果。先按入口规则检查元数据，再用 load 检查未决工具。"""
 
     state: AgentState
+    valid_end: int
     header: dict[str, Any]
     pending: dict[str, Any] | None
 
@@ -194,8 +195,10 @@ class SessionStore:
         data["recent_actions"] = old.recent_actions[:base[1]] + changes["recent_actions"]
         return data
 
-    @staticmethod
-    def _extends(old: AgentState, new: AgentState) -> None:
+    def _check_transition(self, old: AgentState, new: AgentState, header, pending) -> list[dict]:
+        added = new.messages[len(old.messages):]
+        if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
+            raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
         if (
             new.step < old.step
             or new.tokens_in < old.tokens_in
@@ -203,9 +206,7 @@ class SessionStore:
             or new.messages[:len(old.messages)] != old.messages
         ):
             raise ValueError("快照的步数、用量或完整历史发生倒退。")
-        added = new.messages[len(old.messages):]
-        new_turn = any(m.get("role") == "user" for m in added)
-        if new_turn:
+        if any(m.get("role") == "user" for m in added):
             if (
                 len(added) != 1 or added[0].get("role") != "user"
                 or not isinstance(added[0].get("content"), str)
@@ -225,6 +226,9 @@ class SessionStore:
             or (old.finished and not new.finished)
         ):
             raise ValueError("不能在恢复时重置本轮起点或完成状态。")
+        if pending is not None:
+            self._completes(old, new, pending)
+        return added
 
     @staticmethod
     def _completes(old: AgentState, new: AgentState, pending: dict[str, Any]) -> None:
@@ -264,11 +268,11 @@ class SessionStore:
             ids.add(call_id)
         return data
 
-    def _read_path(self, session_id: str, path: Path) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
+    def _read_path(self, session_id: str, path: Path) -> SessionSnapshot:
         with path.open("rb") as file:
             return self._replay(session_id, file)
 
-    def _read(self, session_id: str) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
+    def _read(self, session_id: str) -> SessionSnapshot:
         return self._read_path(session_id, self._path(session_id))
 
     @staticmethod
@@ -290,7 +294,7 @@ class SessionStore:
         self._write_heads[session_id] = (stamp, head)
         return head
 
-    def _parse(self, session_id: str, data: bytes) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
+    def _parse(self, session_id: str, data: bytes) -> SessionSnapshot:
         return self._replay(session_id, BytesIO(data))
 
     def _replay(self, session_id, lines, records=None):
@@ -390,10 +394,7 @@ class SessionStore:
                     raise ValueError("当前状态不允许模型切换或模型名称无效。")
                 header["selected_model"] = model
             elif keys == {"request_info"}:
-                item = self._check_request_info(record["request_info"])
-                if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
-                    or header.get("navigation_pending") or item["step"] != state.step + 1):
-                    raise ValueError("请求诊断记录不在合法请求边界。")
+                item = self._check_request_info(record["request_info"], state, header, pending)
                 header["timeline"].append({"step": item["step"], "purpose": "main", "pending_request": True,
                                            "message_count": item["message_count"], "input_estimate": item["input_estimate"],
                                            "context_trace": item.get("context_trace")})
@@ -419,12 +420,7 @@ class SessionStore:
                 if records is not None and "base" not in record:
                     # 审批会追加消息，不能改写旧版完整快照里的原始列表。
                     next_state.messages = next_state.messages.copy()
-                added = next_state.messages[len(state.messages):]
-                if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
-                    raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
-                self._extends(state, next_state)
-                if pending is not None:
-                    self._completes(state, next_state, pending)
+                self._check_transition(state, next_state, header, pending)
                 state, pending = next_state, None
                 header.pop("navigation_pending", None)
             elif keys == {"navigation"}:
@@ -491,7 +487,7 @@ class SessionStore:
                 state.tokens_out += item["tokens_out"]
             else:
                 raise ValueError("无效的会话记录。")
-        return state, valid_end, header, pending
+        return SessionSnapshot(state, valid_end, header, pending)
 
     def new_session(
         self, task: str, *, workspace: str | Path | None = None,
@@ -542,12 +538,7 @@ class SessionStore:
         if "draft_prompt" in header:
             raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
         checked = self._validate_state(state, header["task"], session_id)
-        added = checked.messages[len(old.messages):]
-        if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
-            raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
-        self._extends(old, checked)
-        if pending is not None:
-            self._completes(old, checked, pending)
+        added = self._check_transition(old, checked, header, pending)
         if header["version"] == 1:
             self._append_record(session_id, valid_end, {"state": asdict(checked)})
             return
@@ -617,8 +608,8 @@ class SessionStore:
 
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self.claim(session_id):
-            (state, _, _, _), records = self._read_records(session_id)
-            return self._completed_turns(records, state.messages)
+            head, records = self._read_records(session_id)
+            return self._completed_turns(records, head.state.messages)
 
     @staticmethod
     def _user_points(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -682,8 +673,8 @@ class SessionStore:
 
     def message_nodes(self, session_id: str) -> list[dict[str, Any]]:
         with self.claim(session_id):
-            (state, _, _, _), records = self._read_records(session_id)
-            return self._message_nodes(records, state.messages)
+            head, records = self._read_records(session_id)
+            return self._message_nodes(records, head.state.messages)
 
     def navigation_pending(self, session_id: str) -> bool:
         return bool(self._read(session_id)[2].get("navigation_pending"))
@@ -820,7 +811,8 @@ class SessionStore:
                 raise ValueError("会话缺少有效工作区绑定。")
 
             new_id = uuid4().hex
-            records[0].pop("parent_node", None)
+            for key in ("parent_node", "parent_message", "parent_turn"):
+                records[0].pop(key, None)
             selected_node = None
             if node is not None:
                 selected_node = next((p for p in self._message_nodes(records, state.messages) if p["node"] == node), None)
@@ -834,17 +826,13 @@ class SessionStore:
                     raise ValueError("找不到该用户消息，请先查看 history --messages。")
                 records = records[:point["record_index"] + 1]
                 records.append({"fork_draft": True})
-                records[0].pop("parent_turn", None)
                 records[0].update(parent_message=message)
             elif selected_node is not None:
                 records = records[:selected_node["record_index"] + 1]
                 prefix, _, selected_header, _ = self._parse(session_id, _jsonl(records))
                 if not prefix.finished and not selected_header.get("navigation_pending"):
                     records.append({"navigation": True})
-                records[0].pop("parent_message", None)
-                records[0].pop("parent_turn", None)
             else:
-                records[0].pop("parent_message", None)
                 turns = self._completed_turns(records, state.messages)
                 selected = turns[-1] if turn is None else next((item for item in turns if item["turn"] == turn), None)
                 if selected is None:
@@ -857,9 +845,11 @@ class SessionStore:
             if node is not None:
                 records[0]["parent_node"] = node
             if summary:
-                prefix = self._parse(session_id, _jsonl(records))[0]
+                # 快照只能追加消息。待编辑的用户消息也属于离开分支。
                 end = len(state.messages)
-                start = len(prefix.messages) - (1 if message is not None else 0)
+                start = message - 1 if message is not None else max(
+                    (length for _, _, _, length in self._record_spans(records)), default=1
+                )
                 records.append({"branch_summary_source": {
                     "session_id": session_id, "start": start, "end": end,
                     "sha256": self._messages_hash(state.messages),
@@ -983,8 +973,7 @@ class SessionStore:
                 self._write_heads[session_id] = (new_stamp, next_head)
 
     def snapshot(self, session_id: str) -> SessionSnapshot:
-        state, _, header, pending = self._read(session_id)
-        return SessionSnapshot(state, header, pending)
+        return self._read(session_id)
 
     def load(self, session_id: str, *, allow_pending: bool = False) -> AgentState:
         return self.snapshot(session_id).load(allow_pending=allow_pending)
@@ -1038,7 +1027,7 @@ class SessionStore:
         }
 
     @staticmethod
-    def _check_request_info(item: Any) -> dict[str, Any]:
+    def _check_request_info(item: Any, state, header, pending) -> dict[str, Any]:
         numbers = {"step", "input_estimate", "input_budget", "message_count"}
         optional = {"context_trace", "context_breakdown", "budget_sources", "output_token_reserve"}
         nullable_limits = {"max_steps", "max_output_tokens"}
@@ -1071,15 +1060,15 @@ class SessionStore:
                 or any(type(value) is not int or value < 0 for value in counts.values())
                 or sum(counts.values()) != item["input_estimate"]):
                 raise ValueError("请求上下文估算明细无效。")
+        if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
+            or header.get("navigation_pending") or item["step"] != state.step + 1):
+            raise ValueError("请求诊断记录不在合法请求边界。")
         return item
 
     def record_request(self, session_id: str, item: dict[str, Any]) -> None:
         """调用方持有会话锁；保存请求尝试信息，不保存提示或凭据。"""
         state, valid_end, header, pending = self._write_head(session_id)
-        self._check_request_info(item)
-        if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
-            or header.get("navigation_pending") or item["step"] != state.step + 1):
-            raise ValueError("请求诊断记录不在合法请求边界。")
+        self._check_request_info(item, state, header, pending)
         self._append_record(session_id, valid_end, {"request_info": item})
 
     def selected_model(self, session_id: str) -> str | None:
