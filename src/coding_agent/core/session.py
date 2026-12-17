@@ -1106,6 +1106,11 @@ class SessionStore:
     def last_request(self, session_id: str) -> dict | None:
         return self._read(session_id)[2].get("request_info")
 
+    def chat_status(self, session_id: str):
+        """从同一日志版本取得空闲输入区所需的状态。"""
+        _, _, header, _ = self._read(session_id)
+        return header.get("selected_model"), header.get("workspace"), header["request_metrics"], header.get("draft_prompt")
+
     def chat_snapshot(self, session_id: str):
         state, _, header, _ = self._read(session_id)
         return state, header.get("request_info"), header.get("request_info_usage")
