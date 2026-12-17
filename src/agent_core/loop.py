@@ -185,18 +185,17 @@ async def run(
             arguments, result = await execute_tool(call, started)
             return call, arguments, result, monotonic() - started
 
-        completed = {}
         starts = [(call, await start_tool(call, skipped=False)) for call in group]
         async with asyncio.TaskGroup() as tasks:
             jobs = [tasks.create_task(execute(call, started)) for call, started in starts]
             for ready in asyncio.as_completed(jobs):
-                call, arguments, result, elapsed = await ready
-                completed[call.tool_call_id] = (arguments, result)
+                call, _, result, elapsed = await ready
                 await end_tool(call, result, elapsed)
 
         # 完成事件可以乱序，动作签名和持久化消息仍按模型请求顺序写入。
-        for call in group:
-            append_tool_result(call, *completed[call.tool_call_id])
+        for job in jobs:
+            call, arguments, result, _ = job.result()
+            append_tool_result(call, arguments, result)
 
     try:
         await emit("run_start", turn_start_step=state.turn_start_step, tokens_out=state.tokens_out)
@@ -286,33 +285,23 @@ async def run(
                     await emit("retry_end", outcome="重试已取消", attempt=attempt)
                     raise
 
-            if invalid or not saw_done or finish_reason is None:
-                if attempt:
-                    await emit("retry_end", outcome="重试失败", attempt=attempt)
-                state.stop_reason = "invalid_response"
-                return state
-            if finish_reason not in ("stop", "tool_calls"):
-                if attempt:
-                    await emit("retry_end", outcome="请求已恢复", attempt=attempt)
-                state.stop_reason = f"model_{finish_reason}"
-                return state
-            if (finish_reason == "tool_calls") != bool(calls):
-                if attempt:
-                    await emit("retry_end", outcome="重试失败", attempt=attempt)
-                state.stop_reason = "invalid_response"
-                return state
-
-            ids = [call.tool_call_id for call in calls]
-            if len(set(ids)) != len(ids) or any(
-                not call.tool_call_id or not call.tool_name for call in calls
-            ):
-                if attempt:
-                    await emit("retry_end", outcome="重试失败", attempt=attempt)
-                state.stop_reason = "invalid_response"
-                return state
+            if invalid or finish_reason is None:
+                invalid = True
+            elif finish_reason == "stop":
+                invalid = bool(calls)
+            elif finish_reason == "tool_calls":
+                ids = {call.tool_call_id for call in calls}
+                invalid = not calls or len(ids) != len(calls) or any(
+                    not call.tool_call_id or not call.tool_name for call in calls
+                )
 
             if attempt:
-                await emit("retry_end", outcome="请求已恢复", attempt=attempt)
+                outcome = "重试失败" if invalid else "请求已恢复"
+                await emit("retry_end", outcome=outcome, attempt=attempt)
+            if invalid or finish_reason not in ("stop", "tool_calls"):
+                state.stop_reason = "invalid_response" if invalid else f"model_{finish_reason}"
+                return state
+
             assistant: dict[str, Any] = {
                 "role": "assistant",
                 "content": "".join(text) or None,
