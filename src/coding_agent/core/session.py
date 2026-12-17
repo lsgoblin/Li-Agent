@@ -15,7 +15,7 @@ import re
 import math
 import stat
 import time
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import uuid4
 
 from agent_core.state import AgentState
@@ -32,6 +32,28 @@ from .skill_message import display_text, display_user_message
 
 class UncertainSessionError(RuntimeError):
     """工具可能已执行但尚未保存结果，禁止自动重放。"""
+
+
+class SessionSnapshot(NamedTuple):
+    """一次回放的独立结果。先按入口规则检查元数据，再用 load 检查未决工具。"""
+
+    state: AgentState
+    header: dict[str, Any]
+    pending: dict[str, Any] | None
+
+    def load(self, *, allow_pending: bool = False) -> AgentState:
+        if self.pending is not None:
+            if not allow_pending:
+                raise UncertainSessionError(
+                    f"第 {self.pending['step']} 步工具可能已执行但结果未落盘；请先人工核对，禁止自动重放。"
+                )
+            self.state.finished = False
+            self.state.stop_reason = "interrupted_tools"
+        return self.state
+
+    def branch_info(self):
+        return {"source": self.header.get("branch_summary_source"),
+                "result": self.header.get("branch_summary_result"), "summaries": self.header["branch_summaries"]}
 
 
 class SessionStore:
@@ -273,18 +295,11 @@ class SessionStore:
             raise ValueError("会话缺少完整头记录。")
         valid_end = len(line)
         # 以下字段仅由日志回放派生，不能信任导入头记录中的同名值。
-        header.pop("draft_prompt", None)
-        header.pop("navigation_pending", None)
-        header.pop("branch_summary_source", None)
-        header.pop("branch_summary_result", None)
-        header.pop("request_info", None)
-        header.pop("request_info_usage", None)
-        header.pop("selected_model", None)
-        header["timeline"] = []
-        header["approved_nodes"] = []
-        header["request_metrics"] = []
-        header["execution_metrics"] = []
-        header["branch_summaries"] = []
+        for key in ("draft_prompt", "navigation_pending", "branch_summary_source",
+                    "branch_summary_result", "request_info", "request_info_usage", "selected_model"):
+            header.pop(key, None)
+        for key in ("timeline", "approved_nodes", "request_metrics", "execution_metrics", "branch_summaries"):
+            header[key] = []
         if (
             type(header.get("version")) is not int
             or header["version"] not in (1, 2)
@@ -712,9 +727,7 @@ class SessionStore:
         return [previous for previous in summaries if not covered(previous)] + [item]
 
     def branch_info(self, session_id: str) -> dict[str, Any]:
-        header = self._read(session_id)[2]
-        return {"source": header.get("branch_summary_source"),
-                "result": header.get("branch_summary_result"), "summaries": header["branch_summaries"]}
+        return self.snapshot(session_id).branch_info()
 
     def switch_summary_source(self, source_id: str, target_id: str, target_messages: list[dict]) -> tuple[dict, list[dict]]:
         """在源锁内读取；只返回共同完整消息组之后的离开分支历史。"""
@@ -722,8 +735,9 @@ class SessionStore:
             raise ValueError("切换摘要不能引用自身。")
         destination = self.workspace(target_id)
         with self.claim(source_id):
-            state = self.load(source_id)
-            origin = self.workspace(source_id)
+            source = self.snapshot(source_id)
+            state = source.load()
+            origin = source.header.get("workspace")
             if not origin or not destination or Path(origin).resolve() != Path(destination).resolve():
                 raise ValueError("只能在同一工作区携带离开分支摘要。")
             start = 0
@@ -748,14 +762,15 @@ class SessionStore:
         if plan["session_id"] == session_id:
             raise ValueError("分支摘要不能引用自身。")
         with self.claim(plan["session_id"]):
-            state = self.load(plan["session_id"])
+            source = self.snapshot(plan["session_id"])
+            state = source.load()
             messages = state.messages[:plan["end"]]
             if len(messages) != plan["end"] or self._messages_hash(messages) != plan["sha256"]:
                 raise ValueError("源分支历史与分叉时不一致，禁止生成摘要。")
             suffix = messages[plan["start"]:]
             group_messages(suffix)
             # 更早分叉携带、但未保留在目标前缀中的摘要也属于离开分支的数据。
-            lost = [item for item in self.branch_info(plan["session_id"])["summaries"]
+            lost = [item for item in source.header["branch_summaries"]
                     if item not in info["summaries"]]
             if lost:
                 suffix = [{"role": "user", "content": "源分支此前携带的历史摘要数据：\n" +
@@ -965,16 +980,12 @@ class SessionStore:
             if new_stamp[:2] == stamp[:2] and new_stamp[2] == next_head[1]:
                 self._write_heads[session_id] = (new_stamp, next_head)
 
+    def snapshot(self, session_id: str) -> SessionSnapshot:
+        state, _, header, pending = self._read(session_id)
+        return SessionSnapshot(state, header, pending)
+
     def load(self, session_id: str, *, allow_pending: bool = False) -> AgentState:
-        state, _, _, pending = self._read(session_id)
-        if pending is not None:
-            if not allow_pending:
-                raise UncertainSessionError(
-                    f"第 {pending['step']} 步工具可能已执行但结果未落盘；请先人工核对，禁止自动重放。"
-                )
-            state.finished = False
-            state.stop_reason = "interrupted_tools"
-        return state
+        return self.snapshot(session_id).load(allow_pending=allow_pending)
 
     def workspace(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("workspace")

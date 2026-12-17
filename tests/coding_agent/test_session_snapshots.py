@@ -1,0 +1,60 @@
+"""单次回放的运行前检查和历史读取。"""
+
+import pytest
+
+from coding_agent import app
+from coding_agent.config import Config
+from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.core.session import SessionStore, UncertainSessionError
+from test_session_recovery import tool_state
+
+
+@pytest.mark.parametrize("store_type", [SessionStore, MemorySessionStore])
+async def test_preflight_uses_one_replay_and_preserves_error_order(tmp_path, monkeypatch, store_type):
+    store = store_type(tmp_path / "sessions")
+    sid = store.new_session("修改文件", workspace=tmp_path, initial_model="missing")
+    store.begin_tools(sid, tool_state(sid))
+    config = Config(api_key="unused", base_url="http://127.0.0.1:1", model="local")
+    reads = []
+    read = store._read
+
+    def track(session_id):
+        reads.append(session_id)
+        return read(session_id)
+
+    monkeypatch.setattr(store, "_read", track)
+    for operation in (app.compact_session, app.summarize_branch):
+        with pytest.raises(ValueError, match="会话所选模型不在当前配置"):
+            await operation(sid, config, store=store)
+    with pytest.raises(UncertainSessionError):
+        await app.resume_task(sid, config, store=store)
+    with pytest.raises(UncertainSessionError):
+        await app.submit_turn(sid, "继续", config, store=store)
+    assert reads == [sid] * 4
+    assert store.load(sid, allow_pending=True).stop_reason == "interrupted_tools"
+    with pytest.raises(UncertainSessionError):
+        store.load(sid)
+
+
+@pytest.mark.parametrize("store_type", [SessionStore, MemorySessionStore])
+async def test_resume_preflight_preserves_workspace_and_state(tmp_path, monkeypatch, store_type):
+    store = store_type(tmp_path / "sessions")
+    sid = store.new_session("继续", workspace=tmp_path)
+    config = Config(api_key="unused", base_url="http://127.0.0.1:1", model="local")
+    expected = store.load(sid)
+    read = store._read
+    reads = []
+
+    def track(session_id):
+        reads.append(session_id)
+        return read(session_id)
+
+    async def execute(task, bound, actual_store, initial, **options):
+        assert task == "继续" and actual_store is store
+        assert bound.workspace == str(tmp_path.resolve())
+        return initial
+
+    monkeypatch.setattr(store, "_read", track)
+    monkeypatch.setattr(app, "_execute", execute)
+    assert await app.resume_task(sid, config, store=store) == expected
+    assert reads == [sid]
