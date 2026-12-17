@@ -125,8 +125,10 @@ async def _execute(
     extension_runtime: WorkspaceExtensions | None = None,
     prepared_tools: _TurnTools | None = None,
     choose_child_approval: ChildApproval | None = None,
+    header: dict | None = None,
 ) -> AgentState:
-    header = (await _disk(store.snapshot, initial.session_id)).header
+    if header is None:
+        header = (await _disk(store.snapshot, initial.session_id)).header
     config = _with_model(config, header.get("selected_model"))
     require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
     if skill_catalog is None:
@@ -423,9 +425,9 @@ async def decide_approval(
 
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"choose_child_approval": choose_child_approval} if choose_child_approval is not None else {}
         return await _execute(task, replace(config, workspace=request["workspace"]), store, initial,
-                              on_event=on_event, extension_runtime=extension_runtime, **options)
+                              on_event=on_event, extension_runtime=extension_runtime,
+                              choose_child_approval=choose_child_approval)
 
 
 async def _delegate_task(task: str, *, config: Config, store: SessionStore, parent: str, skill_catalog,
@@ -454,9 +456,9 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
         await _disk(create_session)
         with store.claim(child_id):
             await on_update(report("running", "运行中"))
-            initial = await _disk(store.load, child_id)
-            state = await _execute(task, config, store, initial, skill_catalog=skill_catalog,
-                                   extension_runtime=extensions)
+            snapshot = await _disk(store.snapshot, child_id)
+            state = await _execute(task, config, store, snapshot.load(), header=snapshot.header,
+                                   skill_catalog=skill_catalog, extension_runtime=extensions)
         while state.stop_reason == "requires_approval":
             details = await approval_details(child_id, config, store=store)
             await on_update(report("waiting_approval", "等待审批"))
@@ -565,14 +567,11 @@ async def run_task(
             )
         session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
         with store.claim(session_id):
-            initial = await _disk(store.load, session_id)
-            options = {"has_steering": has_steering} if has_steering is not None else {}
-            if choose_child_approval is not None:
-                options["choose_child_approval"] = choose_child_approval
-            if prepared_tools is not None:
-                options["prepared_tools"] = prepared_tools
-            return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
-                                  extension_runtime=extension_runtime, **options)
+            snapshot = await _disk(store.snapshot, session_id)
+            return await _execute(task, config, store, snapshot.load(), header=snapshot.header,
+                                  on_event=on_event, skill_catalog=catalog, extension_runtime=extension_runtime,
+                                  prepared_tools=prepared_tools,
+                                  has_steering=has_steering, choose_child_approval=choose_child_approval)
 
 
 @asynccontextmanager
@@ -636,12 +635,9 @@ async def resume_task(
             # 交还 CLI 展示绑定请求，禁止直接将暂停快照送入模型循环。
             return initial
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"has_steering": has_steering} if has_steering is not None else {}
-        if choose_child_approval is not None:
-            options["choose_child_approval"] = choose_child_approval
-        return await _execute(task, replace(config, workspace=workspace), store, initial,
-                              on_event=on_event, recover_context=recover_context,
-                              extension_runtime=extension_runtime, **options)
+        return await _execute(task, replace(config, workspace=workspace), store, initial, header=header,
+                              on_event=on_event, recover_context=recover_context, has_steering=has_steering,
+                              extension_runtime=extension_runtime, choose_child_approval=choose_child_approval)
 
 
 async def submit_turn(

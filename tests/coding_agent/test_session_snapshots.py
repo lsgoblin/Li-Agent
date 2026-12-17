@@ -49,13 +49,19 @@ async def test_resume_preflight_preserves_workspace_and_state(tmp_path, monkeypa
         reads.append(session_id)
         return read(session_id)
 
-    async def execute(task, bound, actual_store, initial, **options):
-        assert task == "继续" and actual_store is store
+    async def run(task, *, initial_state, **options):
+        assert task == "继续"
+        return initial_state
+
+    discover_skills = app.discover_skills
+
+    def discover(bound):
         assert bound.workspace == str(tmp_path.resolve())
-        return initial
+        return discover_skills(bound)
 
     monkeypatch.setattr(store, "_read", track)
-    monkeypatch.setattr(app, "_execute", execute)
+    monkeypatch.setattr(app, "discover_skills", discover)
+    monkeypatch.setattr(app, "run", run)
     assert await app.resume_task(sid, config, store=store) == expected
     assert reads == [sid]
 
