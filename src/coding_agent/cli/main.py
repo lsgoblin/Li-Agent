@@ -26,7 +26,7 @@ from coding_agent.core.approval import StaleApprovalError
 from .approval_choice import choose_approval
 from .render import approval_text, terminal_text
 
-from .render import StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
+from .render import render_turn_diagnostics, StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
 from .chat import chat
 from .json_events import JsonEvents
 from .rpc import run_rpc
@@ -116,7 +116,7 @@ async def _continue_approvals(state, config, renderer, *, store=None):
             break
         try:
             state = await decide_approval(sid, details["token"], choice, config,
-                                          store=store, on_event=_skill_events(renderer))
+                                          store=store, on_event=renderer or render_turn_diagnostics)
         except StaleApprovalError:
             status_console.print("审批请求已变化，请重新核对命令与工作目录。")
     return state
@@ -203,7 +203,7 @@ def run_command(
         if attachments:
             options["images"] = attachments
         state = asyncio.run(run_task(task, config,
-                                     on_event=events or _skill_events(renderer), **options))
+                                     on_event=events or renderer or render_turn_diagnostics, **options))
         if not json_events and state.stop_reason == "requires_approval" and _interactive_approvals():
             state = asyncio.run(_continue_approvals(state, config, renderer, store=options.get("store")))
         if events is not None:
@@ -236,7 +236,7 @@ def resume_command(
         options = {"recover_context": True} if recover_context else {}
         if not json_events and _interactive_approvals():
             options["offer_approval"] = True
-        state = asyncio.run(resume_task(session_id, config, on_event=events or _skill_events(renderer), **options))
+        state = asyncio.run(resume_task(session_id, config, on_event=events or renderer or render_turn_diagnostics, **options))
         if options.get("offer_approval") and state.stop_reason == "requires_approval":
             state = asyncio.run(_continue_approvals(state, config, renderer))
         if events is not None:
@@ -337,18 +337,6 @@ def _runtime_config(paths, disabled, commands, trusted, *, trust_scope=None, **o
         name: value for name, value in (("no_skills", disabled), ("enable_skill_commands", commands),
                                        ("trust_project_skills", trusted)) if value is not None
     })
-
-
-def _skill_events(renderer):
-    if renderer is not None:
-        return renderer
-    def observe(event):
-        if event.kind == "turn_start":
-            for diagnostic in event.data.get("skill_diagnostics", ()):
-                console.print(f"[技能] {diagnostic}", markup=False, highlight=False)
-            for diagnostic in event.data.get("extension_diagnostics", ()):
-                console.print(f"[扩展] {diagnostic}", markup=False, highlight=False)
-    return observe
 
 
 def _session_store(sessions_dir: str | None) -> SessionStore:
