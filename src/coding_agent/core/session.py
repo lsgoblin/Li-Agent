@@ -435,8 +435,7 @@ class SessionStore:
                 if pending is not None or not (state.finished or "draft_prompt" in header or header.get("navigation_pending")):
                     raise ValueError("当前状态不能设置分支摘要来源。")
                 if plan is not None:
-                    self._check_branch_summary({"source": plan, "text": "", "error": "check", "model": "",
-                                                "tokens_in": 0, "tokens_out": 0, "usage_known": False})
+                    self._check_branch_source(plan)
                 header["branch_summary_source"] = plan
                 header.pop("branch_summary_result", None)
             elif keys in ({"branch_summary"}, {"branch_switch_summary"}):
@@ -668,18 +667,24 @@ class SessionStore:
         return self.load(session_id)
 
     @staticmethod
-    def _check_branch_summary(item: Any) -> dict[str, Any]:
-        fields = {"source", "text", "error", "model", "tokens_in", "tokens_out", "usage_known"}
-        if not isinstance(item, dict) or set(item) != fields:
-            raise ValueError("分支摘要字段无效。")
-        source = item["source"]
+    def _check_branch_source(source):
         if (
             not isinstance(source, dict) or set(source) != {"session_id", "start", "end", "sha256"}
             or not isinstance(source["session_id"], str) or re.fullmatch(r"[0-9a-f]{32}", source["session_id"]) is None
             or not isinstance(source["sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) is None
             or type(source["start"]) is not int or type(source["end"]) is not int
             or not 0 <= source["start"] <= source["end"]
-            or any(not isinstance(item[k], str) for k in ("text", "error", "model"))
+        ):
+            raise ValueError("分支摘要内容无效。")
+
+    @staticmethod
+    def _check_branch_summary(item: Any) -> dict[str, Any]:
+        fields = {"source", "text", "error", "model", "tokens_in", "tokens_out", "usage_known"}
+        if not isinstance(item, dict) or set(item) != fields:
+            raise ValueError("分支摘要字段无效。")
+        SessionStore._check_branch_source(item["source"])
+        if (
+            any(not isinstance(item[k], str) for k in ("text", "error", "model"))
             or bool(item["text"].strip()) == bool(item["error"])
             or any(type(item[k]) is not int or item[k] < 0 for k in ("tokens_in", "tokens_out"))
             or type(item["usage_known"]) is not bool
@@ -714,8 +719,8 @@ class SessionStore:
             raise ValueError("切换摘要不能引用自身。")
         destination = self.workspace(target_id)
         with self.claim(source_id):
-            state = self.load(source_id)
-            origin = self.workspace(source_id)
+            state, header = self._load_snapshot(source_id)
+            origin = header.get("workspace")
             if not origin or not destination or Path(origin).resolve() != Path(destination).resolve():
                 raise ValueError("只能在同一工作区携带离开分支摘要。")
             start = 0
@@ -735,19 +740,18 @@ class SessionStore:
         if not plan or (info["result"] and info["result"]["text"]):
             raise ValueError("当前会话没有待生成的分支摘要。")
         # 同时校验来源字段，避免导入的元数据影响路径或范围。
-        self._check_branch_summary({"source": plan, "text": "", "error": "check", "model": "",
-                                    "tokens_in": 0, "tokens_out": 0, "usage_known": False})
+        self._check_branch_source(plan)
         if plan["session_id"] == session_id:
             raise ValueError("分支摘要不能引用自身。")
         with self.claim(plan["session_id"]):
-            state = self.load(plan["session_id"])
+            state, header = self._load_snapshot(plan["session_id"])
             messages = state.messages[:plan["end"]]
             if len(messages) != plan["end"] or self._messages_hash(messages) != plan["sha256"]:
                 raise ValueError("源分支历史与分叉时不一致，禁止生成摘要。")
             suffix = messages[plan["start"]:]
             group_messages(suffix)
             # 更早分叉携带、但未保留在目标前缀中的摘要也属于离开分支的数据。
-            lost = [item for item in self.branch_info(plan["session_id"])["summaries"]
+            lost = [item for item in header["branch_summaries"]
                     if item not in info["summaries"]]
             if lost:
                 suffix = [{"role": "user", "content": "源分支此前携带的历史摘要数据：\n" +
@@ -756,10 +760,10 @@ class SessionStore:
 
     def save_branch_summary(self, session_id: str, item: dict[str, Any], *, switching: bool = False) -> None:
         """调用方持有目标锁；先回放校验，再追加完整结果。"""
-        _, valid_end, _, _ = self._read(session_id)
+        head = self._read(session_id)
         record = {"branch_switch_summary" if switching else "branch_summary": item}
-        self._parse(session_id, _jsonl([*self._records(session_id, valid_end), record]))
-        self._append_record(session_id, valid_end, record)
+        self._apply_records(session_id, head, (_jsonl([record]),))
+        self._append_record(session_id, head[1], record)
 
     def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None,
              summary: bool = False, node: int | None = None) -> str:
@@ -946,7 +950,10 @@ class SessionStore:
                 self._write_heads[session_id] = (new_stamp, next_head)
 
     def load(self, session_id: str, *, allow_pending: bool = False) -> AgentState:
-        state, _, _, pending = self._read(session_id)
+        return self._load_snapshot(session_id, allow_pending=allow_pending)[0]
+
+    def _load_snapshot(self, session_id, *, allow_pending=False):
+        state, _, header, pending = self._read(session_id)
         if pending is not None:
             if not allow_pending:
                 raise UncertainSessionError(
@@ -954,7 +961,7 @@ class SessionStore:
                 )
             state.finished = False
             state.stop_reason = "interrupted_tools"
-        return state
+        return state, header
 
     def workspace(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("workspace")
@@ -977,6 +984,14 @@ class SessionStore:
             _, valid_end, _, _ = self._read(session_id)
             self._append_record(session_id, valid_end, {"name": name})
 
+    @staticmethod
+    def _status(state, header, pending):
+        if pending:
+            return "interrupted_tools"
+        if "draft_prompt" in header:
+            return "fork_draft"
+        return "navigation" if header.get("navigation_pending") else state.stop_reason or "ready"
+
     def describe(self, session_id: str, *, archived: bool = False) -> dict[str, Any]:
         if archived:
             path = self._archived_path(session_id)
@@ -986,9 +1001,6 @@ class SessionStore:
         else:
             state, _, header, pending = self._read(session_id)
             modified_ns = self._modified_ns(session_id)
-        status = "fork_draft" if "draft_prompt" in header else state.stop_reason or "ready"
-        if header.get("navigation_pending"):
-            status = "navigation"
         return {
             "session_id": session_id,
             "name": header.get("name") or " ".join(header["task"].split())[:80],
@@ -1000,7 +1012,7 @@ class SessionStore:
             "parent_node": header.get("parent_node"),
             "imported_from_session_id": header.get("imported_from_session_id"),
             "step": state.step,
-            "stop_reason": "interrupted_tools" if pending else status,
+            "stop_reason": self._status(state, header, pending),
             "modified_ns": modified_ns,
         }
 
@@ -1153,7 +1165,7 @@ class SessionStore:
         """只读取稳定日志；不请求模型、不重新压缩或试运行工具。"""
         with self.claim(session_id):
             state, _, header, pending = self._read(session_id)
-            status = "interrupted_tools" if pending else "fork_draft" if "draft_prompt" in header else "navigation" if header.get("navigation_pending") else state.stop_reason or "ready"
+            status = self._status(state, header, pending)
             workspace = header.get("workspace")
             valid_workspace = workspace is not None and Path(workspace).is_dir()
             messages = state.messages
@@ -1192,8 +1204,7 @@ class SessionStore:
                     "can_recover_context": valid_workspace and header["version"] == 2 and
                         status == "context_overflow" and bool(shorten_latest_tool_results(messages)),
                     "can_try_resume": valid_workspace and header["version"] == 2 and status not in
-                        {"done", "requires_approval", "no_progress", "interrupted_tools", "fork_draft",
-                         "navigation", "context_overflow"}}
+                        PROTECTED_STOPS | {"done", "fork_draft", "navigation", "context_overflow"}}
 
     def summaries(self, workspace: str | Path | None = None, *, archived: bool = False) -> list[dict[str, Any]]:
         root = Path(workspace).resolve() if workspace is not None else None
