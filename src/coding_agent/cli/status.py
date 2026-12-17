@@ -91,17 +91,20 @@ class ChatStatus:
         budgets = f"输入预算 {input_tokens:,} | {output}"
         if get_cwidth(budgets) >= width:
             budgets = f"入 {input_tokens:,} | {short_output}"
-        metrics = metrics_text(self.metrics)
-        if width < 60:
+        if width >= 60:
+            metrics = metrics_text(self.metrics)
+        else:
             usage = usage_totals(self.metrics)
             metrics = f"↑{number(usage['prompt_tokens'])} ↓{number(usage['completion_tokens'])} | CH见 /session"
         lines = [f"{self.phase} | {self.model} | {self.session} | {self.workspace}",
                  f"{budgets} | 摘要 {auto}" if width >= 60 else budgets, metrics]
         def fit(line):
+            used = 0
             result = ""
             for char in line:
                 char = char if char.isprintable() else " "
-                if get_cwidth(result + char) > max(0, width - 1):
+                used += get_cwidth(char)
+                if used > max(0, width - 1):
                     return result + "…" if width > 0 else ""
                 result += char
             return result

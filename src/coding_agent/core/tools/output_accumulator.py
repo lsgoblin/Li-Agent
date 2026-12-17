@@ -12,11 +12,9 @@ MAX_BYTES = 50 * 1024
 
 
 def utf8_tail(text, limit):
+    # Only the first code point can be partial in a suffix of valid UTF-8.
     data = text.encode("utf-8")
-    start = max(0, len(data) - limit)
-    while start < len(data) and data[start] & 0xC0 == 0x80:
-        start += 1
-    return data[start:].decode("utf-8")
+    return data[max(0, len(data) - limit):].decode("utf-8", errors="ignore")
 
 
 def truncate_tail(content, max_lines=MAX_LINES, max_bytes=MAX_BYTES):
@@ -64,7 +62,7 @@ class OutputAccumulator:
         self._consume_bom = encoding == "utf-8"
         self.raw_chunks, self.tail = [], ""
         self.raw_bytes = self.decoded_bytes = self.completed_lines = self.total_lines = 0
-        self.last_line_bytes = 0
+        self.last_line_bytes = self._tail_bytes = 0
         self.boundary, self.finished = True, False
         self.file = None
         self.full_output_path = None
@@ -80,22 +78,19 @@ class OutputAccumulator:
         n = len(text.encode("utf-8"))
         self.decoded_bytes += n
         self.tail += text
-        if len(self.tail.encode("utf-8")) > self.max_bytes * 4:
+        self._tail_bytes += n
+        if self._tail_bytes > self.max_bytes * 4:
             data = self.tail.encode("utf-8")
             start = len(data) - self.max_bytes * 2
-            while start < len(data) and data[start] & 0xC0 == 0x80:
-                start += 1
-            self.boundary = data[start-1] == 10
-            self.tail = data[start:].decode("utf-8")
+            self.boundary = data[start - 1] == 10
+            self.tail = data[start:].decode("utf-8", errors="ignore")
+            self._tail_bytes = len(self.tail.encode("utf-8"))
         if "\n" in text:
             self.completed_lines += text.count("\n")
-            last = text.rsplit("\n", 1)[1]
-            self.last_line_bytes = len(last.encode("utf-8"))
-            open_line = bool(last)
+            self.last_line_bytes = len(text.rpartition("\n")[2].encode("utf-8"))
         else:
             self.last_line_bytes += n
-            open_line = True
-        self.total_lines = self.completed_lines + open_line
+        self.total_lines = self.completed_lines + bool(self.last_line_bytes)
 
     def _needs_file(self):
         return self.raw_bytes > self.max_bytes or self.decoded_bytes > self.max_bytes or self.total_lines > self.max_lines
