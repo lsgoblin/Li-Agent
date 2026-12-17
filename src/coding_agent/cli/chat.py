@@ -395,18 +395,15 @@ async def _chat(
             return config
         return replace(updated, model=config.model, fallback_models=config.fallback_models)
 
-    def skill_workspace() -> str:
-        return bound_workspace()
-
     def completion_rows():
         try:
-            return skills.rows(skill_workspace())
+            return skills.rows(bound_workspace())
         except (OSError, ValueError, RuntimeError):
             # 补全不能把磁盘错误抛进输入循环；错误在 /skills 中如实展示。
             return ()
 
     def template_catalog():
-        return discover_prompt_templates(replace(config, workspace=skill_workspace()))
+        return discover_prompt_templates(replace(config, workspace=bound_workspace()))
 
     def template_names():
         try:
@@ -414,15 +411,7 @@ async def _chat(
         except (OSError, RuntimeError, ValueError):
             return ()
 
-    def attach_completions() -> None:
-        completer = getattr(prompt, "completer", None)
-        if isinstance(completer, CommandCompleter):
-            completer.skills = completion_rows
-            completer.templates = template_names
-            completer.workspace = lambda: status.workspace or config.workspace
-            completer.commands = lambda: extension_runtime.commands
-
-    def bind_status():
+    async def bind_session_ui() -> None:
         if isinstance(prompt, PromptSession):
             if rich_terminal:
                 status.transcript = prompt._transcript
@@ -433,7 +422,6 @@ async def _chat(
                 prompt._sidebar.chat_width if full_screen else get_app().output.get_size().columns)
             prompt.refresh_interval = 0.3
 
-    async def restore_history():
         status.request = status.request_usage = None
         view = getattr(status, "transcript", None)
         if session_id is not None and view is not None:
@@ -442,9 +430,14 @@ async def _chat(
             if not full_screen:
                 view.commit()
 
-    bind_status()
-    await restore_history()
-    attach_completions()
+        completer = getattr(prompt, "completer", None)
+        if isinstance(completer, CommandCompleter):
+            completer.skills = completion_rows
+            completer.templates = template_names
+            completer.workspace = lambda: status.workspace or config.workspace
+            completer.commands = lambda: extension_runtime.commands
+
+    await bind_session_ui()
 
     def commit_pending(*, keep_tools: bool = False) -> None:
         """把未提交的记录一次性写入终端滚动区。"""
@@ -951,9 +944,7 @@ async def _chat(
                     session_id = None
                     refresh_extensions()
                     prompt = make_prompt()
-                    bind_status()
-                    await restore_history()
-                    attach_completions()
+                    await bind_session_ui()
                     print_chat("已切换到新会话。")
                 elif command == "/resume":
                     if session_id is None:
@@ -972,9 +963,7 @@ async def _chat(
                     session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
                     clear_pending()
                     prompt = make_prompt()
-                    bind_status()
-                    await restore_history()
-                    attach_completions()
+                    await bind_session_ui()
                     print_chat(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         print_chat("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
@@ -1017,9 +1006,7 @@ async def _chat(
                     refresh_extensions()
                     clear_pending()
                     prompt = make_prompt()
-                    bind_status()
-                    await restore_history()
-                    attach_completions()
+                    await bind_session_ui()
                     print_chat(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
