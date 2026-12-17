@@ -12,7 +12,7 @@ from typing import Any
 from time import monotonic
 from uuid import uuid4
 
-from agent_ai.types import StreamEvent
+from agent_ai.types import StreamEvent, StreamResponse
 from agent_ai.retry import retry_delay
 
 from .state import AgentState
@@ -223,13 +223,7 @@ async def run(
             state.step += 1
             turn_active = True
             await emit("turn_start", message_index=len(state.messages))
-            text: list[str] = []
-            reasoning: list[str] = []
-            calls: list[StreamEvent] = []
-            finish_reason: str | None = None
-            saw_done = False
-            invalid = False
-
+            reply = StreamResponse()
             attempt = 0
             while True:
                 response = None
@@ -238,25 +232,13 @@ async def run(
                     response = stream(model_messages, schemas)
                     async for event in response:
                         received = True
-                        if saw_done:
-                            invalid = True
+                        if not reply.accept(event):
                             continue
-                        if event.kind == "text_delta":
-                            text.append(event.text)
-                            await emit("text_delta", text=event.text, message_index=len(state.messages))
-                        elif event.kind == "reasoning_delta":
-                            reasoning.append(event.text)
-                            await emit("reasoning_delta", text=event.text, message_index=len(state.messages))
-                        elif event.kind == "tool_call":
-                            calls.append(event)
-                        elif event.kind == "usage" and event.usage is not None:
+                        if event.kind in ("text_delta", "reasoning_delta"):
+                            await emit(event.kind, text=event.text, message_index=len(state.messages))
+                        elif event.kind == "usage":
                             state.tokens_in += event.usage.prompt_tokens
                             state.tokens_out += event.usage.completion_tokens
-                        elif event.kind == "done":
-                            saw_done = True
-                            finish_reason = event.finish_reason
-                        else:
-                            invalid = True
                     break
                 except asyncio.CancelledError:
                     if attempt:
@@ -286,45 +268,20 @@ async def run(
                     await emit("retry_end", outcome="重试已取消", attempt=attempt)
                     raise
 
-            invalid = invalid or not saw_done or finish_reason is None
-            if not invalid and finish_reason in ("stop", "tool_calls"):
-                invalid = (finish_reason == "tool_calls") != bool(calls)
-                if calls and not invalid:
-                    ids = [call.tool_call_id for call in calls]
-                    invalid = len(set(ids)) != len(ids) or any(
-                        not call.tool_call_id or not call.tool_name for call in calls
-                    )
-
+            error = reply.error()
             if attempt:
-                await emit("retry_end", outcome="重试失败" if invalid else "请求已恢复", attempt=attempt)
-            if invalid:
-                state.stop_reason = "invalid_response"
-                return state
-            if finish_reason not in ("stop", "tool_calls"):
-                state.stop_reason = f"model_{finish_reason}"
+                outcome = "重试失败" if error == "invalid_response" else "请求已恢复"
+                await emit("retry_end", outcome=outcome, attempt=attempt)
+            if error:
+                state.stop_reason = error
                 return state
 
-            assistant: dict[str, Any] = {
-                "role": "assistant",
-                "content": "".join(text) or None,
-                "reasoning_content": "".join(reasoning),
-            }
-            if calls:
-                assistant["tool_calls"] = [
-                    {
-                        "id": call.tool_call_id,
-                        "type": "function",
-                        "function": {
-                            "name": call.tool_name,
-                            "arguments": call.tool_args_raw,
-                        },
-                    }
-                    for call in calls
-                ]
+            calls = reply.calls
+            assistant = reply.assistant_message()
             await emit("message_end", message_index=len(state.messages), message=assistant)
             state.messages.append(assistant)
 
-            if finish_reason == "stop":
+            if reply.finish_reason == "stop":
                 if has_steering is not None and has_steering():
                     state.stop_reason = "steered"
                     return state
