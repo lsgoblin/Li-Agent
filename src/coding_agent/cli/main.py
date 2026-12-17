@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace, asdict
 from decimal import DecimalException, Underflow, localcontext
 from pathlib import Path
@@ -114,6 +114,45 @@ async def _continue_approvals(state, config, renderer, *, store=None):
     return state
 
 
+@contextmanager
+def _task_errors(json_events, *, new_task=False):
+    try:
+        yield
+    except (RuntimeError, ValueError, OSError) as exc:
+        if new_task and isinstance(exc, NotImplementedError) and not json_events:
+            render_not_implemented(exc)
+        else:
+            render_error(exc, redact_credentials=True, stderr=json_events)
+        raise typer.Exit(code=2) from exc
+    except KeyboardInterrupt:
+        if json_events:
+            raise typer.Exit(code=130) from None
+        raise
+
+
+def _task_output(stack, config, stream, json_events, verbose_tools):
+    if json_events:
+        return JsonEvents(config.api_key), None
+    if not stream:
+        return None, None
+    renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+    stack.callback(renderer.close)
+    return None, renderer
+
+
+def _finish_task(state, config, renderer, json_events, verbose_tools, *, temporary=False, recover_context=False):
+    if renderer is not None:
+        renderer.finish(state)
+    elif not json_events:
+        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
+    if not json_events:
+        render_model_length(state, config, temporary=temporary)
+    if recover_context and state.stop_reason == "context_overflow":
+        output = status_console if json_events else console
+        output.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
+    raise typer.Exit(code=0 if state.finished else 1)
+
+
 @app.command("run")
 def run_command(
     task: str | None = typer.Argument(None, help="要 agent 完成的任务"),
@@ -141,8 +180,7 @@ def run_command(
         render_error(exc, stderr=True)
         raise typer.Exit(code=2) from exc
 
-    renderer = None
-    try:
+    with ExitStack() as stack, _task_errors(json_events, new_task=True):
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
@@ -156,9 +194,7 @@ def run_command(
                            (config.api_key, *Config.export_secrets_from_env())), err=True)
                 raise typer.Exit(code=2)
             attachments = load_images(image)
-        events = JsonEvents(config.api_key) if json_events else None
-        if stream and not json_events:
-            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+        events, renderer = _task_output(stack, config, stream, json_events, verbose_tools)
         options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
         if attachments:
             options["images"] = attachments
@@ -168,30 +204,7 @@ def run_command(
             state = asyncio.run(_continue_approvals(state, config, renderer, store=options.get("store")))
         if events is not None:
             events.check_output()
-    except NotImplementedError as exc:
-        if json_events:
-            render_error(exc, redact_credentials=True, stderr=True)
-        else:
-            render_not_implemented(exc)
-        raise typer.Exit(code=2) from exc
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc, redact_credentials=True, stderr=json_events)
-        raise typer.Exit(code=2) from exc
-    except KeyboardInterrupt:
-        if json_events:
-            raise typer.Exit(code=130) from None
-        raise
-    finally:
-        if renderer is not None:
-            renderer.close()
-
-    if renderer is not None:
-        renderer.finish(state)
-    elif not json_events:
-        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
-    if not json_events:
-        render_model_length(state, config, temporary=temporary)
-    raise typer.Exit(code=0 if state.finished else 1)
+    _finish_task(state, config, renderer, json_events, verbose_tools, temporary=temporary)
 
 
 @app.command("resume")
@@ -211,17 +224,14 @@ def resume_command(
     trust_extensions: bool | None = typer.Option(None, "--trust-project-extensions/--no-trust-project-extensions"),
 ) -> None:
     """使用会话保存的任务和工作区继续执行。"""
-    renderer = None
-    try:
+    with ExitStack() as stack, _task_errors(json_events):
         config = Config.from_env(session_dir=sessions_dir, max_steps=max_steps,
                                  session_scope=_session_scope(session_id),
                                  for_chat=True,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        events = JsonEvents(config.api_key) if json_events else None
-        if stream and not json_events:
-            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
+        events, renderer = _task_output(stack, config, stream, json_events, verbose_tools)
         options = {"recover_context": True} if recover_context else {}
         if not json_events and _interactive_approvals():
             options["offer_approval"] = True
@@ -230,26 +240,7 @@ def resume_command(
             state = asyncio.run(_continue_approvals(state, config, renderer))
         if events is not None:
             events.check_output()
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc, redact_credentials=True, stderr=json_events)
-        raise typer.Exit(code=2) from exc
-    except KeyboardInterrupt:
-        if json_events:
-            raise typer.Exit(code=130) from None
-        raise
-    finally:
-        if renderer is not None:
-            renderer.close()
-    if renderer is not None:
-        renderer.finish(state)
-    elif not json_events:
-        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
-    if not json_events:
-        render_model_length(state, config)
-    if recover_context and state.stop_reason == "context_overflow":
-        output = status_console if json_events else console
-        output.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
-    raise typer.Exit(code=0 if state.finished else 1)
+    _finish_task(state, config, renderer, json_events, verbose_tools, recover_context=recover_context)
 
 
 @app.command("rpc")
