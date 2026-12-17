@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from contextlib import contextmanager
 from dataclasses import replace, asdict
 from decimal import DecimalException, Underflow, localcontext
 from pathlib import Path
@@ -107,10 +108,34 @@ async def _continue_approvals(state, config, renderer, *, store=None):
             break
         try:
             state = await decide_approval(sid, details["token"], choice, config,
-                                          store=store, on_event=_skill_events(renderer))
+                                          store=store, on_event=renderer or _print_diagnostics)
         except StaleApprovalError:
             status_console.print("审批请求已变化，请重新核对命令与工作目录。")
     return state
+
+
+@contextmanager
+def _turn_output(config, json_events, stream, verbose_tools):
+    if json_events:
+        events = JsonEvents(config.api_key)
+        yield events, None
+        events.check_output()
+    else:
+        renderer = StreamRenderer(config.model, verbose_tools=verbose_tools) if stream else None
+        yield renderer or _print_diagnostics, renderer
+
+
+def _finish_turn(state, config, renderer, json_events, verbose_tools, *, temporary=False, recover_context=False):
+    if renderer is not None:
+        renderer.finish(state)
+    elif not json_events:
+        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
+    if not json_events:
+        render_model_length(state, config, temporary=temporary)
+    if recover_context and state.stop_reason == "context_overflow":
+        output = status_console if json_events else console
+        output.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
+    raise typer.Exit(code=0 if state.finished else 1)
 
 
 @app.command("run")
@@ -155,18 +180,13 @@ def run_command(
                            (config.api_key, *Config.export_secrets_from_env())), err=True)
                 raise typer.Exit(code=2)
             attachments = load_images(image)
-        events = JsonEvents(config.api_key) if json_events else None
-        if stream and not json_events:
-            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
-        options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
-        if attachments:
-            options["images"] = attachments
-        state = asyncio.run(run_task(task, config,
-                                     on_event=events or _skill_events(renderer), **options))
-        if not json_events and state.stop_reason == "requires_approval" and _interactive_approvals():
-            state = asyncio.run(_continue_approvals(state, config, renderer, store=options.get("store")))
-        if events is not None:
-            events.check_output()
+        with _turn_output(config, json_events, stream, verbose_tools) as (on_event, renderer):
+            options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
+            if attachments:
+                options["images"] = attachments
+            state = asyncio.run(run_task(task, config, on_event=on_event, **options))
+            if not json_events and state.stop_reason == "requires_approval" and _interactive_approvals():
+                state = asyncio.run(_continue_approvals(state, config, renderer, store=options.get("store")))
     except NotImplementedError as exc:
         if json_events:
             render_error(exc, redact_credentials=True, stderr=True)
@@ -184,13 +204,7 @@ def run_command(
         if renderer is not None:
             renderer.close()
 
-    if renderer is not None:
-        renderer.finish(state)
-    elif not json_events:
-        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
-    if not json_events:
-        render_model_length(state, config, temporary=temporary)
-    raise typer.Exit(code=0 if state.finished else 1)
+    _finish_turn(state, config, renderer, json_events, verbose_tools, temporary=temporary)
 
 
 @app.command("resume")
@@ -218,17 +232,13 @@ def resume_command(
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
         config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
-        events = JsonEvents(config.api_key) if json_events else None
-        if stream and not json_events:
-            renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
-        options = {"recover_context": True} if recover_context else {}
-        if not json_events and _interactive_approvals():
-            options["offer_approval"] = True
-        state = asyncio.run(resume_task(session_id, config, on_event=events or _skill_events(renderer), **options))
-        if options.get("offer_approval") and state.stop_reason == "requires_approval":
-            state = asyncio.run(_continue_approvals(state, config, renderer))
-        if events is not None:
-            events.check_output()
+        with _turn_output(config, json_events, stream, verbose_tools) as (on_event, renderer):
+            options = {"recover_context": True} if recover_context else {}
+            if not json_events and _interactive_approvals():
+                options["offer_approval"] = True
+            state = asyncio.run(resume_task(session_id, config, on_event=on_event, **options))
+            if options.get("offer_approval") and state.stop_reason == "requires_approval":
+                state = asyncio.run(_continue_approvals(state, config, renderer))
     except (RuntimeError, ValueError, OSError) as exc:
         render_error(exc, redact_credentials=True, stderr=json_events)
         raise typer.Exit(code=2) from exc
@@ -239,16 +249,7 @@ def resume_command(
     finally:
         if renderer is not None:
             renderer.close()
-    if renderer is not None:
-        renderer.finish(state)
-    elif not json_events:
-        render_state(state, show_bash_results=True, expanded_tools=verbose_tools)
-    if not json_events:
-        render_model_length(state, config)
-    if recover_context and state.stop_reason == "context_overflow":
-        output = status_console if json_events else console
-        output.print("仍超出输入预算。检查用户和项目规则、技能目录及预算配置；可用 diagnose 查看已保存状态。")
-    raise typer.Exit(code=0 if state.finished else 1)
+    _finish_turn(state, config, renderer, json_events, verbose_tools, recover_context=recover_context)
 
 
 @app.command("rpc")
@@ -359,16 +360,12 @@ def _skill_options(config, paths, disabled, commands, trusted):
     })
 
 
-def _skill_events(renderer):
-    if renderer is not None:
-        return renderer
-    def observe(event):
-        if event.kind == "turn_start":
-            for diagnostic in event.data.get("skill_diagnostics", ()):
-                console.print(f"[技能] {diagnostic}", markup=False, highlight=False)
-            for diagnostic in event.data.get("extension_diagnostics", ()):
-                console.print(f"[扩展] {diagnostic}", markup=False, highlight=False)
-    return observe
+def _print_diagnostics(event):
+    if event.kind == "turn_start":
+        for diagnostic in event.data.get("skill_diagnostics", ()):
+            console.print(f"[技能] {diagnostic}", markup=False, highlight=False)
+        for diagnostic in event.data.get("extension_diagnostics", ()):
+            console.print(f"[扩展] {diagnostic}", markup=False, highlight=False)
 
 
 @app.command("trust-skills")
@@ -416,6 +413,19 @@ def trust_extensions_command(
         raise typer.Exit(code=2) from exc
 
 
+def _session_store(sessions_dir: str | None) -> SessionStore:
+    return SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+
+
+@contextmanager
+def _offline_store(sessions_dir: str | None):
+    try:
+        yield _session_store(sessions_dir)
+    except (RuntimeError, ValueError, OSError) as exc:
+        render_error(exc)
+        raise typer.Exit(code=2) from exc
+
+
 @app.command("sessions")
 def sessions_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
@@ -423,12 +433,8 @@ def sessions_command(
     archived: bool = typer.Option(False, "--archived", help="列出已归档会话"),
 ) -> None:
     """列出本地会话，不需要 API key。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         render_sessions(store.summaries(workspace, archived=archived))
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("prune")
@@ -441,8 +447,7 @@ def prune_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
 ) -> None:
     """归档旧会话；--purge 只清理已归档会话，不请求模型。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         plan = store.retention_plan(older_than, workspace=workspace, limit=limit, archived=purge)
         results = []
         if not dry_run:
@@ -460,9 +465,6 @@ def prune_command(
         render_retention(plan, action="purge" if purge else "archive", dry_run=dry_run,
                          results=results)
         failed = any(not item["ok"] for item in results)
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     if failed:
         raise typer.Exit(code=1)
 
@@ -472,13 +474,9 @@ def restore_command(
     session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
 ) -> None:
     """把已归档会话恢复到活动目录，不请求模型。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         store.restore(session_id)
         console.print(f"已恢复 {session_id}", markup=False, highlight=False)
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("name")
@@ -486,13 +484,9 @@ def name_command(
     session_id: str, name: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
 ) -> None:
     """修改会话显示名称，不请求模型。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         store.set_name(session_id, name)
         render_sessions([store.describe(session_id)])
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("tree")
@@ -501,19 +495,14 @@ def tree_command(
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="只显示指定工作区的会话"),
 ) -> None:
     """离线显示会话分叉树。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         render_tree(store.summaries(workspace))
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("show")
 def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
     """查看快照状态与未完成工具批次，不请求模型。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         state = store.load(session_id, allow_pending=True)
         render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
         secrets = Config.export_secrets_from_env()
@@ -544,16 +533,13 @@ def show_command(session_id: str, sessions_dir: str | None = typer.Option(None, 
             console.print(f"pending_step={pending['step']} tools={','.join(names)}；需人工核对，禁止自动重放。", markup=False)
         if state.summary:
             console.print("summary:", state.summary, markup=False, highlight=False, emoji=False)
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("usage")
 def usage_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
     """离线查看会话用量及按用户配置单价估算的成本。"""
     try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        store = _session_store(sessions_dir)
         with localcontext() as decimal_context:
             decimal_context.traps[Underflow] = True
             render_usage(store.metrics(session_id), load_model_prices())
@@ -568,12 +554,8 @@ def usage_command(session_id: str, sessions_dir: str | None = typer.Option(None,
 @app.command("diagnose")
 def diagnose_command(session_id: str, sessions_dir: str | None = typer.Option(None, "--sessions-dir")) -> None:
     """离线显示模型、上下文预算、停止原因及安全建议，不展开正文。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("approval")
@@ -637,7 +619,7 @@ def fork_command(
             config = Config.from_env(session_dir=sessions_dir, session_scope=_session_scope(session_id),
                                      trust_project_resources=trust_project)
             sessions_dir = config.session_dir
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+        store = _session_store(sessions_dir)
         new_id = store.fork(session_id, turn=turn, message=message, summary=summary, node=node)
         console.print(f"session_id={new_id} parent_session_id={session_id}", markup=False)
         render_sessions([store.describe(new_id)])
@@ -662,15 +644,11 @@ def history_command(
     all_nodes: bool = typer.Option(False, "--all", help="列出全部消息节点及是否可继续"),
 ) -> None:
     """列出可分叉的已完成轮次，不请求模型。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         if messages and all_nodes:
             raise ValueError("--messages 与 --all 只能指定一个。")
         entries = store.message_nodes(session_id) if all_nodes else store.user_history(session_id) if messages else store.history(session_id)
         render_history(entries, messages=messages, nodes=all_nodes)
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("compact")
@@ -704,13 +682,9 @@ def export_command(
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
 ) -> None:
     """将会话导出为本地 HTML 或脱敏 JSONL 文件。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         path = store.export(session_id, output, secrets=Config.export_secrets_from_env())
         console.print(f"已导出 {path}", markup=False)
-    except (RuntimeError, ValueError, OSError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
 
 
 @app.command("import")
@@ -719,12 +693,17 @@ def import_command(
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="显式设置导入会话的工作区"),
 ) -> None:
     """校验并导入本项目的 JSONL 日志，生成新会话 ID。"""
-    try:
-        store = SessionStore(sessions_dir if sessions_dir is not None else Config.session_dir_from_env())
+    with _offline_store(sessions_dir) as store:
         session_id = store.import_session(source, workspace=workspace, secrets=Config.export_secrets_from_env())
         console.print(f"已导入会话 {session_id}", markup=False)
         render_sessions([store.describe(session_id)])
-    except (RuntimeError, ValueError, OSError) as exc:
+
+
+@contextmanager
+def _package_errors():
+    try:
+        yield
+    except (OSError, ValueError) as exc:
         render_error(exc)
         raise typer.Exit(code=2) from exc
 
@@ -737,12 +716,9 @@ def packages_install(
     executable: bool = typer.Option(False, "--executable", help="同时提取扩展入口，安装时不运行"),
 ) -> None:
     """安装或升级本地 wheel。"""
-    from coding_agent.core.packages import PackageError, install
-    try:
+    from coding_agent.core.packages import install
+    with _package_errors():
         info = install(wheel, scope=scope, workspace=workspace, executable=executable)
-    except (PackageError, OSError, ValueError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     console.print(f"已安装 {info.name} {info.active}（{info.scope}）", markup=False)
 
 
@@ -755,12 +731,9 @@ def packages_update(
     executable: bool = typer.Option(False, "--executable", help="同时提取新版扩展入口"),
 ) -> None:
     """安装新版本；失败时保留原版本。"""
-    from coding_agent.core.packages import PackageError, update
-    try:
+    from coding_agent.core.packages import update
+    with _package_errors():
         info = update(name, wheel, scope=scope, workspace=workspace, executable=executable)
-    except (PackageError, OSError, ValueError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     console.print(f"已更新 {info.name} 到 {info.active}（{info.scope}）", markup=False)
 
 
@@ -772,11 +745,8 @@ def packages_enable(
 ) -> None:
     """选择启用包的扩展入口，加载仍需项目扩展授权。"""
     from coding_agent.core.packages import enable
-    try:
+    with _package_errors():
         info = enable(name, scope=scope, workspace=workspace)
-    except (OSError, ValueError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     console.print(f"已启用 {info.name} {info.active}（{info.scope}）；项目必须另获扩展授权。", markup=False)
 
 
@@ -788,12 +758,9 @@ def packages_pin(
     workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
 ) -> None:
     """把活动版本固定为已安装的指定版本。"""
-    from coding_agent.core.packages import PackageError, pin
-    try:
+    from coding_agent.core.packages import pin
+    with _package_errors():
         info = pin(name, version, scope=scope, workspace=workspace)
-    except (PackageError, OSError, ValueError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     console.print(f"已固定 {info.name} {info.active}（{info.scope}）", markup=False)
 
 
@@ -803,12 +770,9 @@ def packages_list(
     workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
 ) -> None:
     """列出包名、活动版本、来源与已安装版本。"""
-    from coding_agent.core.packages import PackageError, list_packages
-    try:
+    from coding_agent.core.packages import list_packages
+    with _package_errors():
         packages = list_packages(scope=scope, workspace=workspace)
-    except (PackageError, OSError, ValueError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     if not packages:
         console.print("未安装扩展包。", markup=False)
         return
@@ -833,12 +797,9 @@ def packages_remove(
     workspace: str = typer.Option(".", "--workspace", "-w", help="项目作用域使用的工作区"),
 ) -> None:
     """移除包及其全部版本；其他包与用户数据不受影响。"""
-    from coding_agent.core.packages import PackageError, remove
-    try:
+    from coding_agent.core.packages import remove
+    with _package_errors():
         info = remove(name, scope=scope, workspace=workspace)
-    except (PackageError, OSError, ValueError) as exc:
-        render_error(exc)
-        raise typer.Exit(code=2) from exc
     console.print(f"已移除 {info.name}（{info.scope}）", markup=False)
 
 

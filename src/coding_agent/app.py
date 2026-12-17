@@ -47,7 +47,10 @@ from .core.tools.bash_options import resolve_context, context_binding
 
 
 def session_config(config: Config, store: SessionStore, session_id: str) -> Config:
-    model = store.selected_model(session_id)
+    return _with_model(config, store.selected_model(session_id))
+
+
+def _with_model(config: Config, model: str | None) -> Config:
     if model is None:
         return config
     if model not in config.model_catalog:
@@ -122,8 +125,11 @@ async def _execute(
     extension_runtime: WorkspaceExtensions | None = None,
     prepared_tools: _TurnTools | None = None,
     choose_child_approval: ChildApproval | None = None,
+    header: dict | None = None,
 ) -> AgentState:
-    config = await _disk(session_config, config, store, initial.session_id)
+    if header is None:
+        header = (await _disk(store.snapshot, initial.session_id)).header
+    config = _with_model(config, header.get("selected_model"))
     require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
     if skill_catalog is None:
         skill_catalog = await _disk(discover_skills, config)
@@ -137,9 +143,9 @@ async def _execute(
         enabled=config.use_summary,
     )
     context.restore(initial)
-    context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
+    context.branch_summaries = header["branch_summaries"]
     scoped = project_only(initial.messages)
-    if scoped or (choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id)):
+    if scoped or header.get("delegated_from"):
         choose_child_approval = None
     active_tools = prepared_tools or _prepare_turn_tools(config, skill_catalog, extension_runtime,
                                                         delegation=choose_child_approval is not None)
@@ -419,9 +425,9 @@ async def decide_approval(
 
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"choose_child_approval": choose_child_approval} if choose_child_approval is not None else {}
         return await _execute(task, replace(config, workspace=request["workspace"]), store, initial,
-                              on_event=on_event, extension_runtime=extension_runtime, **options)
+                              on_event=on_event, extension_runtime=extension_runtime,
+                              choose_child_approval=choose_child_approval)
 
 
 async def _delegate_task(task: str, *, config: Config, store: SessionStore, parent: str, skill_catalog,
@@ -450,9 +456,9 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
         await _disk(create_session)
         with store.claim(child_id):
             await on_update(report("running", "运行中"))
-            initial = await _disk(store.load, child_id)
-            state = await _execute(task, config, store, initial, skill_catalog=skill_catalog,
-                                   extension_runtime=extensions)
+            snapshot = await _disk(store.snapshot, child_id)
+            state = await _execute(task, config, store, snapshot.load(), header=snapshot.header,
+                                   skill_catalog=skill_catalog, extension_runtime=extensions)
         while state.stop_reason == "requires_approval":
             details = await approval_details(child_id, config, store=store)
             await on_update(report("waiting_approval", "等待审批"))
@@ -561,14 +567,11 @@ async def run_task(
             )
         session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
         with store.claim(session_id):
-            initial = await _disk(store.load, session_id)
-            options = {"has_steering": has_steering} if has_steering is not None else {}
-            if choose_child_approval is not None:
-                options["choose_child_approval"] = choose_child_approval
-            if prepared_tools is not None:
-                options["prepared_tools"] = prepared_tools
-            return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
-                                  extension_runtime=extension_runtime, **options)
+            snapshot = await _disk(store.snapshot, session_id)
+            return await _execute(task, config, store, snapshot.load(), header=snapshot.header,
+                                  on_event=on_event, skill_catalog=catalog, extension_runtime=extension_runtime,
+                                  prepared_tools=prepared_tools,
+                                  has_steering=has_steering, choose_child_approval=choose_child_approval)
 
 
 @asynccontextmanager
@@ -616,26 +619,25 @@ async def resume_task(
     """从完整快照续跑；工具状态不确定时拒绝自动恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        if await _disk(store.navigation_pending, session_id):
+        snapshot = await _disk(store.snapshot, session_id)
+        header = snapshot.header
+        if header.get("navigation_pending"):
             raise ValueError("历史节点等待新的继续要求，请用 chat 打开，不能 resume。")
-        if await _disk(store.draft_prompt, session_id) is not None:
+        if "draft_prompt" in header:
             raise ValueError("分支原文尚待编辑提交，请用 chat 打开后提交，不能 resume。")
-        initial = await _disk(store.load, session_id)
+        initial = snapshot.load()
         if recover_context and initial.stop_reason != "context_overflow":
             raise ValueError(f"仅可恢复 context_overflow 会话；当前状态：{initial.stop_reason or 'ready'}。")
-        workspace = await _disk(store.workspace, session_id)
+        workspace = header.get("workspace")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能自动恢复。")
         if offer_approval and initial.stop_reason == "requires_approval":
             # 交还 CLI 展示绑定请求，禁止直接将暂停快照送入模型循环。
             return initial
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
-        options = {"has_steering": has_steering} if has_steering is not None else {}
-        if choose_child_approval is not None:
-            options["choose_child_approval"] = choose_child_approval
-        return await _execute(task, replace(config, workspace=workspace), store, initial,
-                              on_event=on_event, recover_context=recover_context,
-                              extension_runtime=extension_runtime, **options)
+        return await _execute(task, replace(config, workspace=workspace), store, initial, header=header,
+                              on_event=on_event, recover_context=recover_context, has_steering=has_steering,
+                              extension_runtime=extension_runtime, choose_child_approval=choose_child_approval)
 
 
 async def submit_turn(
@@ -649,15 +651,17 @@ async def submit_turn(
     """保存正常追问或待编辑分支的原文修改后执行；不等同于恢复。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        initial = await _disk(store.load, session_id)
-        workspace = await _disk(store.workspace, session_id)
+        snapshot = await _disk(store.snapshot, session_id)
+        header = snapshot.header
+        initial = snapshot.load()
+        workspace = header.get("workspace")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能追加要求。")
         config = replace(config, workspace=workspace)
         catalog = await _disk(discover_skills, config)
-        draft = await _disk(store.draft_prompt, session_id) is not None
+        draft = "draft_prompt" in header
         history = initial.messages[:-1] if draft else initial.messages
-        if choose_child_approval is not None and await _disk(store.delegated_from, session_id):
+        if header.get("delegated_from"):
             choose_child_approval = None
         async with _expand_user_input(
             prompt, config, catalog, history, workspace_references=workspace_references,
@@ -675,7 +679,7 @@ async def submit_turn(
                     raise ValueError("分支原文待编辑时暂不支持附带图片；请先提交原文或清空待发送图片。")
                 initial = replace(initial, messages=[*history, {"role": "user", "content": prompt, **metadata}])
             else:
-                navigation = await _disk(store.navigation_pending, session_id)
+                navigation = header.get("navigation_pending")
                 initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
                 initial.messages[-1].update(metadata)
             # 在写入新轮之前复查实际请求模型；无能力时不落盘、不消费待处理输入。
@@ -706,7 +710,7 @@ async def submit_turn(
                 options["prepared_tools"] = prepared_tools
             elif extension_runtime is not None:
                 options["extension_runtime"] = extension_runtime
-            return await _execute(task, replace(config, workspace=workspace), store, initial,
+            return await _execute(task, config, store, initial,
                                   on_event=on_event, skill_catalog=catalog, **options)
 
 
@@ -723,22 +727,24 @@ async def compact_session(
         raise ValueError("保留重点须为最多 4000 个字符的文本。")
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        if await _disk(store.navigation_pending, session_id):
+        snapshot = await _disk(store.snapshot, session_id)
+        header = snapshot.header
+        if header.get("navigation_pending"):
             raise ValueError("历史节点等待新的继续要求，不能 compact。")
-        if await _disk(store.draft_prompt, session_id) is not None:
+        if "draft_prompt" in header:
             raise ValueError("分支原文尚待编辑提交，不能 compact。")
-        config = await _disk(session_config, config, store, session_id)
-        state = await _disk(store.load, session_id)
+        config = _with_model(config, header.get("selected_model"))
+        state = snapshot.load()
         if state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
             raise ValueError(f"当前停止原因禁止压缩：{state.stop_reason}。")
-        workspace = await _disk(store.workspace, session_id)
+        workspace = header.get("workspace")
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
         tools = build_default_registry(
             workspace, bash_path=_shell_path(config),
             bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
         )
-        if delegation and not await _disk(store.delegated_from, session_id):
+        if delegation and not header.get("delegated_from"):
             tools.register(replace(DELEGATE_TASK))
         if extension_runtime is None:
             load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
@@ -750,7 +756,7 @@ async def compact_session(
                     config=config, purpose="summary"),
         )
         context.restore(state)
-        context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
+        context.branch_summaries = header["branch_summaries"]
         context.system_prompt, _ = await _disk(
             build_system_prompt, Path(workspace), tools.names(), _shell_path(config), config.input_token_budget,
         )
@@ -775,10 +781,12 @@ async def summarize_branch(
     """为分叉或显式切换的目标保存摘要，不驱动主循环或消费原文。"""
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        config = await _disk(session_config, config, store, session_id)
-        info = await _disk(store.branch_info, session_id)
-        state = await _disk(store.load, session_id)
-        if not state.finished and await _disk(store.draft_prompt, session_id) is None and not await _disk(store.navigation_pending, session_id):
+        snapshot = await _disk(store.snapshot, session_id)
+        header = snapshot.header
+        config = _with_model(config, header.get("selected_model"))
+        info = snapshot.branch_info()
+        state = snapshot.load()
+        if not state.finished and "draft_prompt" not in header and not header.get("navigation_pending"):
             raise ValueError("当前状态不能生成分支摘要。")
         if leaving is None:
             if not info["source"] or (info["result"] and info["result"]["text"]):
