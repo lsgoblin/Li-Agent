@@ -106,6 +106,12 @@ class CommandCompleter(Completer):
                 yield Completion(name, start_position=-len(text), display_meta=description)
 
 
+def _skill_changes(previous, catalog) -> str:
+    labels = ("新增 ", "移除 ", "正文变化 ")
+    return "；".join(label + "、".join(names)
+                    for label, names in zip(labels, catalog_diff(previous, catalog)) if names)
+
+
 def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
     ui = ui or DEFAULT_UI
     view = Transcript(interactive=True, full_screen=full_screen, ui=ui)
@@ -722,16 +728,9 @@ async def _chat(
                     else:
                         previous, previous_workspace = skills.previous, skills.previous_workspace
                         if previous is not None and previous_workspace == str(Path(workspace).resolve()):
-                            added, removed, changed = catalog_diff(previous, catalog)
-                            if added or removed or changed:
-                                parts = []
-                                if added:
-                                    parts.append("新增 " + "、".join(added))
-                                if removed:
-                                    parts.append("移除 " + "、".join(removed))
-                                if changed:
-                                    parts.append("正文变化 " + "、".join(changed))
-                                feedback("技能已重载：" + "；".join(parts))
+                            changes = _skill_changes(previous, catalog)
+                            if changes:
+                                feedback("技能已重载：" + changes)
                             else:
                                 feedback("技能无变化。")
                         else:
@@ -764,16 +763,9 @@ async def _chat(
                     for line in format_skill_list(catalog, console.width, workspace=workspace):
                         print_chat(line, markup=False, highlight=False, emoji=False)
                     if args and previous is not None and previous_workspace == str(Path(workspace).resolve()):
-                        added, removed, changed = catalog_diff(previous, catalog)
-                        if added or removed or changed:
-                            parts = []
-                            if added:
-                                parts.append("新增 " + "、".join(added))
-                            if removed:
-                                parts.append("移除 " + "、".join(removed))
-                            if changed:
-                                parts.append("正文变化 " + "、".join(changed))
-                            print_chat("与上次快照相比：" + "；".join(parts), markup=False, highlight=False, emoji=False)
+                        changes = _skill_changes(previous, catalog)
+                        if changes:
+                            print_chat("与上次快照相比：" + changes, markup=False, highlight=False, emoji=False)
                         else:
                             print_chat("与上次快照一致。", markup=False, highlight=False, emoji=False)
                     print_chat("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
