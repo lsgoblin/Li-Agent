@@ -714,6 +714,20 @@ class CompactSummaryBudgetError(ValueError):
     """手动压缩的摘要请求超出输入预算。"""
 
 
+async def _summary_tools(config, workspace, store, session_id, extension_runtime, delegation):
+    tools = build_default_registry(
+        workspace, bash_path=_shell_path(config),
+        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
+    )
+    if delegation and not await _disk(store.delegated_from, session_id):
+        tools.register(replace(DELEGATE_TASK))
+    if extension_runtime is None:
+        load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
+    else:
+        extension_runtime.add_tools(tools)
+    return tools
+
+
 async def compact_session(
     session_id: str, config: Config, *, focus: str = "", store: SessionStore | None = None,
     extension_runtime: WorkspaceExtensions | None = None, delegation: bool = False,
@@ -734,16 +748,9 @@ async def compact_session(
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
-        tools = build_default_registry(
-            workspace, bash_path=_shell_path(config),
-            bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
+        tools = await _summary_tools(
+            config, workspace, store, session_id, extension_runtime, delegation,
         )
-        if delegation and not await _disk(store.delegated_from, session_id):
-            tools.register(replace(DELEGATE_TASK))
-        if extension_runtime is None:
-            load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
-        else:
-            extension_runtime.add_tools(tools)
         context = SummaryContext(
             _context_policy(config),
             partial(measured_stream, _configured_stream(config), store=store, session_id=session_id,
@@ -810,14 +817,9 @@ async def summarize_branch(
                 item.update(text=result.text, error=result.error)
                 if result.text:
                     workspace = await _disk(store.workspace, session_id)
-                    tools = build_default_registry(workspace, bash_path=_shell_path(config),
-                        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
-                    if delegation and not await _disk(store.delegated_from, session_id):
-                        tools.register(replace(DELEGATE_TASK))
-                    if extension_runtime is None:
-                        load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
-                    else:
-                        extension_runtime.add_tools(tools)
+                    tools = await _summary_tools(
+                        config, workspace, store, session_id, extension_runtime, delegation,
+                    )
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
                     context.branch_summaries = (
