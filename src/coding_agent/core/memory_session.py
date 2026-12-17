@@ -34,17 +34,17 @@ class MemorySessionStore(SessionStore):
         self._publish(session_id, data)
         return session_id
 
-    def _records(self, session_id, valid_end=0):
+    def _read_records(self, session_id):
         self._path(session_id)
         with self._guard:
             if session_id not in self._logs:
                 raise FileNotFoundError(f"临时会话不存在：{session_id}")
-            return deepcopy(self._logs[session_id])
+            records = deepcopy(self._logs[session_id])
+        data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        return self._parse(session_id, data), records
 
     def _read(self, session_id):
-        records = self._records(session_id)
-        data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
-        return self._parse(session_id, data)
+        return self._read_records(session_id)[0]
 
     def _append_record(self, session_id, valid_end, record):
         with self._guard:

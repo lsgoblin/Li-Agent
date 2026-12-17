@@ -30,6 +30,10 @@ from .images import validate_image_records
 from .skill_message import display_text, display_user_message
 
 
+def _jsonl(records) -> bytes:
+    return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+
+
 class UncertainSessionError(RuntimeError):
     """工具可能已执行但尚未保存结果，禁止自动重放。"""
 
@@ -289,10 +293,12 @@ class SessionStore:
     def _parse(self, session_id: str, data: bytes) -> tuple[AgentState, int, dict[str, Any], dict[str, Any] | None]:
         return self._replay(session_id, BytesIO(data))
 
-    def _replay(self, session_id, lines):
+    def _replay(self, session_id, lines, records=None):
         line = next(lines, b"")
         if not line.endswith(b"\n") or not isinstance(header := json.loads(line.decode("utf-8")), dict):
             raise ValueError("会话缺少完整头记录。")
+        if records is not None:
+            records.append(header.copy())
         valid_end = len(line)
         # 以下字段仅由日志回放派生，不能信任导入头记录中的同名值。
         for key in ("draft_prompt", "navigation_pending", "branch_summary_source",
@@ -318,10 +324,9 @@ class SessionStore:
         state = AgentState(
             messages=[self._logged_user_message(header["task"], header)], session_id=session_id,
         )
-        pending = None
-        return self._apply_records(session_id, (state, valid_end, header, pending), lines)
+        return self._apply_records(session_id, (state, valid_end, header, None), lines, records)
 
-    def _apply_records(self, session_id, head, lines):
+    def _apply_records(self, session_id, head, lines, records=None):
         state, valid_end, header, pending = head
         task = header["task"]
         for line in lines:
@@ -331,9 +336,12 @@ class SessionStore:
             valid_end += len(line)
             if not isinstance(record, dict):
                 raise ValueError("无效的会话记录。")
-            if set(record) == {"name"}:
+            if records is not None:
+                records.append(record)
+            keys = record.keys()
+            if keys == {"name"}:
                 header["name"] = self._validate_name(record["name"])
-            elif set(record) == {"approval_choice"}:
+            elif keys == {"approval_choice"}:
                 item = record["approval_choice"]
                 if (not isinstance(item, dict) or set(item) not in ({"token", "shell", "choice", "binding_session", "workspace"},
                         {"token", "shell", "choice", "binding_session", "workspace", "execution_binding"})
@@ -352,7 +360,7 @@ class SessionStore:
                 elif item["choice"] == "reject":
                     state.messages.append({"role": "user", "content": f"用户拒绝执行 bash 请求 {request['call']['id']}。不要执行该命令，请采用其他方案。"})
                     state.stop_reason = ""
-            elif set(record) == {"approval_result"}:
+            elif keys == {"approval_result"}:
                 item = record["approval_result"]
                 if (not isinstance(item, dict) or set(item) != {"token", "content"}
                     or pending is None or pending.get("approval_token") != item["token"]
@@ -362,9 +370,9 @@ class SessionStore:
                 header["approved_nodes"].append(len(state.messages))
                 state.stop_reason = ""
                 pending = None
-            elif set(record) == {"execution_metrics"}:
+            elif keys == {"execution_metrics"}:
                 header["execution_metrics"].append(self._check_execution(record["execution_metrics"]))
-            elif set(record) == {"request_metrics"}:
+            elif keys == {"request_metrics"}:
                 item = self._check_metrics(record["request_metrics"])
                 header["request_metrics"].append(item)
                 timeline = header["timeline"]
@@ -375,13 +383,13 @@ class SessionStore:
                     timeline.append({"after_step": state.step, **item})
                 if item["purpose"] == "main" and "request_info" in header:
                     header["request_info_usage"] = item["usage"]
-            elif set(record) == {"model_selection"}:
+            elif keys == {"model_selection"}:
                 model = record["model_selection"]
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
                     or pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}):
                     raise ValueError("当前状态不允许模型切换或模型名称无效。")
                 header["selected_model"] = model
-            elif set(record) == {"request_info"}:
+            elif keys == {"request_info"}:
                 item = self._check_request_info(record["request_info"])
                 if (pending is not None or state.finished or state.stop_reason or "draft_prompt" in header
                     or header.get("navigation_pending") or item["step"] != state.step + 1):
@@ -391,7 +399,7 @@ class SessionStore:
                                            "context_trace": item.get("context_trace")})
                 header["request_info"] = item
                 header["request_info_usage"] = None
-            elif set(record) == {"pending"}:
+            elif keys == {"pending"}:
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止执行工具。")
                 if header["version"] != 2:
@@ -399,7 +407,7 @@ class SessionStore:
                 if pending is not None or state.finished:
                     raise ValueError("工具执行前记录顺序无效。")
                 pending = self._pending(record["pending"], state)
-            elif set(record) in ({"state"}, {"state", "base"}):
+            elif keys in ({"state"}, {"state", "base"}):
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
                 data = record["state"]
@@ -408,6 +416,9 @@ class SessionStore:
                         raise ValueError("旧版会话不支持增量快照。")
                     data = self._expand_checkpoint(state, record)
                 next_state = self._state(data, task, session_id)
+                if records is not None and "base" not in record:
+                    # 审批会追加消息，不能改写旧版完整快照里的原始列表。
+                    next_state.messages = next_state.messages.copy()
                 added = next_state.messages[len(state.messages):]
                 if header.get("navigation_pending") and (len(added) != 1 or added[0].get("role") != "user"):
                     raise ValueError("历史节点等待新的继续要求，禁止自动执行。")
@@ -416,7 +427,7 @@ class SessionStore:
                     self._completes(state, next_state, pending)
                 state, pending = next_state, None
                 header.pop("navigation_pending", None)
-            elif set(record) == {"navigation"}:
+            elif keys == {"navigation"}:
                 if (record["navigation"] is not True or pending is not None
                     or state.finished or state.stop_reason not in ("", "steered")
                     or state.messages[-1]["role"] not in ("assistant", "tool")
@@ -424,7 +435,7 @@ class SessionStore:
                     raise ValueError("历史导航只能暂停在完整、安全的消息边界。")
                 state.stop_reason = "steered"
                 header["navigation_pending"] = True
-            elif set(record) == {"fork_draft"}:
+            elif keys == {"fork_draft"}:
                 if (
                     record["fork_draft"] is not True or header["version"] != 2
                     or "draft_prompt" in header or pending is not None
@@ -433,7 +444,7 @@ class SessionStore:
                 ):
                     raise ValueError("分支待编辑记录必须位于未执行的用户消息之后。")
                 header["draft_prompt"] = display_user_message(state.messages[-1])
-            elif set(record) in ({"fork_prompt"}, {"fork_prompt", "workspace_files"}):
+            elif keys in ({"fork_prompt"}, {"fork_prompt", "workspace_files"}):
                 prompt = record["fork_prompt"]
                 if "draft_prompt" not in header or not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("分支提交记录无效。")
@@ -448,7 +459,7 @@ class SessionStore:
                     header.pop("workspace_files", None)
                 header.pop("draft_prompt")
                 self._state(asdict(state), task, session_id)
-            elif set(record) == {"branch_summary_source"}:
+            elif keys == {"branch_summary_source"}:
                 plan = record["branch_summary_source"]
                 if pending is not None or not (state.finished or "draft_prompt" in header or header.get("navigation_pending")):
                     raise ValueError("当前状态不能设置分支摘要来源。")
@@ -457,7 +468,7 @@ class SessionStore:
                                                 "tokens_in": 0, "tokens_out": 0, "usage_known": False})
                 header["branch_summary_source"] = plan
                 header.pop("branch_summary_result", None)
-            elif set(record) in ({"branch_summary"}, {"branch_switch_summary"}):
+            elif keys in ({"branch_summary"}, {"branch_switch_summary"}):
                 switching = "branch_switch_summary" in record
                 item = self._check_branch_summary(record["branch_switch_summary" if switching else "branch_summary"])
                 if pending is not None or not (state.finished or "draft_prompt" in header or header.get("navigation_pending")):
@@ -524,7 +535,7 @@ class SessionStore:
             if not isinstance(initial_model, str) or not initial_model or any(c.isspace() for c in initial_model):
                 raise ValueError("模型名称无效。")
             records.append({"model_selection": initial_model})
-        return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        return _jsonl(records)
 
     def append_step(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._write_head(session_id)
@@ -549,8 +560,11 @@ class SessionStore:
         changes.update(messages=added, recent_actions=checked.recent_actions[action_base:])
         self._append_record(session_id, valid_end, {"base": [len(old.messages), action_base], "state": changes})
 
-    def _records(self, session_id: str, valid_end: int) -> list[dict[str, Any]]:
-        return [json.loads(line) for line in self._path(session_id).read_bytes()[:valid_end].splitlines()]
+    def _read_records(self, session_id):
+        records = []
+        with self._path(session_id).open("rb") as file:
+            head = self._replay(session_id, file, records)
+        return head, records
 
     def _publish(self, session_id: str, content: bytes) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -603,8 +617,8 @@ class SessionStore:
 
     def history(self, session_id: str) -> list[dict[str, Any]]:
         with self.claim(session_id):
-            state, valid_end, _, _ = self._read(session_id)
-            return self._completed_turns(self._records(session_id, valid_end), state.messages)
+            (state, _, _, _), records = self._read_records(session_id)
+            return self._completed_turns(records, state.messages)
 
     @staticmethod
     def _user_points(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -630,8 +644,8 @@ class SessionStore:
     def user_history(self, session_id: str) -> list[dict[str, Any]]:
         """消息编号是完整历史中的位置，工具结果也占位置。"""
         with self.claim(session_id):
-            _, valid_end, _, _ = self._read(session_id)
-            return self._user_points(self._records(session_id, valid_end))
+            _, records = self._read_records(session_id)
+            return self._user_points(records)
 
     @staticmethod
     def _message_nodes(records: list[dict[str, Any]], messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -668,8 +682,8 @@ class SessionStore:
 
     def message_nodes(self, session_id: str) -> list[dict[str, Any]]:
         with self.claim(session_id):
-            state, valid_end, _, _ = self._read(session_id)
-            return self._message_nodes(self._records(session_id, valid_end), state.messages)
+            (state, _, _, _), records = self._read_records(session_id)
+            return self._message_nodes(records, state.messages)
 
     def navigation_pending(self, session_id: str) -> bool:
         return bool(self._read(session_id)[2].get("navigation_pending"))
@@ -779,12 +793,10 @@ class SessionStore:
 
     def save_branch_summary(self, session_id: str, item: dict[str, Any], *, switching: bool = False) -> None:
         """调用方持有目标锁；先回放校验，再追加完整结果。"""
-        _, valid_end, _, _ = self._read(session_id)
+        head = self._read(session_id)
         record = {"branch_switch_summary" if switching else "branch_summary": item}
-        records = self._records(session_id, valid_end) + [record]
-        content = "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8")
-        self._parse(session_id, content)
-        self._append_record(session_id, valid_end, record)
+        self._apply_records(session_id, head, (_jsonl([record]),))
+        self._append_record(session_id, head[1], record)
 
     def fork(self, session_id: str, *, turn: int | None = None, message: int | None = None,
              summary: bool = False, node: int | None = None) -> str:
@@ -798,7 +810,7 @@ class SessionStore:
         if node is not None and (type(node) is not int or node < 1 or message is not None or turn is not None):
             raise ValueError("node 必须是正整数，且不能与 message 或 turn 同用。")
         with self.claim(session_id):
-            state, valid_end, header, pending = self._read(session_id)
+            (state, _, header, pending), records = self._read_records(session_id)
             if pending is not None:
                 raise UncertainSessionError("工具状态未确认，禁止分叉；请先人工核对。")
             if not state.finished:
@@ -808,7 +820,6 @@ class SessionStore:
                 raise ValueError("会话缺少有效工作区绑定。")
 
             new_id = uuid4().hex
-            records = self._records(session_id, valid_end)
             records[0].pop("parent_node", None)
             selected_node = None
             if node is not None:
@@ -818,22 +829,18 @@ class SessionStore:
                 if selected_node["mode"] == "edit":
                     message = node
             if message is not None:
-                point = next((p for p in self._user_points(records) if p["message"] == message), None)
+                point = selected_node or next((p for p in self._user_points(records) if p["message"] == message), None)
                 if point is None:
                     raise ValueError("找不到该用户消息，请先查看 history --messages。")
                 records = records[:point["record_index"] + 1]
                 records.append({"fork_draft": True})
-                if "name" in header:
-                    records.append({"name": header["name"]})
                 records[0].pop("parent_turn", None)
                 records[0].update(parent_message=message)
             elif selected_node is not None:
                 records = records[:selected_node["record_index"] + 1]
-                prefix, _, selected_header, _ = self._parse(session_id, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records).encode("utf-8"))
+                prefix, _, selected_header, _ = self._parse(session_id, _jsonl(records))
                 if not prefix.finished and not selected_header.get("navigation_pending"):
                     records.append({"navigation": True})
-                if "name" in header:
-                    records.append({"name": header["name"]})
                 records[0].pop("parent_message", None)
                 records[0].pop("parent_turn", None)
             else:
@@ -844,15 +851,13 @@ class SessionStore:
                     raise ValueError(f"找不到已完成的第 {turn} 轮，请先查看 history。")
                 if turn is not None:
                     records = records[:selected["record_index"] + 1]
-                    if "name" in header:
-                        records.append({"name": header["name"]})
                 records[0].update(parent_turn=selected["turn"])
+            if (node is not None or message is not None or turn is not None) and "name" in header:
+                records.append({"name": header["name"]})
             if node is not None:
                 records[0]["parent_node"] = node
-            prefix = self._parse(session_id, "".join(
-                json.dumps(r, ensure_ascii=False) + "\n" for r in records
-            ).encode("utf-8"))[0]
             if summary:
+                prefix = self._parse(session_id, _jsonl(records))[0]
                 end = len(state.messages)
                 start = len(prefix.messages) - (1 if message is not None else 0)
                 records.append({"branch_summary_source": {
@@ -866,7 +871,7 @@ class SessionStore:
             for record in records[1:]:
                 if "state" in record and "base" not in record:
                     record["state"]["session_id"] = new_id
-            data = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+            data = _jsonl(records)
             self._parse(new_id, data)
             self._publish(new_id, data)
             return new_id
@@ -885,12 +890,11 @@ class SessionStore:
             raise ValueError("请选择会话存储目录之外的导出位置。")
         with self.claim(session_id):
             if suffix == ".jsonl":
-                _, valid_end, _, _ = self._read(session_id)
-                records = redact(self._records(session_id, valid_end), secrets)
-                content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records)
+                _, records = self._read_records(session_id)
+                content = _jsonl(redact(records, secrets))
             else:
-                content = self.render_export_html(session_id, secrets=secrets)
-            with staged_write(target, content.encode("utf-8")) as temporary:
+                content = self.render_export_html(session_id, secrets=secrets).encode("utf-8")
+            with staged_write(target, content) as temporary:
                 os.link(temporary, target)
         return target
 
@@ -927,7 +931,7 @@ class SessionStore:
         for record in records[1:]:
             if "state" in record and "base" not in record:
                 record["state"]["session_id"] = new_id
-        content = "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
+        content = _jsonl(records)
         try:
             self._parse(new_id, content)
         except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
@@ -956,9 +960,7 @@ class SessionStore:
         self._append_record(session_id, valid_end, {"pending": data})
 
     def _append_record(self, session_id: str, valid_end: int, record: dict[str, Any]) -> None:
-        data = (
-            json.dumps(record, ensure_ascii=False) + "\n"
-        ).encode("utf-8")
+        data = _jsonl([record])
         # 缓存仅在持锁追加时使用；出错后下一次操作以磁盘记录为准。
         path = self._path(session_id)
         cached = self._write_heads.get(session_id)
