@@ -48,6 +48,7 @@
 | 自定义常用提示模板 | [提示模板契约](spec/prompt-templates.md)、[验收记录](history/log-20261201-prompt-templates.md) |
 | 安装或移除静态资源扩展包 | [扩展包契约](spec/packages.md)、[验收记录](history/log-20261202-extension-packages.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
+| 查插件化目标与实施步骤 | [插件化架构与实施清单](design/plugin-harness.md) |
 | 查设计选择及理由 | [决策记录](design/decisions.md) |
 | 查最终测评计划 | [最终测评计划](design/evaluation-plan.md) |
 | 查历史公开任务成绩和产品问题（已归档） | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
@@ -141,6 +142,7 @@ docs/
 │   └── retry.md            模型请求重试
 ├── design/               # 活文档：结构与取舍
 │   ├── architecture.md     当前模块、依赖、入口
+│   ├── plugin-harness.md   插件化目标设计及分阶段验收
 │   ├── decisions.md        决策记录（只追加，可带决策日期）
 │   ├── evaluation-plan.md  最终测评方案（功能完成后执行）
 │   └── runtime-events.md   迁移存根，内容见 spec/

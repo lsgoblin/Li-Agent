@@ -89,6 +89,7 @@ uv run li-agent chat --workspace D:/work/demo
 | [实现契约](docs/spec/runtime-events.md) | 事件协议、工具、审批、Skills、上下文、重试 |
 | [Python SDK](docs/spec/sdk.md) | 从 Python 创建、恢复和控制会话 |
 | [架构说明](docs/design/architecture.md) | 模块、依赖、数据流 |
+| [插件化目标架构](docs/design/plugin-harness.md) | 目录、功能清单、迁移与验收方案 |
 | [决策记录](docs/design/decisions.md) | 关键取舍与理由 |
 | [评测说明](evals/tasks/README.md) | 任务集、运行方式与统计口径 |
 
@@ -103,7 +104,7 @@ coding_agent -> agent_core -> agent_ai
 
 ## 状态与限制
 
-项目处于活跃开发，核心链路已通过真实模型验收。尚未覆盖：多提供商逐一验收、图片输入、完整用户/项目配置系统、可执行扩展加载。JSON 事件与 stdin/stdout、回环 TCP RPC 见[运行事件协议](docs/spec/runtime-events.md)。路径与命令检查**不构成文件系统沙箱**。完整列表见[功能清单的已知限制](docs/product/features.md#15-已知限制)。
+项目处于活跃开发，核心链路已通过真实模型验收。受信项目扩展与本地 wheel 的加载条件见[扩展契约](docs/spec/context.md#可执行项目扩展)。JSON 事件与 stdin/stdout、回环 TCP RPC 见[运行事件协议](docs/spec/runtime-events.md)。路径与命令检查**不构成文件系统沙箱**。完整列表见[功能清单的已知限制](docs/product/features.md#15-已知限制)。
 
 ## 评测
 
