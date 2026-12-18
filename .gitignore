@@ -9,6 +9,7 @@ venv/
 *.log
 dist/
 build/
+/output/
 *.egg-info/
 evals/results/
 evals/fixtures/*/.git
