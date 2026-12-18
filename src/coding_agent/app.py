@@ -6,7 +6,7 @@ from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
 from inspect import isawaitable
@@ -23,13 +23,14 @@ from agent_core.tools import ToolResult
 
 from .config import Config
 from .core.safety import project_only
+from .plugin_runtime.permissions import check_tool
 from .core.convergence import Convergence
 from .core.approval import StaleApprovalError
 from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
                            shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown)
 from .core.export import redact
 from .core.disk import run_disk as _disk
-from .core.extensions import WorkspaceExtensions, format_extension_diagnostic
+from .core.extensions import WorkspaceExtensions, can_borrow_extensions, format_extension_diagnostic
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
 from .harness.runtime import AgentRuntime, DELEGATE_TASK
@@ -115,11 +116,13 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
     )
     context.restore(initial)
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
-    if choose_child_approval is not None and not capabilities.scoped:
+    if choose_child_approval is not None and DELEGATE_TASK.name in tools.names():
         tools.get(DELEGATE_TASK.name).execute = partial(
             _delegate_task, config=config, store=store, parent=initial.session_id,
             skill_catalog=skill_catalog, extensions=extensions, choose_approval=choose_child_approval,
         )
+        delegate = tools.get(DELEGATE_TASK.name)
+        delegate.execute = capabilities.scope.bind(delegate.execute, delegate.name)
     rule_files = ()
     recovered_results: dict[int, dict] = {}
     prompt_sections = ()
@@ -149,8 +152,9 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
                 [recovered_results.get(i, message) for i, message in enumerate(messages)], schemas,
             )
         # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
-        view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas,
-                                          policy=context.main_policy)
+        if not extensions.active or await _disk(can_borrow_extensions, extensions, config):
+            view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas,
+                                              policy=context.main_policy)
         input_estimate, estimate_source = context.main_policy.estimate_with_source(view, schemas)
         if input_estimate > config.input_token_budget:
             raise OverflowError("扩展变换后的发送视图超出输入预算。")
@@ -201,7 +205,8 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
                 "start_step": initial.step, "end_step": event.step,
                 "stop_reason": event.data["stop_reason"],
             })
-        await extensions.emit(event)
+        if not extensions.active or await _disk(can_borrow_extensions, extensions, config):
+            await extensions.emit(event)
         if on_event is not None:
             result = on_event(event)
             if isawaitable(result):
@@ -310,9 +315,20 @@ async def decide_approval(
     if choice != "cancel" and isinstance(config, ApprovalConfig):
         raise ValueError("继续执行需要完整运行配置。")
     store = store or SessionStore(config.session_dir)
-    with store.claim(session_id):
+    async with AsyncExitStack() as scope:
+        scope.enter_context(store.claim(session_id))
         shell = str(await _disk(resolve_bash, _shell_path(config)))
-        _, context, binding = await _approval_plan(store, session_id, shell, config)
+        pending, context, binding = await _approval_plan(store, session_id, shell, config)
+        if choice == "approve":
+            checked = await _disk(store.approval, session_id, shell, execution_binding=binding)
+            if token != checked["token"]:
+                raise StaleApprovalError("审批标识已变化，请重新查看请求。")
+            bound = await _disk(bind_workspace, config, pending["workspace"])
+            runtime = await AgentBuilder.build(bound, extension_runtime)
+            caps = await scope.enter_async_context(runtime.turn([]))
+            if "bash" not in caps.registry.names() or not await check_tool(bound, caps.extensions, "bash"):
+                raise ValueError("当前工具权限禁止执行审批命令")
+            extension_runtime = caps.extensions
         request = await _disk(store.choose_approval, session_id, token, shell, choice, execution_binding=binding)
         if choice == "cancel":
             return await _disk(store.load, session_id)
@@ -344,10 +360,15 @@ async def decide_approval(
             await notify("tool_start", **common)
             result, saved = None, False
             try:
-                result = await execute_bash(**request["execution_arguments"], workspace_root=request["workspace"], shell_path=shell,
-                    fallback_encoding=config.bash_fallback_encoding, on_update=update,
-                    approved_command=(context["command"], context["cwd"]),
-                    options=config.bash_options, _context=context, project_only=project_only(state.messages))
+                bound.check_workspace_binding()
+                if extension_runtime.active and not can_borrow_extensions(extension_runtime, bound):
+                    result = ToolResult(False, "审批期间扩展授权已失效，未执行命令")
+                else:
+                    result = await execute_bash(
+                        **request["execution_arguments"], workspace_root=request["workspace"], shell_path=shell,
+                        fallback_encoding=config.bash_fallback_encoding, on_update=update,
+                        approved_command=(context["command"], context["cwd"]),
+                        options=config.bash_options, _context=context, project_only=project_only(state.messages))
                 await _disk(store.finish_approval, session_id, token, result.to_message())
                 saved = True
             finally:

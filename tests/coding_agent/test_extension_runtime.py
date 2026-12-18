@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from prompt_toolkit import PromptSession
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.document import Document
@@ -26,7 +27,8 @@ from coding_agent.cli import main as cli
 from coding_agent.config import Config
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.extensions import (
-    ExtensionCommandContext, ExtensionRuntime, load_project_extensions,
+    ExtensionCommandContext, ExtensionRuntime, WorkspaceExtensions, load_project_extensions,
+    refresh_chat_extension,
 )
 from coding_agent.core.session import SessionStore
 from coding_agent.core.skill_settings import remember_project_trust
@@ -196,12 +198,13 @@ def test_activation_failure_rolls_back_tools(monkeypatch, tmp_path):
     assert any("扩展激活失败：RuntimeError" in item.message for item in diagnostics)
 
 
-def test_failing_hook_is_isolated_and_redacted():
+@pytest.mark.parametrize("failure", [RuntimeError, SystemExit])
+def test_failing_hook_is_isolated_and_redacted(failure):
     log = []
     extension_runtime = ExtensionRuntime()
 
     def bad(event):
-        raise RuntimeError("secret-token")
+        raise failure("secret-token")
 
     extension_runtime.on_event("run_start", bad)
     extension_runtime.on_event("run_start", lambda event: log.append(event.kind))
@@ -211,7 +214,7 @@ def test_failing_hook_is_isolated_and_redacted():
 
     assert log == ["run_start", "run_start"]
     assert len(extension_runtime.hooks["run_start"]) == 1
-    assert any("扩展事件回调失败：RuntimeError" in item.message
+    assert any(f"扩展事件回调失败：{failure.__name__}" in item.message
                for item in extension_runtime.diagnostics)
     assert all("secret-token" not in item.message for item in extension_runtime.diagnostics)
 
@@ -304,11 +307,12 @@ def test_chat_dispatches_and_completes_extension_command(monkeypatch, tmp_path, 
     workspace = tmp_path / "project"
     workspace.mkdir()
     log = tmp_path / "extension.log"
-    write_extension(workspace, log)
+    write_extension(workspace, log, (SOURCE % str(log)).replace(
+        'return "async:" + context.args', 'raise SystemExit("secret-token")'))
 
     class Script:
         def __init__(self):
-            self.messages = iter(["/hello 世界", "/exit"])
+            self.messages = iter(["/async", "/hello 世界", "/exit"])
 
         async def prompt_async(self, **kwargs):
             return next(self.messages)
@@ -321,7 +325,8 @@ def test_chat_dispatches_and_completes_extension_command(monkeypatch, tmp_path, 
     )
     asyncio.run(chat_cli.chat(config))
 
-    assert "cmd:世界" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "SystemExit" in output and "secret-token" not in output and "cmd:世界" in output
     assert "command:世界" in log.read_text(encoding="utf-8")
 
     _, extension_runtime, _ = load(workspace)
@@ -755,3 +760,94 @@ def test_app_observer_does_not_see_hook_mutation(monkeypatch, tmp_path):
 
     assert any(event.kind == "run_start" for event in events)
     assert all("injected" not in event.data for event in events)
+
+
+@pytest.mark.parametrize("phase", ["import", "register", "activate"])
+def test_cancel_discards_candidate_module_and_contributions(tmp_path, phase):
+    log = tmp_path / "log"
+    cancel = "raise __import__('asyncio').CancelledError()"
+    source = SOURCE % str(log)
+    if phase == "import":
+        source += "\n" + cancel
+    elif phase == "register":
+        source += "    " + cancel
+    else:
+        source += "    registry.on_activate(lambda: abort())\n\ndef abort():\n    " + cancel
+    entry = write_extension(tmp_path, log, source)
+    instance = ExtensionRuntime()
+    registry = build_default_registry(str(tmp_path))
+    with pytest.raises(asyncio.CancelledError):
+        load_project_extensions(registry, config_for(tmp_path, trust_project_extensions=True), runtime=instance)
+    assert not instance.active and not instance.commands and not instance.hooks and not instance.transforms
+    assert not instance.tools.names() and not instance.activate_hooks and not instance.cleanup_hooks
+    assert "extension_echo" not in registry.names()
+    assert not any(getattr(module, "__file__", None) == str(entry) for module in list(sys.modules.values()))
+    if phase == "activate":
+        assert log.read_text().splitlines() == ["activate", "cleanup"]
+
+
+def test_cleanup_continues_after_cancel_and_reentry():
+    order = []
+    group = WorkspaceExtensions()
+    package = ExtensionRuntime()
+    group.packages[Path("."), "demo"] = package
+
+    def interrupt():
+        order.append("interrupt")
+        package.cleanup()
+        raise asyncio.CancelledError()
+
+    group.local.on_cleanup(lambda: order.append("local"))
+    package.on_cleanup(lambda: order.append("package"))
+    package.on_cleanup(interrupt)
+    group.local.activate()
+    package.activate()
+    diagnostics = group.cleanup()
+    assert group.cleanup() == ()
+    assert order == ["interrupt", "package", "local"]
+    assert len(diagnostics) == 1 and "CancelledError" in diagnostics[0].message
+
+
+@pytest.mark.parametrize("change", ["revoke", "root"])
+def test_failed_activation_rechecks_authority_before_fallback(tmp_path, monkeypatch, change):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    root = tmp_path / "workspace"
+    log = tmp_path / "log"
+    entry = write_extension(root, log)
+    remember_project_trust(root, True, extensions=True)
+    config = config_for(root)
+    group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=root, reserved_commands=(), reload=True)
+    action = ("from coding_agent.core.skill_settings import remember_project_trust\n"
+              f"    remember_project_trust(Path({str(root)!r}), False, extensions=True)"
+              if change == "revoke" else f"Path({str(tmp_path / '.git')!r}).mkdir()")
+    entry.write_text((SOURCE % str(log)).replace('note("activate")', f'{action}\n    raise RuntimeError()'))
+    group, diagnostics = refresh_chat_extension(group, config, root=root, reserved_commands=(), reload=True)
+    assert not group.active and not group.commands
+    assert all("保留上一份" not in item.message for item in diagnostics)
+    assert log.read_text().splitlines() == ["activate", "cleanup", "cleanup"]
+
+
+def test_shutdown_follows_activation_order_after_local_replacement():
+    order = []
+    package = ExtensionRuntime()
+    package.on_cleanup(lambda: order.append("package"))
+    package.activate()
+    local = ExtensionRuntime()
+    local.on_cleanup(lambda: order.append("local"))
+    local.activate()
+    group = WorkspaceExtensions(local, {(Path("."), "demo"): package})
+    group.cleanup()
+    group.cleanup()
+    assert order == ["local", "package"]
+
+
+def test_reload_after_shutdown_does_not_reuse_cleared_instance(tmp_path):
+    log = tmp_path / "log"
+    write_extension(tmp_path, log)
+    config = config_for(tmp_path, trust_project_extensions=True)
+    group = WorkspaceExtensions()
+    for _ in range(2):
+        group, _ = refresh_chat_extension(group, config, root=tmp_path, reserved_commands=(), reload=True)
+        assert group.active
+        group.cleanup()
+    assert log.read_text().splitlines() == ["activate", "cleanup"] * 2

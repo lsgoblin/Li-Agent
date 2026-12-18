@@ -15,6 +15,8 @@ class AgentBuilder:
         *, catalog: SkillCatalog | None = None,
     ) -> AgentRuntime:
         config = await run_disk(bind_workspace, config, config.workspace)
-        if catalog is None:
-            catalog = await run_disk(discover_skills, config)
+        # 借入快照不能扩大当前工作区的技能来源、读取授权或命令权限。
+        current = await run_disk(discover_skills, config)
+        if catalog != current:
+            catalog = current
         return AgentRuntime(config, catalog, extensions)

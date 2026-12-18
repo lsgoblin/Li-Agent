@@ -551,3 +551,91 @@ def test_project_scope_cli_uses_workspace_root(environment, tmp_path):
                                  "--workspace", str(workspace)])
     assert listed.exit_code == 0
     assert "demo-pkg 1.0.0 project" in listed.output
+
+
+def test_package_activation_cancel_does_not_publish_earlier_tools(environment, tmp_path):
+    from agent_core.tools import ToolRegistry
+    from coding_agent.core.extensions import load_workspace_extensions
+    from coding_agent.core.packages import enable
+
+    _, workspace, config = environment
+    remember_project_trust(workspace, True, extensions=True)
+    log = tmp_path / "log"
+    install(executable_wheel(tmp_path / "first", log, "1.0"), executable=True)
+    enable("demo-app")
+    source = f"""
+import asyncio
+from pathlib import Path
+
+def cancel():
+    raise asyncio.CancelledError()
+
+def register(registry):
+    registry.on_activate(cancel)
+    registry.on_cleanup(lambda: Path({str(log)!r}).open("a").write("cancel\\n"))
+"""
+    install(make_wheel(tmp_path / "last", name="last", extra={"extensions/extension.py": source}), executable=True)
+    enable("last")
+    registry = ToolRegistry()
+    with pytest.raises(asyncio.CancelledError):
+        load_workspace_extensions(registry, config, activate=True)
+    assert log.read_text().splitlines() == ["import 1.0", "activate 1.0", "cancel", "cleanup 1.0"]
+    assert registry.names() == []
+
+
+@pytest.mark.parametrize("single", [False, True])
+async def test_removed_package_cannot_be_borrowed_or_retained(environment, tmp_path, single):
+    from coding_agent.harness.builder import AgentBuilder
+    from coding_agent.core.extensions import WorkspaceExtensions, can_borrow_extensions, refresh_chat_extension
+    from coding_agent.core.packages import enable
+
+    _, root, config = environment
+    remember_project_trust(root, True, extensions=True)
+    log = tmp_path / "log"
+    install(executable_wheel(tmp_path / "first", log, "1.0"), executable=True)
+    enable("demo-app")
+    group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=root, reserved_commands=(), reload=True)
+    borrowed = next(iter(group.packages.values())) if single else group
+    assert can_borrow_extensions(borrowed, config)
+    agent = await AgentBuilder.build(config, borrowed)
+    async with agent.turn([]) as caps:
+        execute = caps.registry.get("package_echo").execute
+        assert (await execute()).ok
+        remove("demo-app")
+        assert not (await execute()).ok
+        assert not can_borrow_extensions(borrowed, config)
+        async with agent.turn([]) as after:
+            assert "package_echo" not in after.registry.names() and not after.extensions.commands
+    assert group.active and "cleanup" not in log.read_text()
+    group, _ = refresh_chat_extension(group, config, root=root, reserved_commands=(), reload=False)
+    assert not group.commands and not group.active
+    group.cleanup()
+    assert log.read_text().splitlines() == ["import 1.0", "activate 1.0", "cleanup 1.0"]
+
+
+def test_failed_upgrade_cannot_restore_removed_package(environment, tmp_path):
+    from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension
+    from coding_agent.core.packages import enable
+
+    _, root, config = environment
+    remember_project_trust(root, True, extensions=True)
+    log = tmp_path / "log"
+    install(executable_wheel(tmp_path / "first", log, "1.0"), executable=True)
+    enable("demo-app")
+    group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=root, reserved_commands=(), reload=True)
+    source = """
+from coding_agent.core.packages import remove
+
+def activate():
+    remove("demo-app")
+    raise RuntimeError("secret-token")
+
+def register(registry):
+    registry.on_activate(activate)
+"""
+    update("demo-app", make_wheel(tmp_path / "next", name="demo-app", version="2.0",
+                                  extra={"extensions/extension.py": source}), executable=True)
+    group, diagnostics = refresh_chat_extension(group, config, root=root, reserved_commands=(), reload=True)
+    assert not group.active and not group.commands and not group.packages
+    assert any("启用记录已变化" in item.message for item in diagnostics)
+    assert log.read_text().splitlines() == ["import 1.0", "activate 1.0", "cleanup 1.0"]

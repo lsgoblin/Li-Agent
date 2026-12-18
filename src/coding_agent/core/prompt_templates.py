@@ -85,6 +85,11 @@ def _package_templates(root: Path, diagnostics: list[str], source: str) -> dict[
 
 
 def discover_prompt_templates(config: Config) -> tuple[dict[str, Path], list[str]]:
+    from ..builtin.registry import discover_resource
+    return discover_resource(config, "builtin.templates", ({}, []))
+
+
+def _scan_templates(config: Config) -> tuple[dict[str, Path], list[str]]:
     home = Path.home().resolve()
     workspace = Path(config.workspace).resolve()
     diagnostics: list[str] = []

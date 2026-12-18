@@ -110,13 +110,17 @@ async def run(
             on_event = None
             logging.getLogger(__name__).warning("运行事件回调已停用：%s", type(exc).__name__)
 
-    async def checkpoint() -> None:
+    async def checkpoint(*, before_request=False) -> None:
         nonlocal checkpoint_failed
         if on_checkpoint is not None:
             try:
                 result = on_checkpoint(state)
                 if isawaitable(result):
                     await result
+            except asyncio.CancelledError:
+                # 请求前尚无工具副作用，允许 finally 保存取消状态。执行后的检查点不可重试。
+                checkpoint_failed = not before_request
+                raise
             except BaseException:
                 checkpoint_failed = True
                 raise
@@ -219,7 +223,7 @@ async def run(
                 state.stop_reason = "context_overflow"
                 return state
 
-            await checkpoint()
+            await checkpoint(before_request=True)
             state.step += 1
             turn_active = True
             await emit("turn_start", message_index=len(state.messages))

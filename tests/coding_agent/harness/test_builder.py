@@ -18,6 +18,7 @@ from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.harness.runtime import AgentRuntime
 from coding_agent.harness.workspace import bind_workspace
+from coding_agent.sdk import AgentSession
 from tests.coding_agent.test_rpc import make_server
 
 
@@ -39,6 +40,9 @@ def snapshots(monkeypatch):
     @asynccontextmanager
     async def observe(self, *args, **kwargs):
         async with original(self, *args, **kwargs) as caps:
+            if kwargs.get("activate", True) and (Path(caps.config.workspace) / "AGENTS.md").exists():
+                result = await caps.registry.get("read").execute(path="AGENTS.md")
+                assert result.ok and "target-rules" in result.content
             seen.append(caps)
             yield caps
 
@@ -54,7 +58,9 @@ def test_cli_sdk_rpc_default_composition(workspace, snapshots, monkeypatch):
     result = CliRunner().invoke(cli, ["run", "check", "-w", str(workspace), "--no-stream"])
     assert result.exit_code == 1, result.output
     config = Config.from_env(workspace=str(workspace))
-    assert asyncio.run(app.run_task("check", config)).stop_reason == "context_overflow"
+    session = AgentSession(config)
+    assert asyncio.run(session.submit("check")).stop_reason == "context_overflow"
+    assert session.session_id
 
     async def rpc():
         server, _ = make_server(workspace)
@@ -147,7 +153,7 @@ async def test_bound_session_rebuilds_for_resume_compact_and_branch(workspace, s
         assert caps.config.trust_project_extensions is None
         assert caps.extensions is not group
         assert "target-rules" in caps.prompt[0] and "old-rules" not in caps.prompt[0]
-        assert caps.registry.get("read").execute.keywords["workspace_root"] == str(target)
+        assert not (await caps.registry.get("read").execute(path="AGENTS.md")).ok
     assert bind_workspace(config, str(target)).trust_project_resources is None
 
 
@@ -270,3 +276,51 @@ async def test_old_runtime_rejects_changed_project_before_loading_extensions(wor
     rebuilt = await AgentBuilder.build(config)
     async with rebuilt.turn([]) as caps:
         assert "extension_echo" not in caps.registry.names()
+
+
+@pytest.mark.parametrize("single", [False, True])
+async def test_disabled_legacy_refresh_and_borrow(workspace, local_extension, single):
+    from coding_agent.core.extensions import can_borrow_extensions, refresh_chat_extension
+
+    _, log = local_extension
+    config = Config.from_env(workspace=str(workspace), trust_project_extensions=True)
+    group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=workspace, reserved_commands=(), reload=True)
+    old = group.local
+    assert "hello" in old.commands
+    disabled = replace(config, disabled_plugins=("project.legacy",))
+    borrowed = old if single else group
+    assert not can_borrow_extensions(borrowed, disabled)
+    agent = await AgentBuilder.build(disabled, borrowed)
+    async with agent.turn([]) as caps:
+        assert "extension_echo" not in caps.registry.names() and not caps.extensions.commands
+    assert log.read_text().splitlines() == ["activate"]
+    group, _ = refresh_chat_extension(group, disabled, root=workspace, reserved_commands=(), reload=False)
+    assert not group.commands and not old.active and not old.tools.names() and not old.hooks and not old.transforms
+    group.cleanup()
+    assert log.read_text().splitlines() == ["activate", "cleanup"]
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+@pytest.mark.parametrize("borrow", [False, True])
+async def test_expired_turn_denies_saved_write(workspace, cancel, borrow):
+    borrowed = ExtensionRuntime(root=workspace, active=True) if borrow else None
+    agent = await AgentBuilder.build(Config.from_env(workspace=str(workspace)), borrowed)
+
+    async def run():
+        async with agent.turn([]) as caps:
+            saved.append(caps.registry.get("write").execute)
+            assert (await saved[0](path="allowed", content="ok")).ok
+            if cancel:
+                raise asyncio.CancelledError
+
+    saved = []
+    if cancel:
+        with pytest.raises(asyncio.CancelledError):
+            await run()
+    else:
+        await run()
+    assert not (await saved[0](path="expired", content="no")).ok
+    assert not (workspace / "expired").exists()
+    if borrow:
+        assert borrowed.active
+        borrowed.cleanup()

@@ -316,6 +316,13 @@ class Config:
     trust_project_skills: bool | None = None
     trust_project_resources: bool | None = None
     trust_project_extensions: bool | None = None
+    preset_plugins: tuple[str, ...] | None = field(default=None, kw_only=True)
+    enabled_plugins: tuple[str, ...] | None = field(default=None, kw_only=True)
+    disabled_plugins: tuple[str, ...] = field(default=(), kw_only=True)
+    read_only: bool = field(default=False, kw_only=True)
+    allowed_tools: tuple[str, ...] | None = field(default=None, kw_only=True)
+    plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
+    plugin_grants: dict[str, tuple[str, ...]] = field(default_factory=dict, kw_only=True, repr=False)
     image_models: tuple[str, ...] = ()
     model_profiles: dict[str, ModelProfile] = field(default_factory=dict, repr=False)
     # from_env 记录项目覆盖前的用户值和宿主覆盖项，供 SDK 切换会话工作区。
@@ -341,7 +348,7 @@ class Config:
             return replace(self, workspace=str(path))
         if root != self._bound_root:
             # 保留宿主显式禁止，只撤掉上一个项目的许可。
-            self = replace(self, **{
+            self = replace(self, plugin_grants={}, plugin_config={}, **{
                 name: None for name in ("trust_project_extensions", "trust_project_resources", "trust_project_skills")
                 if getattr(self, name) is True
             })
@@ -369,6 +376,11 @@ class Config:
                        **{key: value for key, (value, _) in values.items()})
 
     def __post_init__(self) -> None:
+        if type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
+            raise ValueError("无效的只读或插件授权配置")
+        for names in (self.preset_plugins, self.enabled_plugins, self.disabled_plugins, self.allowed_tools, *self.plugin_grants.values()):
+            if names is not None and (not isinstance(names, tuple) or not all(isinstance(n, str) for n in names)):
+                raise ValueError("工具和权限列表必须为字符串元组")
         if self._bound_workspace is None:
             object.__setattr__(self, "_bound_workspace", Path(self.workspace).resolve())
         if self._bound_root is None:

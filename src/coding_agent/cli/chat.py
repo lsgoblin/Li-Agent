@@ -367,7 +367,6 @@ async def _chat(
     status = ChatStatus(config)
     skills = SkillCache(config)
     extension_runtime = WorkspaceExtensions()
-    extension_scope = project_root(Path(config.workspace).resolve())
 
     def current_model() -> str:
         return (store.selected_model(session_id) if session_id is not None else None) or config.model
@@ -527,7 +526,7 @@ async def _chat(
     def refresh_extensions(*, reload: bool = False) -> None:
         nonlocal extension_runtime
         root = project_root(Path(bound_workspace()).resolve())
-        extension_config = config if root == extension_scope else replace(config, trust_project_extensions=None)
+        extension_config = config.for_workspace(Path(bound_workspace()))
         extension_runtime, diagnostics = refresh_chat_extension(
             extension_runtime, extension_config, root=root, reserved_commands=COMMAND_NAMES, reload=reload)
         for diagnostic in diagnostics:
@@ -541,6 +540,10 @@ async def _chat(
 
     async def run_shell_shortcut(kind: str, command: str) -> None:
         """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
+        from coding_agent.plugin_runtime.permissions import check_tool
+        if not await check_tool(config.for_workspace(Path(bound_workspace())), extension_runtime, "bash"):
+            feedback("当前工具权限禁止执行命令", error=True)
+            return
         try:
             shell = str(await run_disk(resolve_bash, shell_path()))
             result = await execute_bash(
@@ -655,7 +658,7 @@ async def _chat(
                             args=raw_arg, workspace=bound_workspace(), session_id=session_id))
                         if inspect.isawaitable(result):
                             result = await result
-                    except Exception as exc:
+                    except (Exception, SystemExit) as exc:
                         feedback(f"扩展命令执行失败：{type(exc).__name__}", error=True)
                     else:
                         if isinstance(result, str) and result:

@@ -125,3 +125,25 @@ async def test_completed_resume_and_submit_forward_events(tmp_path):
     await submit_turn(sid, "second", config, store=store, on_event=more.append)
     assert_envelope(more)
     assert more[0].run_id != events[0].run_id and more[0].session_id == sid
+
+
+async def test_cancel_during_before_request_checkpoint_saves_cancellation():
+    entered = asyncio.Event()
+    saved, events = [], []
+
+    async def checkpoint(state):
+        if not entered.is_set():
+            entered.set()
+            await asyncio.Event().wait()
+        saved.append(state.stop_reason)
+
+    task = asyncio.create_task(run(
+        "task", stream=partial(stream_chat, api_key="unused"), tools=ToolRegistry(),
+        on_checkpoint=checkpoint, on_event=events.append,
+    ))
+    await asyncio.wait_for(entered.wait(), 5)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert saved == ["cancelled"]
+    assert events[-1].kind == "run_end" and events[-1].data["persisted"]

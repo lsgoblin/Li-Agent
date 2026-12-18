@@ -180,6 +180,11 @@ def format_diagnostic(diagnostic: SkillDiagnostic) -> str:
 
 
 def discover_skills(config) -> SkillCatalog:
+    from ..builtin.registry import discover_resource
+    return discover_resource(config, "builtin.skills", SkillCatalog(commands=False))
+
+
+def _scan_skills(config) -> SkillCatalog:
     from .skill_settings import resolve_skill_settings
 
     settings = resolve_skill_settings(config)
@@ -311,11 +316,8 @@ def format_skills(catalog: SkillCatalog) -> str:
     if not visible:
         return ""
     lines = [
-        "以下技能只公布目录。任务匹配描述时先用 read 读取完整 SKILL.md，再按需读取附属资源。",
-        "read 默认仅返回 400 行；如提示剩余行，使用 offset 继续读取，不能把预览当作完整指令。",
-        "技能内相对路径以 SKILL.md 所在目录为基准，工具调用使用绝对路径。",
-        "发现或读取不会执行脚本或安装命令；allowed-tools 等字段不授予权限。",
-        "edit/write 仍限工作区；Bash 仍遵守拒绝/审批规则，Bash 不是文件系统沙箱。",
+        "For matching skills, read SKILL.md before use. Continue past the first 400 lines with offset.",
+        "Resolve resources relative to SKILL.md. Skill metadata grants no permissions.",
         "<available_skills>",
     ]
     for skill in visible:

@@ -19,11 +19,16 @@ from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from inspect import isawaitable
+from itertools import count
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from typing import Any
 from uuid import uuid4
 
+from ..plugin_runtime.api import register_plugins
+from ..plugin_runtime.discovery import package_id, selected
+from ..plugin_runtime.loader import plugin_current, refresh_plugins
+from ..plugin_runtime.types import PluginDescriptor
 from agent_core.events import RunEvent
 from agent_core.tools import Tool, ToolRegistry
 
@@ -84,14 +89,22 @@ def _diagnostic(kind: str, path: Path, message: str) -> ExtensionDiagnostic:
 def _trust(root: Path, config: Config) -> tuple[bool, ExtensionDiagnostic | None]:
     path = Path.home() / ".coding-agent/settings.json"
     try:
-        return project_extension_trust(root, read_settings(path), config.trust_project_extensions), None
+        if project_root(root.resolve()) != root:
+            return False, _diagnostic("warning", root, "项目根已变化，已拒绝加载")
+        override = config.trust_project_extensions
+        if override is True and root != config._bound_root:
+            override = None
+        return project_extension_trust(root, read_settings(path), override), None
     except (OSError, RuntimeError, ValueError):
         return False, _diagnostic("warning", path, "用户信任设置无法读取，按未授权处理")
 
 
+_activation_order = count(1)
+
+
 @dataclass
 class ExtensionRuntime:
-    """一次加载收集到的能力；激活、事件、变换和清理都按登记顺序执行。"""
+    """激活、事件和变换按登记顺序执行，清理按逆序执行。"""
 
     diagnostics: list[ExtensionDiagnostic] = field(default_factory=list)
     hooks: dict[str, list[Callable[[RunEvent], Any]]] = field(default_factory=dict)
@@ -99,6 +112,10 @@ class ExtensionRuntime:
     transforms: list[Callable[[list[dict[str, Any]]], Any]] = field(default_factory=list)
     activate_hooks: list[Callable[[], Any]] = field(default_factory=list)
     cleanup_hooks: list[Callable[[], Any]] = field(default_factory=list)
+    descriptor: PluginDescriptor | None = None
+    config_snapshot: dict | None = field(default=None, repr=False)
+    prompts: dict = field(default_factory=dict)
+    guards: list[Callable[[str], Any]] = field(default_factory=list)
     active: bool = False
     path: Path | None = None
     reserved_commands: frozenset[str] = field(default_factory=frozenset)
@@ -106,6 +123,11 @@ class ExtensionRuntime:
     root: Path | None = None
     fingerprint: bytes | None = None
     module_name: str | None = None
+    package_key: tuple[Path, str] | None = None
+    activation_order: int = field(default=0, init=False)
+
+    def _runtimes(self):
+        return (self,)
 
     def _warning(self, message: str) -> ExtensionDiagnostic:
         return _diagnostic("warning", self.path or Path("."), message)
@@ -158,6 +180,7 @@ class ExtensionRuntime:
         if self.active:
             return None
         self.active = True
+        self.activation_order = next(_activation_order)
         try:
             for callback in self.activate_hooks:
                 self._reject_async(callback())
@@ -178,10 +201,10 @@ class ExtensionRuntime:
             return ()
         self.active = False
         added: list[ExtensionDiagnostic] = []
-        for callback in reversed(self.cleanup_hooks):
+        for callback in reversed(tuple(self.cleanup_hooks)):
             try:
                 self._reject_async(callback())
-            except (Exception, SystemExit) as exc:
+            except (Exception, SystemExit, asyncio.CancelledError) as exc:
                 diagnostic = self._warning(f"扩展清理失败：{type(exc).__name__}，已忽略")
                 self.diagnostics.append(diagnostic)
                 added.append(diagnostic)
@@ -196,7 +219,7 @@ class ExtensionRuntime:
                 result = callback(replace(event, data=deepcopy(event.data)))
                 if isawaitable(result):
                     await result
-            except Exception as exc:
+            except (Exception, SystemExit) as exc:
                 self.diagnostics.append(
                     self._warning(f"扩展事件回调失败：{type(exc).__name__}，已停用"))
                 try:
@@ -228,7 +251,7 @@ class ExtensionRuntime:
                 group_messages(candidate)
                 if should_compact(candidate, policy, tools=tools):
                     raise ValueError("变换结果超过输入预算")
-            except Exception as exc:
+            except (Exception, SystemExit) as exc:
                 self.diagnostics.append(
                     self._warning(f"扩展上下文变换失败：{type(exc).__name__}，已忽略"))
                 try:
@@ -240,6 +263,10 @@ class ExtensionRuntime:
         return current
 
     def clear(self) -> None:
+        self.fingerprint = None
+        self.config_snapshot = None
+        self.prompts.clear()
+        self.guards.clear()
         self.hooks.clear()
         self.commands.clear()
         self.transforms.clear()
@@ -312,14 +339,8 @@ class ExtensionRegistry:
         self.runtime.on_cleanup(callback)
 
 
-def _import(entry: Path, *, source: bytes | None = None):
-    name = "_coding_agent_project_extension_" + hashlib.sha256(
-        str(entry).encode("utf-8")).hexdigest()[:16]
-    if source is not None:
-        name += "_" + uuid4().hex
-    module = sys.modules.get(name)
-    if module is not None:
-        return module, None
+def _import(entry: Path, *, source: bytes):
+    name = "_coding_agent_project_extension_" + uuid4().hex
     try:
         spec = importlib.util.spec_from_file_location(name, entry)
     except (ValueError, OSError):
@@ -329,10 +350,10 @@ def _import(entry: Path, *, source: bytes | None = None):
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     try:
-        if source is None:
-            spec.loader.exec_module(module)
-        else:
-            exec(compile(source, str(entry), "exec"), module.__dict__)
+        exec(compile(source, str(entry), "exec"), module.__dict__)
+    except asyncio.CancelledError:
+        sys.modules.pop(name, None)
+        raise
     except (Exception, SystemExit) as exc:
         sys.modules.pop(name, None)
         return None, _diagnostic("warning", entry, f"扩展加载失败：{type(exc).__name__}，已跳过")
@@ -340,6 +361,8 @@ def _import(entry: Path, *, source: bytes | None = None):
 
 
 def _extension_entry(root: Path, config: Config) -> tuple[Path | None, tuple[ExtensionDiagnostic, ...]]:
+    if not selected(config, "project.legacy"):
+        return None, ()
     declared = root / EXTENSION_RELATIVE
     try:
         entry = declared.resolve(strict=True)
@@ -373,14 +396,15 @@ def _metadata_warning(root: Path) -> ExtensionDiagnostic:
 def load_project_extensions(
     registry: ToolRegistry, config: Config, *, workspace: str | Path | None = None,
     runtime: ExtensionRuntime | None = None, reserved_commands: Iterable[str] = (),
-    activate: bool = True,
+    activate: bool = True, publish: bool = True,
 ) -> tuple[ExtensionDiagnostic, ...]:
     """把已授信项目根内的扩展注册到 registry；失败只产生诊断，不影响基础工具。"""
     workspace_path = Path(workspace if workspace is not None else config.workspace).resolve()
     root = project_root(workspace_path)
     collector = runtime if runtime is not None else ExtensionRuntime()
-    collector.clear()
+    collector.cleanup()
     collector.root = root
+    collector.package_key = None
     try:
         entry, diagnostics = _extension_entry(root, config)
     except OSError:
@@ -388,32 +412,52 @@ def load_project_extensions(
     if entry is None:
         return diagnostics
     try:
-        size = entry.stat().st_size
+        with entry.open("rb") as file:
+            source = file.read(MAX_EXTENSION_BYTES + 1)
     except OSError:
         return (_diagnostic("warning", entry, "无法读取扩展入口，已跳过"),)
-    if size > MAX_EXTENSION_BYTES:
+    if len(source) > MAX_EXTENSION_BYTES:
         return (_diagnostic("warning", entry, f"扩展入口超过 {MAX_EXTENSION_BYTES} 字节，已跳过"),)
-    diagnostics = _register_entry(collector, entry, reserved_commands, activate=activate and runtime is not None)
-    return diagnostics or collector.add_tools(registry)
+    collector.fingerprint = hashlib.sha256(source).digest()
+    diagnostics = _register_entry(collector, entry, reserved_commands, source=source,
+                                  activate=activate and runtime is not None)
+    if not diagnostics and not _trust(root, config)[0]:
+        return (*collector.cleanup(), collector._warning("项目扩展授权已失效，已卸载"))
+    result = diagnostics or (collector.add_tools(registry) if publish else ())
+    if runtime is None:
+        collector.clear()
+    return result
 
 
 def _register_entry(
     collector: ExtensionRuntime, entry: Path, reserved_commands: Iterable[str], *,
-    activate: bool, source: bytes | None = None,
+    activate: bool, source: bytes, config: Config | None = None,
 ) -> tuple[ExtensionDiagnostic, ...]:
     collector.path = entry
-    module, error = _import(entry, source=source)
+    try:
+        module, error = _import(entry, source=source)
+    except asyncio.CancelledError:
+        collector.clear()
+        raise
     if error is not None:
+        collector.clear()
         return (error,)
-    if source is not None:
-        collector.module_name = module.__name__
+    collector.module_name = module.__name__
     api = ExtensionRegistry(collector.tools, collector, reserved_commands=reserved_commands)
     try:
         register = getattr(module, "register", None)
         if not callable(register):
             collector.clear()
             return (_diagnostic("warning", entry, "扩展缺少 register(registry) 入口，已跳过"),)
-        collector._reject_async(register(api))
+        if collector.descriptor is None:
+            collector._reject_async(register(api))
+        else:
+            from ..plugin_runtime.context import registration_context
+            register_plugins([(collector.descriptor, register)],
+                             context_factory=lambda _: registration_context(collector, api, config))
+    except asyncio.CancelledError:
+        collector.clear()
+        raise
     except ExtensionRegistrationError as exc:
         collector.clear()
         return (_diagnostic("warning", entry, f"扩展注册失败：{exc}，已跳过"),)
@@ -453,6 +497,8 @@ def _refresh_project_extension(
         diagnostics = previous.cleanup()
         previous = ExtensionRuntime(root=root)
         reload = True
+    if not selected(config, "project.legacy"):
+        return ExtensionRuntime(root=root), (*diagnostics, *previous.cleanup())
     if not reload:
         if not previous.active:
             return previous, diagnostics
@@ -489,10 +535,13 @@ def _refresh_project_extension(
             problems = (_diagnostic("warning", entry, f"扩展入口超过 {MAX_EXTENSION_BYTES} 字节，已跳过"),)
         else:
             fingerprint = hashlib.sha256(source).digest()
-            if previous.path == entry and previous.fingerprint == fingerprint:
+            if previous.active and previous.path == entry and previous.fingerprint == fingerprint:
                 return previous, (*diagnostics, _diagnostic("info", entry, "项目扩展无变化"))
             candidate = ExtensionRuntime(root=root, fingerprint=fingerprint)
             problems = _register_entry(candidate, entry, reserved_commands, activate=True, source=source)
+            if not _trust(root, config)[0]:
+                return ExtensionRuntime(root=root), (*diagnostics, *problems, *candidate.cleanup(),
+                                                     *previous.cleanup(), candidate._warning("项目扩展授权已失效，已卸载"))
             if candidate.active:
                 return candidate, (*diagnostics, *previous.cleanup(), _describe_extension(candidate, candidate.tools.names()))
     if previous.active:
@@ -506,9 +555,10 @@ class WorkspaceExtensions:
 
     local: ExtensionRuntime = field(default_factory=ExtensionRuntime)
     packages: dict[tuple[Path, str], ExtensionRuntime] = field(default_factory=dict)
+    plugins: dict[str, ExtensionRuntime] = field(default_factory=dict)
 
     def _runtimes(self) -> tuple[ExtensionRuntime, ...]:
-        return (self.local, *self.packages.values())
+        return (self.local, *self.packages.values(), *self.plugins.values())
 
     @property
     def active(self) -> bool:
@@ -519,7 +569,8 @@ class WorkspaceExtensions:
         return {name: command for runtime in self._runtimes() for name, command in runtime.commands.items()}
 
     def cleanup(self) -> tuple[ExtensionDiagnostic, ...]:
-        return tuple(item for runtime in reversed(self._runtimes()) for item in runtime.cleanup())
+        ordered = sorted(self._runtimes(), key=lambda runtime: runtime.activation_order, reverse=True)
+        return tuple(item for runtime in ordered for item in runtime.cleanup())
 
     def add_tools(self, registry: ToolRegistry) -> tuple[ExtensionDiagnostic, ...]:
         return tuple(item for runtime in self._runtimes() if runtime.active for item in runtime.add_tools(registry))
@@ -535,17 +586,40 @@ class WorkspaceExtensions:
 
 
 def can_borrow_extensions(extensions: WorkspaceExtensions | ExtensionRuntime, config: Config) -> bool:
+    # 预览只完成注册。整组或单实例均须由执行轮次按当前授权重新加载并激活。
+    if any(r.module_name is not None and not r.active for r in extensions._runtimes()):
+        return False
+    return extensions_authorized(extensions, config)
+
+
+def extensions_authorized(extensions: WorkspaceExtensions | ExtensionRuntime, config: Config) -> bool:
+    """预览和执行共用来源、选择、配置及授权检查。"""
     root = project_root(Path(config.workspace))
     if isinstance(extensions, WorkspaceExtensions):
         origin = extensions.local.root
+        if any(not plugin_current(r, config, root) for r in extensions.plugins.values()):
+            return False
+        if extensions.local.path and not selected(config, "project.legacy"):
+            return False
         from_disk = extensions.local.path is not None or bool(extensions.packages)
     else:
         origin = extensions.root
+        if extensions.descriptor is not None and not plugin_current(extensions, config, root):
+            return False
         from_disk = origin is not None and extensions.path is not None
+        if from_disk and extensions.descriptor is None and extensions.package_key is None:
+            if not selected(config, "project.legacy"):
+                return False
         if origin is None and extensions.path is not None:
             origin = project_root(extensions.path.resolve().parent)
     if origin != root or config.trust_project_extensions is False:
         return False
+    if isinstance(extensions, ExtensionRuntime) and extensions.package_key is not None:
+        sources, _ = _package_sources(root, config)
+        return _package_matches(extensions, sources.get(extensions.package_key, ()))
+    if isinstance(extensions, WorkspaceExtensions) and extensions.packages:
+        sources, _ = _package_sources(root, config)
+        return all(_package_matches(runtime, sources.get(key, ())) for key, runtime in extensions.packages.items())
     # 宿主直接注册的独立实例可带展示路径，加载器会额外标记所属项目根。
     return not from_disk or _trust(root, config)[0]
 
@@ -561,23 +635,36 @@ def _package_sources(
     for directory in dict.fromkeys(base / ".coding-agent/packages" for base in (root, Path.home().resolve())):
         try:
             for name, source in enabled_extensions(directory).items():
-                sources[directory, name] = source
+                if selected(config, package_id(name)):
+                    sources[directory, name] = source
         except (PackageError, OSError):
             diagnostics.append(_diagnostic("warning", directory, "无法读取扩展包索引，已跳过"))
+    for key in tuple(sources):
+        if sum(name == key[1] for _, name in sources) > 1:
+            diagnostics.append(_diagnostic("warning", key[0], f"重复插件 ID：{package_id(key[1])}"))
+            for duplicate in tuple(sources):
+                if duplicate[1] == key[1]:
+                    del sources[duplicate]
     return sources, tuple(diagnostics)
+
+
+def _package_matches(runtime: ExtensionRuntime, entries: tuple[PackageEntry, ...]) -> bool:
+    return runtime.path is not None and any(
+        runtime.path.is_relative_to(spec.directory) and runtime.fingerprint == bytes.fromhex(spec.fingerprint)
+        for spec in entries
+    )
 
 
 def _refresh_packages(
     group: WorkspaceExtensions, sources: dict[tuple[Path, str], tuple[PackageEntry, ...]],
-    reserved_commands: tuple[str, ...], *, activate: bool, registry: ToolRegistry | None = None,
+    reserved_commands: tuple[str, ...], *, config: Config, activate: bool,
 ) -> tuple[ExtensionDiagnostic, ...]:
     diagnostics = []
     for key, entries in sources.items():
+        if not _trust(group.local.root, config)[0]:
+            break
         previous = group.packages.get(key)
-        keep_previous = previous is not None and previous.path is not None and any(
-            previous.path.is_relative_to(spec.directory)
-            and previous.fingerprint == bytes.fromhex(spec.fingerprint) for spec in entries
-        )
+        keep_previous = previous is not None and _package_matches(previous, entries)
         other_commands = tuple(name for existing in group._runtimes() if existing is not previous
                                for name in existing.commands)
         for index, spec in enumerate(entries[:1] if keep_previous else entries):
@@ -596,19 +683,31 @@ def _refresh_packages(
                 continue
             if previous is not None and previous.path == entry and previous.fingerprint == digest.digest():
                 break
-            candidate = ExtensionRuntime(root=group.local.root, fingerprint=digest.digest())
+            candidate = ExtensionRuntime(root=group.local.root, fingerprint=digest.digest(), package_key=key)
             problems = _register_entry(candidate, entry, (*reserved_commands, *other_commands),
                                        activate=activate, source=source)
+            if not _trust(group.local.root, config)[0]:
+                diagnostics.extend(problems)
+                diagnostics.extend(candidate.cleanup())
+                return tuple(diagnostics)
+            try:
+                current = enabled_extensions(key[0]).get(key[1], ())
+            except (PackageError, OSError):
+                current = ()
+            if current != entries:
+                diagnostics.extend(problems)
+                diagnostics.extend(candidate.cleanup())
+                diagnostics.append(candidate._warning("扩展包启用记录已变化，已跳过"))
+                if previous is not None and not _package_matches(previous, current):
+                    diagnostics.extend(group.packages.pop(key).cleanup())
+                break
             if problems:
                 diagnostics.extend(problems)
                 continue
             if previous is not None:
                 diagnostics.extend(previous.cleanup())
             group.packages[key] = candidate
-            if registry is None:
-                diagnostics.append(_describe_extension(candidate, candidate.tools.names()))
-            else:
-                diagnostics.extend(candidate.add_tools(registry))
+            diagnostics.append(_diagnostic("info", entry, f"已注册扩展包 {key[1]}"))
             if index > 0:
                 diagnostics.append(candidate._warning("扩展包活动版本加载失败，已回退到此前启用的版本"))
             break
@@ -620,6 +719,39 @@ def _refresh_packages(
     return tuple(diagnostics)
 
 
+def _finalize_extensions(group: WorkspaceExtensions, config: Config) -> tuple[ExtensionDiagnostic, ...]:
+    """后续入口和清理回调都可能撤权。每轮至少移除一个失效实例，发布前重新核对。"""
+    root = group.local.root
+    diagnostics = []
+    while group.local.module_name or group.packages or group.plugins:
+        if not _trust(root, config)[0]:
+            diagnostics.extend(group.cleanup())
+            group.local = ExtensionRuntime(root=root)
+            group.packages.clear()
+            group.plugins.clear()
+            diagnostics.append(_diagnostic("warning", root, "项目扩展授权已失效，已卸载"))
+            break
+        stale = []
+        if group.local.module_name and not selected(config, "project.legacy"):
+            stale.append(group.local)
+            group.local = ExtensionRuntime(root=root)
+        if group.packages:
+            sources, problems = _package_sources(root, config)
+            diagnostics.extend(problems)
+            for key, runtime in tuple(group.packages.items()):
+                if not _package_matches(runtime, sources.get(key, ())):
+                    stale.append(group.packages.pop(key))
+        for key, runtime in tuple(group.plugins.items()):
+            if not plugin_current(runtime, config, root):
+                stale.append(group.plugins.pop(key))
+        if not stale:
+            break
+        for runtime in sorted(stale, key=lambda r: r.activation_order, reverse=True):
+            diagnostics.extend(runtime.cleanup())
+            diagnostics.append(runtime._warning("发布前授权失效或配置已变化，已卸载"))
+    return tuple(diagnostics)
+
+
 def refresh_chat_extension(
     group: WorkspaceExtensions, config: Config, *, root: Path,
     reserved_commands: Iterable[str], reload: bool,
@@ -627,50 +759,63 @@ def refresh_chat_extension(
     diagnostics = []
     if group.local.root != root:
         diagnostics.extend(group.cleanup())
-        group = WorkspaceExtensions()
+        group = WorkspaceExtensions(local=ExtensionRuntime(root=root))
         reload = True
-    if reload:
+    if reload or group.packages:
         sources, problems = _package_sources(root, config)
         diagnostics.extend(problems)
         for key in reversed(tuple(group.packages)):
-            if key not in sources:
-                diagnostics.extend(group.packages.pop(key).cleanup())
-    elif group.packages:
-        trusted, problem = _trust(root, config)
-        if not trusted:
-            if problem is not None:
-                diagnostics.append(problem)
-            for runtime in reversed(group.packages.values()):
+            if key not in sources or (not reload and not _package_matches(group.packages[key], sources[key])):
+                runtime = group.packages.pop(key)
                 diagnostics.extend(runtime.cleanup())
-            group.packages.clear()
-            diagnostics.append(_diagnostic("info", root, "项目扩展授权已撤销，已卸载扩展包"))
-    package_commands = tuple(name for runtime in group.packages.values() for name in runtime.commands)
+                diagnostics.append(runtime._warning("项目扩展授权已撤销或包已停用，已卸载扩展包"))
+    package_commands = tuple(name for runtime in group._runtimes() if runtime is not group.local
+                             for name in runtime.commands)
     commands = tuple(reserved_commands)
     group.local, problems = _refresh_project_extension(
         group.local, config, root=root, reserved_commands=(*commands, *package_commands), reload=reload)
     diagnostics.extend(problems)
     if reload:
-        diagnostics.extend(_refresh_packages(group, sources, commands, activate=True))
+        try:
+            diagnostics.extend(_refresh_packages(group, sources, commands, config=config, activate=True))
+        except asyncio.CancelledError:
+            group.cleanup()
+            raise
+        if group.active and not _trust(root, config)[0]:
+            diagnostics.extend(group.cleanup())
+            diagnostics.append(_diagnostic("warning", root, "项目扩展授权已失效，已卸载"))
+            return WorkspaceExtensions(local=ExtensionRuntime(root=root)), tuple(diagnostics)
         group.packages = {key: group.packages[key] for key in sources if key in group.packages}
+    try:
+        diagnostics.extend(refresh_plugins(group, config, commands, reload=reload))
+    except asyncio.CancelledError:
+        group.cleanup()
+        raise
+    diagnostics.extend(_finalize_extensions(group, config))
     return group, tuple(diagnostics)
 
 
 def load_workspace_extensions(
     registry: ToolRegistry, config: Config, *, workspace: str | Path | None = None,
-    reserved_commands: Iterable[str] = (), activate: bool = False,
+    reserved_commands: Iterable[str] = (), activate: bool = False, retain: bool = False,
 ) -> tuple[WorkspaceExtensions, tuple[ExtensionDiagnostic, ...]]:
     root = project_root(Path(workspace if workspace is not None else config.workspace).resolve())
     group = WorkspaceExtensions(local=ExtensionRuntime(root=root))
     commands = tuple(reserved_commands)
     try:
-        diagnostics = load_project_extensions(registry, config, workspace=root, runtime=group.local,
-                                              reserved_commands=commands, activate=activate)
+        diagnostics = load_project_extensions(ToolRegistry(), config, workspace=root, runtime=group.local,
+                                              reserved_commands=commands, activate=activate, publish=False)
         sources, problems = _package_sources(root, config)
-        diagnostics += problems + _refresh_packages(group, sources, commands, activate=activate, registry=registry)
+        diagnostics += problems + _refresh_packages(group, sources, commands, config=config, activate=activate)
+        diagnostics += refresh_plugins(group, config, commands, reload=True, activate=activate)
+        diagnostics += _finalize_extensions(group, config)
+        for runtime in group._runtimes():
+            if runtime.module_name is not None:
+                diagnostics += runtime.add_tools(registry)
     except asyncio.CancelledError:
         # 取消的候选实例自行释放，这里回收此前已激活的入口和包。
         group.cleanup()
         raise
-    if not activate:
+    if not activate and not retain:
         group.cleanup()
     return group, diagnostics

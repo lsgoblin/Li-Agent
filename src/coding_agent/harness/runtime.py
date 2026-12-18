@@ -5,7 +5,10 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from functools import partial
 
-from agent_core.tools import Tool, ToolRegistry
+from agent_core.tools import ToolRegistry
+
+from ..builtin.subagent import DELEGATE_TASK
+from ..builtin.registry import ToolInfo
 
 from ..config import Config
 from ..core.builtin_commands import COMMAND_NAMES
@@ -14,19 +17,9 @@ from ..core.extensions import ExtensionRuntime, WorkspaceExtensions, can_borrow_
 from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from ..core.tools import build_default_registry
+from ..plugin_runtime.permissions import ToolScope, permits
 from .capabilities import AgentCapabilities
 from .workspace import shell_path
-
-
-DELEGATE_TASK = Tool(
-    "delegate_task",
-    "把一项可独立完成的工作交给当前已配置模型上的子 Agent，等待并使用返回结果继续原任务。"
-    "子 Agent 与你共用工作区和工具权限，但会话独立，只收到 task 中的说明。"
-    "请明确交付内容、必要上下文及是否只读，一次委派一项。",
-    {"type": "object", "properties": {"task": {"type": "string", "description": "完整的子任务说明"}},
-     "required": ["task"], "additionalProperties": False},
-    supports_updates=True,
-)
 
 
 @dataclass(frozen=True)
@@ -43,32 +36,43 @@ class AgentRuntime:
         tools = build_default_registry(
             config.workspace, bash_path=shell_path(config), bash_options=config.bash_options,
             bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
-            skill_catalog=self.catalog)
-        if delegation and not scoped:
-            tools.register(replace(DELEGATE_TASK))
+            skill_catalog=self.catalog, config=config, delegation=delegation and not scoped)
+        builtin_names = set(tools.names())
         extensions = self.borrowed
         owned = extensions is None or not await run_disk(can_borrow_extensions, extensions, config)
         if owned:
             extensions, diagnostics = load_workspace_extensions(
-                tools, config, reserved_commands=COMMAND_NAMES, activate=activate)
+                tools, config, reserved_commands=COMMAND_NAMES, activate=activate, retain=True)
         else:
             diagnostics = extensions.add_tools(tools)
+        scope = ToolScope(config, extensions, activate=activate)
         try:
             # 扩展可能跨轮复用工具对象，仅复制声明，保留原回调及其资源。
             registry = ToolRegistry()
-            allowed = {"read", "edit", "write", "bash"}
-            if config.discovery_tools:
-                allowed.update(("find", "ls", "grep"))
+            records = {}
             for tool in tools:
                 name = tool.name
-                if scoped and name not in allowed:
+                if not permits(config, name) or (config.read_only and name not in builtin_names):
+                    continue
+                if name == "delegate_task" and name not in builtin_names:
+                    continue
+                if scoped and name not in builtin_names:
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
                 if scoped and name == "bash":
                     bound.execute = partial(bound.execute, project_only=True)
+                if bound.execute is not None:
+                    bound.execute = scope.bind(bound.execute, name)
                 registry.register(bound)
-            yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped)
+                info = getattr(tools, "records", {}).get(name)
+                if info is None:
+                    owner = next((r for r in extensions._runtimes() if name in r.tools.names()), None)
+                    source = (owner.descriptor.id if owner and owner.descriptor else
+                              str(owner.path) if owner else "host")
+                    info = ToolInfo(name, tool.description, source, "tools", tool.description, "")
+                records[name] = info
+            yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records)
         finally:
-            # 仅检查时加载器已在注册后释放实例。
-            if owned and activate:
+            scope.close()
+            if owned:
                 extensions.cleanup()
