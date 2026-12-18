@@ -33,6 +33,11 @@
 | [FIX-020](#fix-020) | 性能 | 恢复后丢失主请求前缀计量 | 2026-12-16 | 已修 |
 | [FIX-021](#fix-021) | 缺陷 | 参数未拼完时断流缺少阶段证据 | 2026-12-16 | 已修 |
 | [FIX-022](#fix-022) | 已知限制 | 任务限定项目内写入时 Bash 仍能写到外部 | 2026-12-16 | 已知限制 |
+| [FIX-023](#fix-023) | 已知限制 | macOS 下两项终端按键测试与剪贴板空图测试失败 | 2026-12-18 | 已知限制 |
+| [FIX-024](#fix-024) | 缺陷 | 切换工作区后沿用原项目配置和一次性授权 | 2026-12-18 | 已修 |
+| [FIX-025](#fix-025) | 缺陷 | 借入的项目扩展在持久授权撤销后仍提供工具 | 2026-12-18 | 已修 |
+| [FIX-026](#fix-026) | 缺陷 | 激活回调抛出取消异常时未调用清理回调 | 2026-12-18 | 已修 |
+| [FIX-027](#fix-027) | 缺陷 | 跨工作区重建时覆盖 SDK 显式重试设置 | 2026-12-18 | 已修 |
 
 ---
 
@@ -293,3 +298,33 @@
 ## FIX-022 任务限定项目内写入时 Bash 仍能写到外部
 
 - 2026-12-16 已知限制。本地工厂对照中有工作区外临时脚本及清理记录。[macOS 本地验证](../history/log-20261216-p1.md)覆盖已识别的工作区限定任务。未识别的自然语言、独立子目录范围与其他平台的能力仍有限。
+
+<a id="fix-023"></a>
+
+## FIX-023 macOS 下两项终端按键测试与剪贴板空图测试失败
+
+- 2026-12-18 在 996719a 的独立源码副本及开发工作区复现。`test_transcript.py::test_ctrl_o_toggles_tool_block_before_commit` 报应用未运行，`test_ui_settings.py::test_real_prompt_key_dispatch_default_and_after_override` 的状态断言失败，`test_input_shortcuts.py::test_clipboard_image_reports_no_image` 实际进入仅支持 Windows 的分支。证据见[回归记录](../history/log-20261218-agent-harness.md)。未据此判定真实终端按键行为。
+
+<a id="fix-024"></a>
+
+## FIX-024 切换工作区后沿用原项目配置和一次性授权
+
+- 2026-12-18 已修，见[返修复验](../history/log-20261218-agent-harness.md#返修复验)。初次复现于 `harness/workspace.py:bind_workspace、config.py:for_workspace`。另在原工作区的上级新增 .git 后复现旧授权沿用，见[二次复审](../history/log-20261218-agent-harness.md#二次复审)。在 A 用相对工作区 . 创建配置，切至 B 再绑定 B，仍保留 A 的 7 次重试和扩展许可。直接替换 workspace 字段也复现。见[审核记录](../history/log-20261218-agent-harness.md#审核复测)。
+
+<a id="fix-025"></a>
+
+## FIX-025 借入的项目扩展在持久授权撤销后仍提供工具
+
+- 2026-12-18 已修，见[返修复验](../history/log-20261218-agent-harness.md#返修复验)。初次复现于 `harness/builder.py:AgentBuilder.build、harness/runtime.py:AgentRuntime.turn`。持久信任改为拒绝后，同一项目借入已激活的 WorkspaceExtensions 仍出现 sample，新加载时无该工具。见[审核记录](../history/log-20261218-agent-harness.md#审核复测)。
+
+<a id="fix-026"></a>
+
+## FIX-026 激活回调抛出取消异常时未调用清理回调
+
+- 2026-12-18 已修，见[返修复验](../history/log-20261218-agent-harness.md#返修复验)。初次复现于 `harness/runtime.py:AgentRuntime.turn、core/extensions.py:ExtensionRuntime.activate`。同步激活回调写入标记并抛出 asyncio.CancelledError，调用者收到取消，已登记的清理回调未写入释放标记。见[审核记录](../history/log-20261218-agent-harness.md#审核复测)。
+
+<a id="fix-027"></a>
+
+## FIX-027 跨工作区重建时覆盖 SDK 显式重试设置
+
+- 2026-12-18 已修，见[返修复验](../history/log-20261218-agent-harness.md#返修复验)。初次复现于 `config.py:Config.for_workspace`。对 from_env 返回的配置通过 dataclasses.replace 指定 model_max_retries=0，绑定没有项目设置的另一工作区后得到 2。见[审核记录](../history/log-20261218-agent-harness.md#审核复测)。

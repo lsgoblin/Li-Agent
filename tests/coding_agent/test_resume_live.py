@@ -6,6 +6,7 @@ from dataclasses import replace
 import json
 
 import pytest
+from coding_agent.harness import runtime as harness_runtime
 
 from coding_agent import app
 from coding_agent.core.session import SessionStore, UncertainSessionError
@@ -32,7 +33,7 @@ async def test_live_resume_keeps_workspace_history_steps_and_does_not_repeat_edi
     (wrong / "target.txt").write_text("DO-NOT-TOUCH", encoding="utf-8")
     (wrong / "AGENTS.md").write_bytes(b"\xff")
     store = SessionStore(tmp_path / "sessions")
-    real_registry = app.build_default_registry
+    real_registry = harness_runtime.build_default_registry
     edits = []
 
     def observed_registry(path, **options):
@@ -50,7 +51,7 @@ async def test_live_resume_keeps_workspace_history_steps_and_does_not_repeat_edi
         edit.execute = observed_edit
         return registry
 
-    monkeypatch.setattr(app, "build_default_registry", observed_registry)
+    monkeypatch.setattr(harness_runtime, "build_default_registry", observed_registry)
     config = replace(api_config, workspace=str(workspace), max_steps=1, use_summary=False)
     events = []
     async with asyncio.timeout(180):
@@ -112,7 +113,7 @@ async def test_live_write_succeeded_but_checkpoint_failed_blocks_replay(api_conf
 async def test_live_cancellation_after_edit_leaves_a_blocking_pending_record(api_config, tmp_path, monkeypatch):
     (tmp_path / "target.txt").write_text("version=1\n", encoding="utf-8")
     store = SessionStore(tmp_path / "sessions")
-    real_registry = app.build_default_registry
+    real_registry = harness_runtime.build_default_registry
     edited = asyncio.Event()
     cleaned = asyncio.Event()
     events = []
@@ -131,7 +132,7 @@ async def test_live_cancellation_after_edit_leaves_a_blocking_pending_record(api
         edit.execute = interrupted_edit
         return registry
 
-    monkeypatch.setattr(app, "build_default_registry", observed_registry)
+    monkeypatch.setattr(harness_runtime, "build_default_registry", observed_registry)
     running = asyncio.create_task(app.run_task(
         TASK, replace(api_config, workspace=str(tmp_path), use_summary=False), store=store,
         on_event=events.append,

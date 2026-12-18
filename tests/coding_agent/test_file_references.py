@@ -22,7 +22,7 @@ from coding_agent.core import file_references as refs
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 from coding_agent.core.skill_message import display_text, parse_skill_message
-from coding_agent.core.skills import discover_skills
+from coding_agent.harness.builder import AgentBuilder
 
 
 def test_references_are_bounded_and_resolved_once(tmp_path, monkeypatch):
@@ -348,7 +348,7 @@ async def test_explicit_skill_keeps_its_original_arguments_with_reference(tmp_pa
     config = Config(api_key="unused", base_url="http://127.0.0.1:1", model="offline-test",
                     workspace=str(tmp_path), no_skills=True, skill_paths=(str(skill),), trust_project_skills=True)
     raw = "/skill:receipt 归档 @note.txt"
-    async with app._expand_user_input(raw, config, discover_skills(config), workspace_references=True) as result:
+    async with app._expand_user_input(raw, await AgentBuilder.build(config), workspace_references=True) as result:
         expanded, workspace_files, _ = result
     assert "file-snapshot" in expanded and "Read the supplied note." in expanded
     assert workspace_files is True

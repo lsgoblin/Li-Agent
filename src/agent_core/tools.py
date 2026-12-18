@@ -60,6 +60,9 @@ class ToolRegistry:
             raise KeyError(f"未知工具：{name}")
         return self._tools[name]
 
+    def __iter__(self):
+        return iter(self._tools.values())
+
     def names(self) -> list[str]:
         return list(self._tools)
 

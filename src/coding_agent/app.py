@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
 from inspect import isawaitable
@@ -19,7 +19,7 @@ from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
-from agent_core.tools import Tool, ToolRegistry, ToolResult
+from agent_core.tools import ToolResult
 
 from .config import Config
 from .core.safety import project_only
@@ -29,17 +29,18 @@ from .core.context import (CompactPolicy, SummaryContext, summarize, should_comp
                            shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown)
 from .core.export import redact
 from .core.disk import run_disk as _disk
-from .core.extensions import ExtensionDiagnostic, WorkspaceExtensions, format_extension_diagnostic, load_workspace_extensions
-from .core.builtin_commands import COMMAND_NAMES
-from .core.prompt import build_prompt_sections, build_system_prompt
+from .core.extensions import WorkspaceExtensions, format_extension_diagnostic
+from .harness.builder import AgentBuilder
+from .harness.capabilities import AgentCapabilities
+from .harness.runtime import AgentRuntime, DELEGATE_TASK
+from .harness.workspace import bind_workspace, shell_path as _shell_path
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
-from .core.skills import discover_skills, expand_skill_input, format_diagnostic
+from .core.skills import expand_skill_input, format_diagnostic
 from .core.file_references import FileReferenceError, attach_workspace_files
 from .core.images import ImageAttachment, ImageCapabilityError, require_image_support, to_wire_messages
 from .core.session import SessionStore
 from .config import ApprovalConfig
 from .core.metrics import measured_stream
-from .core.tools import build_default_registry
 from .core.tools.bash import execute as execute_bash, resolve_bash
 from .core.tools.bash_options import resolve_context, context_binding
 
@@ -61,44 +62,8 @@ async def switch_model(session_id: str, model: str, config: Config, *, store: Se
         await _disk(store.select_model, session_id, model)
 
 
-@dataclass(frozen=True)
-class _TurnTools:
-    registry: ToolRegistry
-    extensions: WorkspaceExtensions
-    diagnostics: tuple[ExtensionDiagnostic, ...]
-
-
 ChildApproval = Callable[[str, dict], Awaitable[str | None]]
 DELEGATION_TIMEOUT = 180
-DELEGATE_TASK = Tool(
-    "delegate_task",
-    "把一项可独立完成的工作交给当前已配置模型上的子 Agent，等待并使用返回结果继续原任务。"
-    "子 Agent 与你共用工作区和工具权限，但会话独立，只收到 task 中的说明。"
-    "请明确交付内容、必要上下文及是否只读，一次委派一项。",
-    {"type": "object", "properties": {"task": {"type": "string", "description": "完整的子任务说明"}},
-     "required": ["task"], "additionalProperties": False},
-    supports_updates=True,
-)
-
-
-def _prepare_turn_tools(config: Config, catalog, extensions: WorkspaceExtensions | None,
-                        *, delegation: bool = False) -> _TurnTools:
-    tools = build_default_registry(
-        config.workspace,
-        bash_path=_shell_path(config),
-        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options,
-        discovery_tools=config.discovery_tools,
-        skill_catalog=catalog,
-    )
-    if delegation:
-        tools.register(replace(DELEGATE_TASK))
-    if extensions is None:
-        extensions, diagnostics = load_workspace_extensions(tools, config, reserved_commands=COMMAND_NAMES, activate=True)
-    else:
-        diagnostics = extensions.add_tools(tools)
-    return _TurnTools(tools, extensions, diagnostics)
-
-
 def _context_policy(config: Config) -> CompactPolicy:
     return CompactPolicy(config.input_token_budget, model=config.model,
                          endpoint_digest=sha256(repr((config.base_url, config.reasoning_effort)).encode()).digest())
@@ -114,15 +79,31 @@ def _configured_stream(config: Config):
 async def _execute(
     task: str, config: Config, store: SessionStore, initial: AgentState, *,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
-    skill_catalog=None, recover_context: bool = False,
+    runtime: AgentRuntime | None = None, recover_context: bool = False,
     extension_runtime: WorkspaceExtensions | None = None,
-    prepared_tools: _TurnTools | None = None,
+    prepared_tools: AgentCapabilities | None = None,
     choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
-    config = await _disk(session_config, config, store, initial.session_id)
+    if runtime is None:
+        config = await _disk(session_config, config, store, initial.session_id)
     require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
-    if skill_catalog is None:
-        skill_catalog = await _disk(discover_skills, config)
+    if choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id):
+        choose_child_approval = None
+    if prepared_tools is None:
+        runtime = runtime or await AgentBuilder.build(config, extension_runtime)
+        turn = runtime.turn(initial.messages, delegation=choose_child_approval is not None)
+    else:
+        turn = nullcontext(prepared_tools)
+    async with turn as capabilities:
+        return await _run_turn(task, store, initial, capabilities, on_event, has_steering,
+                               recover_context, choose_child_approval)
+
+
+async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_event, has_steering,
+                    recover_context, choose_child_approval):
+    config, skill_catalog = capabilities.config, capabilities.catalog
+    tools, extensions = capabilities.registry, capabilities.extensions
+    extension_diagnostics = capabilities.diagnostics
     raw_stream = _configured_stream(config)
 
     stream = partial(measured_stream, raw_stream, store=store, session_id=initial.session_id, config=config, purpose="summary")
@@ -134,32 +115,14 @@ async def _execute(
     )
     context.restore(initial)
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
-    scoped = project_only(initial.messages)
-    if scoped or (choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id)):
-        choose_child_approval = None
-    active_tools = prepared_tools or _prepare_turn_tools(config, skill_catalog, extension_runtime,
-                                                        delegation=choose_child_approval is not None)
-    tools, extensions, extension_diagnostics = active_tools.registry, active_tools.extensions, active_tools.diagnostics
-    if scoped:
-        # 仅暴露受路径规则或子进程限制保护的内置工具。
-        restricted = ToolRegistry()
-        allowed = {"read", "edit", "write", "bash"}
-        if config.discovery_tools:
-            allowed.update(("find", "ls", "grep"))
-        for name in tools.names():
-            if name in allowed:
-                restricted.register(tools.get(name))
-        tools = restricted
-        bash = tools.get("bash")
-        bash.execute = partial(bash.execute, project_only=True)
-    if choose_child_approval is not None:
+    if choose_child_approval is not None and not capabilities.scoped:
         tools.get(DELEGATE_TASK.name).execute = partial(
             _delegate_task, config=config, store=store, parent=initial.session_id,
             skill_catalog=skill_catalog, extensions=extensions, choose_approval=choose_child_approval,
         )
-    rule_files: tuple[str, ...] = ()
+    rule_files = ()
     recovered_results: dict[int, dict] = {}
-    prompt_sections: list[tuple[str, str]] = []
+    prompt_sections = ()
     branch_suffix = branch_summary_suffix(context.branch_summaries)
     request_details: dict = {}
     request_usage = None
@@ -168,16 +131,9 @@ async def _execute(
     convergence = Convergence() if config.convergence_hints else None
 
     async def prepare_messages(messages, schemas):
-        nonlocal rule_files, prompt_sections, request_details
+        nonlocal request_details, prompt_sections, rule_files
         if not context.system_prompt:
-            prompt_sections, rule_files = await _disk(
-                build_prompt_sections, Path(config.workspace), tools.names(),
-                _shell_path(config), config.input_token_budget,
-                skill_catalog,
-            )
-            if scoped:
-                prompt_sections.append(("system", "用户限定仅在工作区内写入。脚本、重定向、缓存、临时文件和清理也必须在工作区内，禁止写入 /tmp。"))
-            context.system_prompt = "\n\n".join(text for _, text in prompt_sections)
+            context.system_prompt, prompt_sections, rule_files = await _disk(lambda: capabilities.prompt)
         view = None
         if not recovered_results:
             try:
@@ -301,30 +257,22 @@ async def _execute(
         pending_sample = (messages, schemas, prompt_tokens)
 
     options = {"has_steering": has_steering} if has_steering is not None else {}
-    try:
-        state = await run(
-            task,
-            stream=task_stream,
-            tools=tools,
-            max_steps=config.max_steps,
-            max_retries=config.model_max_retries,
-            no_progress_limit=config.no_progress_limit,
-            prepare_messages=prepare_messages,
-            initial_state=initial,
-            on_checkpoint=checkpoint,
-            before_tools=before_tools,
-            on_event=observe,
-            **options,
-        )
-    finally:
-        if extension_runtime is None and prepared_tools is None:
-            extensions.cleanup()
+    state = await run(
+        task,
+        stream=task_stream,
+        tools=tools,
+        max_steps=config.max_steps,
+        max_retries=config.model_max_retries,
+        no_progress_limit=config.no_progress_limit,
+        prepare_messages=prepare_messages,
+        initial_state=initial,
+        on_checkpoint=checkpoint,
+        before_tools=before_tools,
+        on_event=observe,
+        **options,
+    )
     context.flush(state)
     return state
-
-
-def _shell_path(config):
-    return (config.bash_options.shell_path if config.bash_options is not None else None) or config.bash_path
 
 
 async def _approval_plan(store, session_id, shell, config):
@@ -412,7 +360,8 @@ async def decide_approval(
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         options = {"choose_child_approval": choose_child_approval} if choose_child_approval is not None else {}
-        return await _execute(task, replace(config, workspace=request["workspace"]), store, initial,
+        config = await _disk(bind_workspace, config, request["workspace"])
+        return await _execute(task, config, store, initial,
                               on_event=on_event, extension_runtime=extension_runtime, **options)
 
 
@@ -443,8 +392,8 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
         with store.claim(child_id):
             await on_update(report("running", "运行中"))
             initial = await _disk(store.load, child_id)
-            state = await _execute(task, config, store, initial, skill_catalog=skill_catalog,
-                                   extension_runtime=extensions)
+            child = await AgentBuilder.build(config, extensions, catalog=skill_catalog)
+            state = await _execute(task, config, store, initial, runtime=child)
         while state.stop_reason == "requires_approval":
             details = await approval_details(child_id, config, store=store)
             await on_update(report("waiting_approval", "等待审批"))
@@ -529,17 +478,14 @@ async def run_task(
     choose_child_approval: ChildApproval | None = None,
 ) -> AgentState:
     """创建会话，执行任务并逐步保存。"""
-    workspace = Path(config.workspace).resolve()
-    if not workspace.is_dir():
-        raise ValueError("工作区不存在或不是目录。")
-    config = replace(config, workspace=str(workspace))
     if initial_model is not None:
         if initial_model not in config.model_catalog or any(char.isspace() for char in initial_model):
             raise ValueError("模型未配置或名称无效。")
         config = replace(config, model=initial_model)
-    catalog = await _disk(discover_skills, config)
-    async with _expand_user_input(task, config, catalog, workspace_references=workspace_references,
-                                  extension_runtime=extension_runtime,
+    runtime = await AgentBuilder.build(config, extension_runtime)
+    config = runtime.config
+    workspace = Path(config.workspace)
+    async with _expand_user_input(task, runtime, workspace_references=workspace_references,
                                   delegation=choose_child_approval is not None) as (task, workspace_files, prepared_tools):
         store = store or SessionStore(config.session_dir)
         metadata = {"workspace_files": True} if workspace_files else {}
@@ -559,14 +505,14 @@ async def run_task(
                 options["choose_child_approval"] = choose_child_approval
             if prepared_tools is not None:
                 options["prepared_tools"] = prepared_tools
-            return await _execute(task, config, store, initial, on_event=on_event, skill_catalog=catalog,
-                                  extension_runtime=extension_runtime, **options)
+            return await _execute(task, config, store, initial, on_event=on_event, runtime=runtime, **options)
 
 
 @asynccontextmanager
-async def _expand_user_input(raw, config, catalog, history=(), *, workspace_references=False, branch_info=None,
-                             extension_runtime: WorkspaceExtensions | None = None, delegation: bool = False):
+async def _expand_user_input(raw, runtime, history=(), *, workspace_references=False, branch_info=None,
+                             delegation: bool = False):
     """展开输入，并在预检与执行之间保留同一次激活得到的工具表。"""
+    config, catalog = runtime.config, runtime.catalog
     template = raw.strip().startswith(PROMPT_PREFIX)
     expanded = await (_disk(expand_prompt_input, raw, config) if template else _disk(expand_skill_input, raw, catalog))
     with_files = (await _disk(attach_workspace_files, raw, expanded, config.workspace)
@@ -575,11 +521,10 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
     if not template and with_files == raw:
         yield with_files, workspace_files, None
         return
-    prepared = _prepare_turn_tools(config, catalog, extension_runtime, delegation=delegation)
-    tools = prepared.registry
-    try:
-        system, _ = await _disk(build_system_prompt, Path(config.workspace), tools.names(),
-                               _shell_path(config), config.input_token_budget, catalog)
+    messages = [*history, {"role": "user", "content": with_files}]
+    async with runtime.turn(messages, delegation=delegation) as prepared:
+        tools = prepared.registry
+        system, _, _ = await _disk(lambda: prepared.prompt)
         first = next((m for m in history if m["role"] == "user"), None)
         fixed = [m for m in history if m is first or m["role"] == "system"]
         fixed.append({"role": "user", "content": with_files})
@@ -592,9 +537,6 @@ async def _expand_user_input(raw, config, catalog, history=(), *, workspace_refe
                 raise ValueError("提示模板展开超过输入预算；原始输入未提交，请缩短模板或增加预算。")
             raise ValueError("技能展开及目录超过输入预算；原始输入未提交，请缩小技能或增加预算。")
         yield with_files, workspace_files, prepared
-    finally:
-        if extension_runtime is None:
-            prepared.extensions.cleanup()
 
 
 async def resume_task(
@@ -624,7 +566,8 @@ async def resume_task(
         options = {"has_steering": has_steering} if has_steering is not None else {}
         if choose_child_approval is not None:
             options["choose_child_approval"] = choose_child_approval
-        return await _execute(task, replace(config, workspace=workspace), store, initial,
+        config = await _disk(bind_workspace, config, workspace)
+        return await _execute(task, config, store, initial,
                               on_event=on_event, recover_context=recover_context,
                               extension_runtime=extension_runtime, **options)
 
@@ -644,15 +587,16 @@ async def submit_turn(
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能追加要求。")
-        config = replace(config, workspace=workspace)
-        catalog = await _disk(discover_skills, config)
+        config = await _disk(bind_workspace, config, workspace)
+        config = await _disk(session_config, config, store, session_id)
+        runtime = await AgentBuilder.build(config, extension_runtime)
         draft = await _disk(store.draft_prompt, session_id) is not None
         history = initial.messages[:-1] if draft else initial.messages
         if choose_child_approval is not None and await _disk(store.delegated_from, session_id):
             choose_child_approval = None
         async with _expand_user_input(
-            prompt, config, catalog, history, workspace_references=workspace_references,
-            branch_info=partial(store.branch_info, session_id), extension_runtime=extension_runtime,
+            prompt, runtime, history, workspace_references=workspace_references,
+            branch_info=partial(store.branch_info, session_id),
             delegation=choose_child_approval is not None,
         ) as (prompt, workspace_files, prepared_tools):
             metadata = {"workspace_files": True} if workspace_files else {}
@@ -670,9 +614,7 @@ async def submit_turn(
                 initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
                 initial.messages[-1].update(metadata)
             # 在写入新轮之前复查实际请求模型；无能力时不落盘、不消费待处理输入。
-            effective = await _disk(session_config, config, store, session_id)
-            require_image_support(initial.messages, model=effective.model,
-                                  supported=effective.image_input_supported)
+            require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
             try:
                 if draft:
                     await _disk(store.submit_draft, session_id, prompt, **metadata)
@@ -695,10 +637,17 @@ async def submit_turn(
                 options["choose_child_approval"] = choose_child_approval
             if prepared_tools is not None:
                 options["prepared_tools"] = prepared_tools
-            elif extension_runtime is not None:
-                options["extension_runtime"] = extension_runtime
-            return await _execute(task, replace(config, workspace=workspace), store, initial,
-                                  on_event=on_event, skill_catalog=catalog, **options)
+            return await _execute(task, config, store, initial,
+                                  on_event=on_event, runtime=runtime, **options)
+
+
+async def _summary_inputs(config, state, store, extensions, delegation):
+    runtime = await AgentBuilder.build(config, extensions)
+    if delegation and await _disk(store.delegated_from, state.session_id):
+        delegation = False
+    async with runtime.turn(state.messages, delegation=delegation, activate=False) as capabilities:
+        system, _, _ = await _disk(lambda: capabilities.prompt)
+        return system, capabilities.registry.schemas()
 
 
 class CompactSummaryBudgetError(ValueError):
@@ -725,16 +674,7 @@ async def compact_session(
         workspace = await _disk(store.workspace, session_id)
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
-        tools = build_default_registry(
-            workspace, bash_path=_shell_path(config),
-            bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools,
-        )
-        if delegation and not await _disk(store.delegated_from, session_id):
-            tools.register(replace(DELEGATE_TASK))
-        if extension_runtime is None:
-            load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
-        else:
-            extension_runtime.add_tools(tools)
+        config = await _disk(bind_workspace, config, workspace)
         context = SummaryContext(
             _context_policy(config),
             partial(measured_stream, _configured_stream(config), store=store, session_id=session_id,
@@ -742,16 +682,14 @@ async def compact_session(
         )
         context.restore(state)
         context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
-        context.system_prompt, _ = await _disk(
-            build_system_prompt, Path(workspace), tools.names(), _shell_path(config), config.input_token_budget,
-        )
+        context.system_prompt, schemas = await _summary_inputs(
+            config, state, store, extension_runtime, delegation)
 
         async def save_batch():
             context.flush(state)
             await _disk(store.append_step, session_id, state)
 
         context.on_progress = save_batch
-        schemas = tools.schemas()
         try:
             await context.manual(state.messages, schemas, focus=focus)
         except OverflowError as exc:
@@ -767,6 +705,10 @@ async def summarize_branch(
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
         config = await _disk(session_config, config, store, session_id)
+        workspace = await _disk(store.workspace, session_id)
+        if workspace is None:
+            raise ValueError("会话缺少有效工作区绑定。")
+        config = await _disk(bind_workspace, config, workspace)
         info = await _disk(store.branch_info, session_id)
         state = await _disk(store.load, session_id)
         if not state.finished and await _disk(store.draft_prompt, session_id) is None and not await _disk(store.navigation_pending, session_id):
@@ -800,25 +742,16 @@ async def summarize_branch(
                     purpose="branch_summary"), on_usage=usage_reported)
                 item.update(text=result.text, error=result.error)
                 if result.text:
-                    workspace = await _disk(store.workspace, session_id)
-                    tools = build_default_registry(workspace, bash_path=_shell_path(config),
-                        bash_fallback_encoding=config.bash_fallback_encoding, bash_options=config.bash_options, discovery_tools=config.discovery_tools)
-                    if delegation and not await _disk(store.delegated_from, session_id):
-                        tools.register(replace(DELEGATE_TASK))
-                    if extension_runtime is None:
-                        load_workspace_extensions(tools, config, workspace=workspace, reserved_commands=COMMAND_NAMES)
-                    else:
-                        extension_runtime.add_tools(tools)
                     context = SummaryContext(policy, None, enabled=False)
                     context.restore(state)
                     context.branch_summaries = (
                         [*info["summaries"], item] if leaving is None
                         else store.with_switch_summary(info["summaries"], item)
                     )
-                    context.system_prompt, _ = await _disk(build_system_prompt, Path(workspace), tools.names(),
-                                                          _shell_path(config), config.input_token_budget)
+                    context.system_prompt, schemas = await _summary_inputs(
+                        config, state, store, extension_runtime, delegation)
                     # 复用实际发送视图和预算检查，不调用摘要或任务模型。
-                    await context(state.messages, tools.schemas())
+                    await context(state.messages, schemas)
         except asyncio.CancelledError:
             item.update(text="", error="cancelled")
             await _disk(store.save_branch_summary, session_id, item, switching=leaving is not None)

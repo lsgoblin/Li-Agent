@@ -5,6 +5,7 @@ import json
 from threading import Barrier, Event
 
 import pytest
+from coding_agent.harness import runtime as harness_runtime
 
 from agent_ai.types import StreamEvent
 from agent_core.loop import run
@@ -204,7 +205,7 @@ async def test_interrupted_parallel_batch_requires_manual_reopen(tmp_path, monke
 
     calls = [(name, "probe", {"value": name}) for name in ("early", "late", "last")]
     tools = registry(probe("probe", execute, parallel_safe=True))
-    monkeypatch.setattr(app, "build_default_registry", lambda *args, **kwargs: tools)
+    monkeypatch.setattr(harness_runtime, "build_default_registry", lambda *args, **kwargs: tools)
     monkeypatch.setattr(app, "stream_chat", batch_stream(calls))
     append_step = store.append_step
 

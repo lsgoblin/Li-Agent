@@ -101,7 +101,7 @@
 | --- | --- | --- |
 | EXT-01 | **EXT-01.1**：发现/校验/冲突/忽略、初始目录、按需读取、显式调用、列表/补全、刷新快照与历史/导出视图；本地与真实模型验收见 [15 首日](../reports/20261115-skills-first-day.md)、[16 台账](../tasks/20261116-tasks.md)、[17 台账](../tasks/20261117-tasks.md) | 真实终端（ConPTY/原生窗口、TTY 按键）、chat 内审批交互、POSIX/WSL、真实 ACL 收回 |
 | EXT-02 | **EXT-02.1** [提示模板](manual.md#17-提示模板)已接入参数展开、快捷调用、用户与项目作用域及同名诊断。[测试用例](../../tests/coding_agent/test_prompt_templates.py) | 核对不同终端宽度下的冲突提示 |
-| EXT-03 | **EXT-03.1**：静态工具注册、事件订阅及上下文准备回调；[架构](../design/architecture.md)、[事件协议](../spec/runtime-events.md)。**EXT-03.2**：受信项目根入口注册工具/命令/hook、主请求视图变换、同步激活/清理与失败隔离；[阶段记录](../history/log-20261204-ext032.md)、[返修记录](../history/log-20261205-ext032-rework.md)、[上下文契约](../spec/context.md#可执行项目扩展) | EXT-03.2 待独立复审（已按独立审核 B1/N1 返修）。入口重载见 EXT-04，包管理见 EXT-05 |
+| EXT-03 | [HAR-01 默认组合](../history/log-20261218-agent-harness.md)统一执行、恢复、压缩和分支检查的能力解析。**EXT-03.1**：静态工具注册、事件订阅及上下文准备回调；[架构](../design/architecture.md)、[事件协议](../spec/runtime-events.md)。**EXT-03.2**：受信项目根入口注册工具/命令/hook、主请求视图变换、同步激活/清理与失败隔离；[阶段记录](../history/log-20261204-ext032.md)、[返修记录](../history/log-20261205-ext032-rework.md)、[上下文契约](../spec/context.md#可执行项目扩展) | EXT-03.2 待独立复审（已按独立审核 B1/N1 返修）。入口重载见 EXT-04，包管理见 EXT-05 |
 | EXT-04 | **EXT-04.1**：用户/可信项目 `ui` 主题、快捷键、展示定制；`/reload` 空闲边界重载 UI、Skills、提示模板和受信扩展入口，按指纹与快照去重，错误配置保留上一份可用状态；[阶段记录](../history/log-20261202-ui-reload.md)、[UI 契约](../spec/ui.md) | [入口重载与回退用例](../../tests/coding_agent/test_extension_runtime.py)待原生终端与跨平台联验 |
 | EXT-05 | **EXT-05.1** 用户及项目级本地 wheel 已支持安装、启停、版本切换、更新、移除和受信入口加载。[包契约](../spec/packages.md) · [测试用例](../../tests/coding_agent/test_packages.py) | 远程安装、依赖解析与多模块包另行规划 |
 

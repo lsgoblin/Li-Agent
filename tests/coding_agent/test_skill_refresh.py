@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from coding_agent.harness import builder as harness_builder
 
 from coding_agent import app
 from coding_agent.cli import chat as chat_module
@@ -109,13 +110,13 @@ def fake_run_factory(calls):
 
 def count_discoveries(monkeypatch):
     calls = []
-    original = app.discover_skills
+    original = harness_builder.discover_skills
 
     def counted(config):
         calls.append(str(Path(config.workspace).resolve()))
         return original(config)
 
-    monkeypatch.setattr(app, "discover_skills", counted)
+    monkeypatch.setattr(harness_builder, "discover_skills", counted)
     return calls
 
 

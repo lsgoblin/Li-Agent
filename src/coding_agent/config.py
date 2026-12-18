@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -318,12 +318,63 @@ class Config:
     trust_project_extensions: bool | None = None
     image_models: tuple[str, ...] = ()
     model_profiles: dict[str, ModelProfile] = field(default_factory=dict, repr=False)
+    # from_env 记录项目覆盖前的用户值和宿主覆盖项，供 SDK 切换会话工作区。
+    _runtime_base: dict | None = field(default=None, repr=False, compare=False, kw_only=True)
+    # replace 会复制这些来源信息，即使调用方已经改写 workspace。
+    _bound_workspace: Path | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _bound_root: Path | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _resolved_runtime: dict | None = field(default=None, repr=False, compare=False, kw_only=True)
     output_token_reserve: int | None = field(default=None, kw_only=True)
     _budget_origins: dict[str, tuple[int | None, str]] = field(
         default_factory=dict, repr=False, compare=False, kw_only=True,
     )
 
+    def check_workspace_binding(self) -> None:
+        path = Path(self.workspace).resolve()
+        if path != self._bound_workspace or project_root(path) != self._bound_root:
+            raise ValueError("工作区或项目根已变化，请重新构建 Agent。")
+
+    def for_workspace(self, path: Path) -> Config:
+        path = path.resolve()
+        root = project_root(path)
+        if self._bound_workspace == path and self._bound_root == root:
+            return replace(self, workspace=str(path))
+        if root != self._bound_root:
+            # 保留宿主显式禁止，只撤掉上一个项目的许可。
+            self = replace(self, **{
+                name: None for name in ("trust_project_extensions", "trust_project_resources", "trust_project_skills")
+                if getattr(self, name) is True
+            })
+        if self._runtime_base is None:
+            return replace(self, workspace=str(path), _bound_workspace=path, _bound_root=root)
+        # 宿主用 replace 修改过的值退出后续项目覆盖，跨多次切换仍生效。
+        base = {name: item for name, item in self._runtime_base.items()
+                if getattr(self, name) == self._resolved_runtime[name]}
+        values = dict(base)
+        user = read_settings(Path.home() / ".coding-agent/settings.json")
+        origins = dict(self._budget_origins)
+        if project_resource_trust(root, user, self.trust_project_resources):
+            target = path / ".coding-agent/settings.json"
+            settings = _project_runtime_settings(target, path, root)
+            for key, value in _runtime_settings(target, settings).items():
+                name = _RUNTIME_FIELDS[key]
+                if name in values:
+                    if value is None and key == "maxOutputTokens":
+                        raise ValueError(f"{target} [runtime.maxOutputTokens] 必须是正整数。")
+                    values[name] = (value, f"{target} [runtime.{key}]")
+        for name in values.keys() & origins.keys():
+            origins[name] = values[name]
+        return replace(self, workspace=str(path), _bound_workspace=path, _bound_root=root, _budget_origins=origins,
+                       _runtime_base=base, _resolved_runtime=None,
+                       **{key: value for key, (value, _) in values.items()})
+
     def __post_init__(self) -> None:
+        if self._bound_workspace is None:
+            object.__setattr__(self, "_bound_workspace", Path(self.workspace).resolve())
+        if self._bound_root is None:
+            object.__setattr__(self, "_bound_root", project_root(self._bound_workspace))
+        if self._runtime_base is not None and self._resolved_runtime is None:
+            object.__setattr__(self, "_resolved_runtime", {k: getattr(self, k) for k in self._runtime_base})
         if (not isinstance(self.skill_paths, tuple)
                 or any(not isinstance(p, str) or not p.strip() for p in self.skill_paths)):
             raise _ConfigError("skill_paths 必须是非空路径字符串的元组。", "skill_paths")
@@ -504,6 +555,14 @@ class Config:
                 set_value(_RUNTIME_FIELDS[key], value, f"{path} [runtime.{key}]")
 
         apply_settings(user_path, user_settings)
+        runtime_base = {
+            name: (values.get(name, getattr(cls, name)), sources.get(name, f"默认值 [{name}]"))
+            for name in _RUNTIME_FIELDS.values() if f"AGENT_{name.upper()}" not in os.environ
+        }
+        if for_chat:
+            runtime_base.pop("max_output_tokens", None)
+            if "context_token_budget" in runtime_base and "context_token_budget" not in values:
+                runtime_base["context_token_budget"] = (100_000, "会话默认总预算")
         if project is not None:
             project_workspace = Path(project).resolve()
             root = project_root(project_workspace)
@@ -587,7 +646,7 @@ class Config:
                 api_key=connection["AGENT_API_KEY"], base_url=connection["AGENT_BASE_URL"],
                 model=connection["AGENT_MODEL"], workspace=project if project is not None else workspace,
                 session_dir=session_dir, trust_project_resources=trust_project_resources,
-                trust_project_extensions=trust_project_extensions, _budget_origins=budget_origins, **values,
+                trust_project_extensions=trust_project_extensions, _budget_origins=budget_origins, _runtime_base=runtime_base, **values,
             )
         except _ConfigError as exc:
             origins = "、".join(sources.get(name, f"默认值 [{name}]") for name in exc.fields)

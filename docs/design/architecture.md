@@ -28,6 +28,12 @@ coding-agent/
 │       ├── __main__.py
 │       ├── config.py
 │       ├── app.py
+│       ├── harness/
+│       │   ├── __init__.py
+│       │   ├── builder.py
+│       │   ├── runtime.py
+│       │   ├── capabilities.py
+│       │   └── workspace.py
 │       ├── cli/
 │       │   ├── __init__.py
 │       │   ├── chat.py
@@ -111,9 +117,14 @@ coding_agent -> agent_core -> agent_ai
 __main__ / coding-agent
     -> cli.main：解析 run / resume / chat / sessions / show
     -> config：读取应用配置
-    -> app.run_task：绑定模型参数、输出上限、上下文策略和编程工具注册表
+    -> app.run_task / submit_turn / resume_task：绑定会话、模型与上下文策略
+    -> harness.builder.AgentBuilder 构建 AgentRuntime，每轮提供 AgentCapabilities
     -> agent_core.loop.run：恢复状态、准备发送视图、工具前写日志、稳定边界保存
 ```
+
+CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑定工作区和技能目录。恢复、追问、压缩与分支摘要检查以会话保存的工作区为准。`Config.from_env` 保留用户运行设置和环境覆盖信息，跨工作区时重新应用目标项目获准的运行设置。直接构造的 `Config` 使用宿主提供的值。跨项目撤掉一次性许可，保留显式禁止。配置记录解析时的工作区和项目根。若项目根在构建后改变，旧运行时在加载扩展前拒绝开始下一轮，须按新项目重新构建。
+
+`AgentRuntime.turn` 为每轮创建工具注册表，复制工具声明，按写入限制、搜索配置和委派资格筛选。输入预检和执行共享工具、技能、规则与提示词。聊天或父轮借出的扩展由原宿主管理，独立激活的扩展在退出轮次时清理。压缩和分支摘要检查复用同一组装逻辑，独立检查只注册扩展，不激活执行钩子。
 
 `loop.run` 已实现消息组装、模型调用、顺序调度工具与结果回灌。每步代表一次模型请求尝试，消费完整响应并确认 done 后才执行工具。CLI 通过 `render.py` 的 `StreamRenderer` 消费通知，stdout 逐片显示正文，stderr 显示模型/会话、等待模型、工具开始、结果摘要、耗时和错误；最终展示累计步数及 token 汇总并抑制已显示的最终正文。正文关闭 Rich 标记解析、语法高亮和 emoji 替换，不展示 reasoning。`--no-stream` 使用原最终结果渲染，`--verbose-tools` 展示完整工具返回。渲染器不修改状态或驱动保存。
 
@@ -211,7 +222,7 @@ Chat 的 `delegate_task` 由应用层注册。工具在相同工作区内以实�
 以下是会话与上下文相关模块的当前边界。
 
 - `session.py` 实现 v2 快照与执行前日志，校验状态类型、原始任务、工具配对、摘要边界和状态不倒退。完整 pending 记录未被对应请求和结果快照结束时拒绝自动恢复。旧 v1 快照只保留读取兼容，不能作为新式工具执行日志使用。Windows 使用 msvcrt、POSIX 使用 flock 的非阻塞进程锁；Windows 已实测，POSIX 分支未在本环境实测。
-- `prompt.py` 按工作区发现规则，读取文本并组装基础系统提示。`app.py` 在一轮首次准备模型请求时读取，流式终端通过 `turn_start` 显示路径。规则发现与预算口径见 [上下文契约](../spec/context.md)。
+- `prompt.py` 按工作区发现规则，读取文本并组装基础系统提示。`AgentCapabilities` 在一轮首次预检或准备模型请求时读取并缓存，流式终端通过 `turn_start` 显示路径。规则发现与预算口径见 [上下文契约](../spec/context.md)。
 - `context.py` 实现预算估算、完整消息组截断和增量摘要缓存。系统提示是主请求的固定内容，规则文本与历史共用预算，摘要覆盖范围仍按会话历史索引计算。
 - `safety.py` 在具体工具执行前接入路径和命令检查；人工审批见 [审批契约](../spec/approval.md)。
 - `cli/welcome.py` 在新会话开始前收集工作区与模型。CLI 先根据选定目录解析设置，再初始化聊天编辑器、Skills 和扩展。`cli/chat.py` 把同一套字标一次性打印到终端历史，实时聊天布局只绘制消息和输入区。启动时明确选择的非默认模型通过已有选模记录和新会话一起写入。

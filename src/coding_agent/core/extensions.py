@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import re
@@ -160,6 +161,9 @@ class ExtensionRuntime:
         try:
             for callback in self.activate_hooks:
                 self._reject_async(callback())
+        except asyncio.CancelledError:
+            self.cleanup()
+            raise
         except (Exception, SystemExit) as exc:
             diagnostic = self._warning(f"扩展激活失败：{type(exc).__name__}，已跳过")
             self.diagnostics.append(diagnostic)
@@ -376,6 +380,7 @@ def load_project_extensions(
     root = project_root(workspace_path)
     collector = runtime if runtime is not None else ExtensionRuntime()
     collector.clear()
+    collector.root = root
     try:
         entry, diagnostics = _extension_entry(root, config)
     except OSError:
@@ -529,6 +534,22 @@ class WorkspaceExtensions:
         return messages
 
 
+def can_borrow_extensions(extensions: WorkspaceExtensions | ExtensionRuntime, config: Config) -> bool:
+    root = project_root(Path(config.workspace))
+    if isinstance(extensions, WorkspaceExtensions):
+        origin = extensions.local.root
+        from_disk = extensions.local.path is not None or bool(extensions.packages)
+    else:
+        origin = extensions.root
+        from_disk = origin is not None and extensions.path is not None
+        if origin is None and extensions.path is not None:
+            origin = project_root(extensions.path.resolve().parent)
+    if origin != root or config.trust_project_extensions is False:
+        return False
+    # 宿主直接注册的独立实例可带展示路径，加载器会额外标记所属项目根。
+    return not from_disk or _trust(root, config)[0]
+
+
 def _package_sources(
     root: Path, config: Config,
 ) -> tuple[dict[tuple[Path, str], tuple[PackageEntry, ...]], tuple[ExtensionDiagnostic, ...]]:
@@ -575,7 +596,7 @@ def _refresh_packages(
                 continue
             if previous is not None and previous.path == entry and previous.fingerprint == digest.digest():
                 break
-            candidate = ExtensionRuntime(fingerprint=digest.digest())
+            candidate = ExtensionRuntime(root=group.local.root, fingerprint=digest.digest())
             problems = _register_entry(candidate, entry, (*reserved_commands, *other_commands),
                                        activate=activate, source=source)
             if problems:
@@ -641,10 +662,15 @@ def load_workspace_extensions(
     root = project_root(Path(workspace if workspace is not None else config.workspace).resolve())
     group = WorkspaceExtensions(local=ExtensionRuntime(root=root))
     commands = tuple(reserved_commands)
-    diagnostics = load_project_extensions(registry, config, workspace=root, runtime=group.local,
-                                          reserved_commands=commands, activate=activate)
-    sources, problems = _package_sources(root, config)
-    diagnostics += problems + _refresh_packages(group, sources, commands, activate=activate, registry=registry)
+    try:
+        diagnostics = load_project_extensions(registry, config, workspace=root, runtime=group.local,
+                                              reserved_commands=commands, activate=activate)
+        sources, problems = _package_sources(root, config)
+        diagnostics += problems + _refresh_packages(group, sources, commands, activate=activate, registry=registry)
+    except asyncio.CancelledError:
+        # 取消的候选实例自行释放，这里回收此前已激活的入口和包。
+        group.cleanup()
+        raise
     if not activate:
         group.cleanup()
     return group, diagnostics
