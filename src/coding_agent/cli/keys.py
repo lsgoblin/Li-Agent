@@ -11,6 +11,7 @@ from coding_agent.core.ui_settings import DEFAULT_KEYBINDINGS
 from .editor import open_in_editor
 
 
+FUNCTION_KEYS = tuple(f"f{i}" for i in range(1, 13))
 _SIDEBAR_ACTIONS = {"toggle": ("f2",), "toggle_context": ("f3",), "cycle_focus": ("f6",)}
 
 

@@ -18,11 +18,14 @@ def build_default_registry(
     workspace_root: str = ".", *, bash_path: str | None = None, bash_fallback_encoding: str | None = None,
     discovery_tools: bool = False, bash_options=None, skill_catalog=None, config=None, delegation=False,
 ) -> ToolRegistry:
-    from ...builtin import filesystem, search, shell, subagent
+    from ...builtin import filesystem, memory, search, shell, subagent, todo
     entries = {
         "builtin.filesystem": lambda ctx: filesystem.register(ctx, workspace_root, skill_catalog),
         "builtin.shell": lambda ctx: shell.register(ctx, workspace_root, bash_options, bash_path, bash_fallback_encoding),
     }
+    if config is not None:
+        entries["builtin.todo"] = lambda ctx: todo.register(ctx, config)
+        entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
     if discovery_tools:
         entries["builtin.search"] = lambda ctx: search.register(ctx, workspace_root)
     if delegation:

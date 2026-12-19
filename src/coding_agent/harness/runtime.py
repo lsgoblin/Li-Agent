@@ -18,6 +18,8 @@ from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from ..core.tools import build_default_registry
 from ..plugin_runtime.permissions import ToolScope, permits
+from ..plugin_runtime.storage import turn_state
+from .preset import check_required
 from .capabilities import AgentCapabilities
 from .workspace import shell_path
 
@@ -47,16 +49,17 @@ class AgentRuntime:
             diagnostics = extensions.add_tools(tools)
         scope = ToolScope(config, extensions, activate=activate)
         try:
+            check_required(config, extensions)
             # 扩展可能跨轮复用工具对象，仅复制声明，保留原回调及其资源。
             registry = ToolRegistry()
             records = {}
             for tool in tools:
                 name = tool.name
-                if not permits(config, name) or (config.read_only and name not in builtin_names):
+                if not permits(config, name) or ((config.read_only or config.plan_mode) and name not in builtin_names):
                     continue
                 if name == "delegate_task" and name not in builtin_names:
                     continue
-                if scoped and name not in builtin_names:
+                if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
                 if scoped and name == "bash":
@@ -71,7 +74,8 @@ class AgentRuntime:
                               str(owner.path) if owner else "host")
                     info = ToolInfo(name, tool.description, source, "tools", tool.description, "")
                 records[name] = info
-            yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records)
+            with turn_state(config, extensions, activate):
+                yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records)
         finally:
             scope.close()
             if owned:

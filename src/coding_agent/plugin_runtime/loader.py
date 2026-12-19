@@ -10,8 +10,12 @@ from .permissions import authorized, audit
 
 def plugin_current(runtime, config, root):
     descriptor = runtime.descriptor
-    return (selected(config, descriptor.id) and authorized(descriptor, config, root)
-            and same_config(runtime.config_snapshot, declared_config(descriptor, config)))
+    if not selected(config, descriptor.id) or not authorized(descriptor, config, root):
+        return False
+    try:
+        return same_config(runtime.config_snapshot, declared_config(descriptor, config))
+    except (OSError, ValueError, RuntimeError):
+        return False
 
 
 def refresh_plugins(group, config, reserved, *, reload, activate=True):
@@ -30,7 +34,9 @@ def refresh_plugins(group, config, reserved, *, reload, activate=True):
         desc = item.descriptor
         previous = group.plugins.get(key)
         if previous and (previous.descriptor.source != desc.source or previous.path != item.entry
-                         or previous.descriptor.config_keys != desc.config_keys):
+                         or previous.descriptor.config_keys != desc.config_keys
+                         or previous.descriptor.config_types != desc.config_types
+                         or not same_config(previous.descriptor.config_defaults, desc.config_defaults)):
             diagnostics.extend(group.plugins.pop(key).cleanup())
             previous = None
         if not authorized(desc, config, root):
@@ -41,8 +47,13 @@ def refresh_plugins(group, config, reserved, *, reload, activate=True):
         digest = hashlib.sha256(item.source).digest()
         if previous and previous.descriptor == desc and previous.fingerprint == digest:
             continue
+        try:
+            settings = declared_config(desc, config)
+        except (OSError, ValueError, RuntimeError) as exc:
+            diagnostics.append(_diagnostic("warning", item.entry, f"插件 {key} 配置无效：{exc}"))
+            continue
         runtime = ExtensionRuntime(root=root, fingerprint=digest, descriptor=desc,
-                                   config_snapshot=deepcopy(declared_config(desc, config)))
+                                   config_snapshot=deepcopy(settings))
         others = tuple(name for r in group._runtimes() if r is not previous for name in r.commands)
         problems = _register_entry(runtime, item.entry, (*reserved, *others), activate=activate, source=item.source, config=config)
         diagnostics.extend(problems)

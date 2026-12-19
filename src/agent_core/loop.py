@@ -8,6 +8,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from copy import deepcopy
 from inspect import isawaitable
+from functools import partial
 from typing import Any
 from time import monotonic
 from uuid import uuid4
@@ -45,6 +46,9 @@ async def run(
     initial_state: AgentState | None = None,
     on_checkpoint: StateHook | None = None,
     before_tools: StateHook | None = None,
+    before_agent_start: Callable[[], Awaitable[bool]] | None = None,
+    before_model_request: Callable[[], Awaitable[bool]] | None = None,
+    prepare_tool: Callable[[Callable, dict], Awaitable[Callable | None]] | None = None,
     on_event: EventHook | None = None,
     has_steering: Callable[[], bool] | None = None,
 ) -> AgentState:
@@ -132,31 +136,45 @@ async def run(
             return False
         return tool.parallel_safe is True and not tool.supports_updates
 
-    async def start_tool(call: StreamEvent, *, skipped: bool) -> float:
+    async def start_tool(call: StreamEvent, *, skipped: bool):
+        arguments, execute, error = {}, None, None
+        if not skipped:
+            try:
+                arguments = json.loads(call.tool_args_raw)
+                if not isinstance(arguments, dict):
+                    raise ValueError("工具参数必须是 JSON 对象。")
+                tool = tools.get(call.tool_name)
+                if set(arguments) - set(tool.parameters.get("properties", {})):
+                    raise ValueError("工具参数包含未声明的字段。")
+                if prepare_tool is None:
+                    execute = partial(tool.execute, **arguments)
+                else:
+                    execute = await prepare_tool(tool.execute, arguments)
+                    if execute is None:
+                        error = ToolResult(False, "宿主或插件安全策略拒绝执行")
+            except Exception as exc:
+                error = ToolResult(False, f"{type(exc).__name__}: {exc}")
         started = monotonic()
         active_tools[call.tool_call_id] = (call, started)
         await emit("tool_start", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
                    arguments=call.tool_args_raw, skipped=skipped)
-        return started
 
-    async def execute_tool(call: StreamEvent, started: float):
-        arguments = {}
-        try:
-            arguments = json.loads(call.tool_args_raw)
-            if not isinstance(arguments, dict):
-                raise ValueError("工具参数必须是 JSON 对象。")
-            tool = tools.get(call.tool_name)
-            if set(arguments) - set(tool.parameters.get("properties", {})):
-                raise ValueError("工具参数包含未声明的字段。")
+        async def update(result):
+            await emit("tool_update", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
+                       result=result, elapsed=monotonic() - started)
 
-            async def update(result):
-                await emit("tool_update", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
-                           result=result, elapsed=monotonic() - started)
+        async def execute_tool():
+            result = error
+            if skipped:
+                result = ToolResult(False, f"调用未执行：运行已停止（{state.stop_reason}）。")
+            elif result is None:
+                try:
+                    result = await execute(on_update=update) if tool.supports_updates else await execute()
+                except Exception as exc:
+                    result = ToolResult(False, f"{type(exc).__name__}: {exc}")
+            return call, arguments, result, monotonic() - started
 
-            result = await tool.execute(**arguments, **({"on_update": update} if tool.supports_updates else {}))
-        except Exception as exc:
-            result = ToolResult(False, f"{type(exc).__name__}: {exc}")
-        return arguments, result
+        return execute_tool
 
     def append_tool_result(call: StreamEvent, arguments, result: ToolResult, *, skipped: bool = False) -> None:
         if not skipped:
@@ -185,14 +203,10 @@ async def run(
                    result=result, skipped=skipped, elapsed=elapsed)
 
     async def run_parallel(group: list[StreamEvent]) -> None:
-        async def execute(call, started):
-            arguments, result = await execute_tool(call, started)
-            return call, arguments, result, monotonic() - started
-
         completed = {}
-        starts = [(call, await start_tool(call, skipped=False)) for call in group]
+        starts = [await start_tool(call, skipped=False) for call in group]
         async with asyncio.TaskGroup() as tasks:
-            jobs = [tasks.create_task(execute(call, started)) for call, started in starts]
+            jobs = [tasks.create_task(execute()) for execute in starts]
             for ready in asyncio.as_completed(jobs):
                 call, arguments, result, elapsed = await ready
                 completed[call.tool_call_id] = (arguments, result)
@@ -205,6 +219,9 @@ async def run(
     try:
         await emit("run_start", turn_start_step=state.turn_start_step, tokens_out=state.tokens_out)
         if state.finished:
+            return state
+        if before_agent_start is not None and not await before_agent_start():
+            state.stop_reason = "plugin_denied"
             return state
         step_limit = state.turn_start_step + max_steps if max_steps is not None else None
         while step_limit is None or state.step < step_limit:
@@ -239,6 +256,11 @@ async def run(
                 response = None
                 received = False
                 try:
+                    if before_model_request is not None and not await before_model_request():
+                        if attempt:
+                            await emit("retry_end", outcome="重试失败", attempt=attempt)
+                        state.stop_reason = "plugin_denied"
+                        return state
                     response = stream(model_messages, schemas)
                     async for event in response:
                         received = True
@@ -366,16 +388,10 @@ async def run(
                     await run_parallel(group)
                     continue
 
-                started = await start_tool(call, skipped=skipped)
-                if skipped:
-                    arguments = {}
-                    result = ToolResult(
-                        False, f"调用未执行：运行已停止（{state.stop_reason}）。"
-                    )
-                else:
-                    arguments, result = await execute_tool(call, started)
+                execute = await start_tool(call, skipped=skipped)
+                _, arguments, result, elapsed = await execute()
                 append_tool_result(call, arguments, result, skipped=skipped)
-                await end_tool(call, result, monotonic() - started, skipped=skipped)
+                await end_tool(call, result, elapsed, skipped=skipped)
 
             stable = True
             try:
@@ -415,7 +431,7 @@ async def run(
                            result=None, interrupted=True, elapsed=monotonic() - started)
             if turn_active:
                 await emit("turn_end", stop_reason=reason, persisted=persisted)
-            if failure or reason.startswith(("model_", "invalid_response", "context_overflow")):
+            if failure or reason == "plugin_denied" or reason.startswith(("model_", "invalid_response", "context_overflow")):
                 await emit("error", stop_reason=reason)
             await emit("run_end", stop_reason=reason, finished=state.finished and not failure,
                        persisted=persisted, tokens_in=state.tokens_in, tokens_out=state.tokens_out,

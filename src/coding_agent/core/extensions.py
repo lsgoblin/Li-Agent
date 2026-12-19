@@ -26,9 +26,12 @@ from typing import Any
 from uuid import uuid4
 
 from ..plugin_runtime.api import register_plugins
+from ..plugin_runtime.diagnostics import timed_entry
+from ..plugin_runtime.hooks import invoke
 from ..plugin_runtime.discovery import package_id, selected
 from ..plugin_runtime.loader import plugin_current, refresh_plugins
 from ..plugin_runtime.types import PluginDescriptor
+from ..plugin_runtime.ui import PluginUI
 from agent_core.events import RunEvent
 from agent_core.tools import Tool, ToolRegistry
 
@@ -114,7 +117,9 @@ class ExtensionRuntime:
     cleanup_hooks: list[Callable[[], Any]] = field(default_factory=list)
     descriptor: PluginDescriptor | None = None
     config_snapshot: dict | None = field(default=None, repr=False)
+    ui: PluginUI | None = field(default=None, repr=False)
     prompts: dict = field(default_factory=dict)
+    decisions: dict[str, list[Callable]] = field(default_factory=dict)
     guards: list[Callable[[str], Any]] = field(default_factory=list)
     active: bool = False
     path: Path | None = None
@@ -125,6 +130,7 @@ class ExtensionRuntime:
     module_name: str | None = None
     package_key: tuple[Path, str] | None = None
     activation_order: int = field(default=0, init=False)
+    load_ms: float | None = field(default=None, init=False)
 
     def _runtimes(self):
         return (self,)
@@ -216,9 +222,7 @@ class ExtensionRuntime:
         for callback in list(self.hooks.get(event.kind, ())):
             try:
                 # 每个 hook 收到独立事件副本；改 data 不会泄漏到外层或其他 hook。
-                result = callback(replace(event, data=deepcopy(event.data)))
-                if isawaitable(result):
-                    await result
+                await invoke(callback, replace(event, data=deepcopy(event.data)))
             except (Exception, SystemExit) as exc:
                 self.diagnostics.append(
                     self._warning(f"扩展事件回调失败：{type(exc).__name__}，已停用"))
@@ -265,8 +269,12 @@ class ExtensionRuntime:
     def clear(self) -> None:
         self.fingerprint = None
         self.config_snapshot = None
+        if self.ui is not None:
+            self.ui.close()
+            self.ui = None
         self.prompts.clear()
         self.guards.clear()
+        self.decisions.clear()
         self.hooks.clear()
         self.commands.clear()
         self.transforms.clear()
@@ -429,6 +437,7 @@ def load_project_extensions(
     return result
 
 
+@timed_entry
 def _register_entry(
     collector: ExtensionRuntime, entry: Path, reserved_commands: Iterable[str], *,
     activate: bool, source: bytes, config: Config | None = None,
@@ -480,6 +489,10 @@ def _describe_extension(collector: ExtensionRuntime, loaded: list[str]) -> Exten
     hook_count = sum(len(callbacks) for callbacks in collector.hooks.values())
     if hook_count:
         extras.append(f"事件 hook {hook_count} 个")
+    if collector.prompts:
+        extras.append(f"提示段 {len(collector.prompts)} 个")
+    if collector.guards or collector.decisions:
+        extras.append("决策 Hook")
     if collector.transforms:
         extras.append(f"上下文变换 {len(collector.transforms)} 个")
     if not extras:

@@ -132,6 +132,12 @@ CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑�
 
 **能力与提示**　内置工具组和资源提供者通过统一 `register(ctx)` 接入。宿主先按插件选择、搜索开关、委派资格、只读模式及工具允许列表缩小工具表。模型声明和分发共用该表。`AgentCapabilities.tool_info` 记录来源、用途和调用指导，`preview` 给出排序后的段落、来源、最终文本及分项计量输入。规则保持原文，技能只公布目录。审批继续重新绑定会话工作区，命令执行前复核授权。模型请求前的检查点被取消时，循环在稳定边界保存取消状态，工具执行后的检查点失败仍禁止自动重试。详见[首日交接](../history/log-20261218-plugin-runtime.md)。
 
+**组合与恢复**　`harness/preset.py` 在构建时解析 Coding、Minimal、Review 和自定义预设。工具及插件允许列表取交集，禁用项累加。会话记录预设名称和组合摘要，恢复时重新检查来源、版本、授权和必需插件注册结果，再追加追问。Plan 分开保存宿主下限与会话选择，打开和分叉按目标历史恢复。工具表、提示预览、快捷命令与实际执行均受当前限制。
+
+**事件与状态**　`plugin_runtime/events.py` 串接宿主事件和压缩回调。5 个决策点为启动前、模型请求前、工具调用前后及压缩前。参数副本只供检查，结果过滤不能更改审批与执行状态。异步回调限时 5 秒，同步回调返回后才能判定超时。配置按清单默认值、用户、受信项目、预设、宿主覆盖，限插件声明的键。`PluginStorage` 以来源和 ID 隔离 global、project、session、turn，访问时复核实例与权限，结束轮次后旧任务失去访问权。
+
+**交互与扩展**　内置命令清单 `builtin.registry.PLUGIN_COMMANDS` 同时驱动帮助、保留名和聊天分发，通过 `builtin.commands.dispatch` 调用注册入口。外部命令由获授权实例提供。`PluginUI` 在聊天中绑定提问、通知、状态、快捷键与渲染，清理时释放贡献。SDK、RPC 和非交互环境不读取终端输入。详见[两阶段验收](../history/log-20261218-plugin-runtime.md#stage-two)。
+
 `loop.run` 已实现消息组装、模型调用、顺序调度工具与结果回灌。每步代表一次模型请求尝试，消费完整响应并确认 done 后才执行工具。CLI 通过 `render.py` 的 `StreamRenderer` 消费通知，stdout 逐片显示正文，stderr 显示模型/会话、等待模型、工具开始、结果摘要、耗时和错误；最终展示累计步数及 token 汇总并抑制已显示的最终正文。正文关闭 Rich 标记解析、语法高亮和 emoji 替换，不展示 reasoning。`--no-stream` 使用原最终结果渲染，`--verbose-tools` 展示完整工具返回。渲染器不修改状态或驱动保存。
 
 `AgentState` 是运行状态的唯一入口，保存消息、步数、token 用量、近期动作和停止原因。`Tool` 与 `ToolResult` 属于通用运行时；read、edit、write、bash 及默认工具集的组装属于编程应用。

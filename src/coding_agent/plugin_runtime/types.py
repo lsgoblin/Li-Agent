@@ -1,11 +1,18 @@
 """插件静态描述。来源由宿主确定，描述中没有可执行入口或授权状态。"""
 
+import json
 import re
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from copy import deepcopy
+from dataclasses import dataclass, field
 from enum import Enum
+from types import MappingProxyType
 
 API_VERSION = 1
+_CONFIG_TYPES = {
+    "string": (str,), "boolean": (bool,), "integer": (int,), "number": (int, float),
+    "array": (list, tuple), "object": (dict,), "null": (type(None),),
+}
 _NAME = re.compile(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*")
 _VERSION = re.compile(r"[0-9][0-9A-Za-z._+!-]{0,63}")
 _RESERVED = frozenset({"core", "host", "li-agent", "li_agent", "coding_agent", "agent_core", "agent_ai"})
@@ -50,6 +57,8 @@ class PluginDescriptor:
     description: str = ""
     config_keys: tuple[str, ...] = ()
     capabilities: tuple[str, ...] = ()
+    config_defaults: Mapping = field(default_factory=dict, repr=False, hash=False)
+    config_types: Mapping = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.source, PluginSource):
@@ -64,6 +73,26 @@ class PluginDescriptor:
         object.__setattr__(self, "config_keys", _names(self.config_keys, "config_keys", r"[A-Za-z][A-Za-z0-9_-]*"))
         object.__setattr__(self, "capabilities", _names(
             self.capabilities, "capabilities", r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*"))
+
+        for field_name in ("config_types", "config_defaults"):
+            data = getattr(self, field_name)
+            if not isinstance(data, Mapping) or not set(data).issubset(self.config_keys):
+                raise ValueError(f"{self.id}.{field_name} 只能包含已声明的配置键")
+            object.__setattr__(self, field_name, MappingProxyType(deepcopy(dict(data))))
+        for key, kind in self.config_types.items():
+            if not isinstance(kind, str) or kind not in _CONFIG_TYPES:
+                raise ValueError(f"{self.id}.{key} 配置类型无效")
+        for key, value in self.config_defaults.items():
+            self.validate_config(key, value, "config_defaults")
+
+    def validate_config(self, key, value, source):
+        kind = self.config_types.get(key)
+        if kind and type(value) not in _CONFIG_TYPES[kind]:
+            raise ValueError(f"{source} [{self.id}.{key}] 应为 {kind}")
+        try:
+            json.dumps(value, allow_nan=False)
+        except (ValueError, TypeError, RecursionError):
+            raise ValueError(f"{source} [{self.id}.{key}] 必须是有效 JSON 值") from None
 
     @property
     def config_bindings(self) -> tuple[tuple[str, str], ...]:

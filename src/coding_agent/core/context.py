@@ -587,6 +587,8 @@ class SummaryContext:
         self.stage = ""
         self._blocked = False
         self.on_progress = None
+        self.before_compaction = None
+        self.after_compaction = None
         self.trace: dict[str, Any] = {}
 
     def clear_sample(self):
@@ -665,7 +667,9 @@ class SummaryContext:
             sent = {id(m) for m in view}
             return {id(m) for m, wire in zip(originals, raw[-len(originals):]) if id(wire) in sent}
 
-        def finish(view):
+        compacting = over or bool(self.enabled and self.pending_until)
+
+        async def finish(view):
             # 原历史组从 1 起算。系统提示与合成摘要不占用组号。
             kept = original_ids(view)
             ranges = {"kept": [], "removed": []}
@@ -676,10 +680,14 @@ class SummaryContext:
                 else:
                     spans.append([number, number])
             self.trace.update(ranges, after=len(view), covered_after=self.summary_until)
+            if compacting and self.after_compaction is not None:
+                await self.after_compaction(False)
             return view
 
-        if not over and not (self.enabled and self.pending_until):
-            return finish(base)
+        if not compacting:
+            return await finish(base)
+        if self.before_compaction is not None:
+            await self.before_compaction(False)
         # 裁剪或摘要可能移除引用目标，重新使用独立可读的结果。
         raw = _tool_view(source_view, deduplicate=False)
         base = self._insert(raw, self.summary)
@@ -691,11 +699,11 @@ class SummaryContext:
             self.overflow_reason = str(exc)
             raise
         if not self.enabled:
-            return finish(fallback)
+            return await finish(fallback)
         if self._blocked:
             self.trace["summary"] = "already_attempted"
             self.trace["target"] = self.pending_until
-            return finish(fallback)
+            return await finish(fallback)
         reserve = min(4000, self.policy.input_token_budget // 4)
         reduced = replace(self.policy, input_token_budget=self.policy.input_token_budget - reserve)
         try:
@@ -704,7 +712,7 @@ class SummaryContext:
             self.trace["summary"] = "no_room"
             if not self.pending_until:
                 self.error = "summary_no_room"
-            return finish(fallback)
+            return await finish(fallback)
 
         kept_ids = original_ids(kept)
         target = max((i + 1 for i, m in enumerate(messages)
@@ -721,13 +729,13 @@ class SummaryContext:
         self.trace["target"] = target
         if target <= self.summary_until:
             self.trace["summary"] = "already_attempted"
-            return finish(fallback)
+            return await finish(fallback)
         before = self.summary_until
         await self._batches(messages, groups, target, kept, tools)
         if self.summary_until == before:
-            return finish(fallback)
+            return await finish(fallback)
         # 部分成功也使用最近通过预算检查的摘要，未覆盖内容仍留在原始历史中。
-        return finish(self._insert(kept, self.summary))
+        return await finish(self._insert(kept, self.summary))
 
     async def manual(
         self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], *, focus: str = "",
@@ -738,7 +746,11 @@ class SummaryContext:
         first = next(m for m in messages if m["role"] == "user")
         kept = self._request([m for i, m in enumerate(messages)
                               if i >= target or m is first or m["role"] == "system"])
+        if self.before_compaction is not None:
+            await self.before_compaction(True)
         await self._batches(messages, groups, target, kept, tools, focus=focus, manual=True)
+        if self.after_compaction is not None:
+            await self.after_compaction(True)
 
     async def _save_progress(self):
         if self.on_progress is not None:

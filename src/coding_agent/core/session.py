@@ -297,6 +297,8 @@ class SessionStore:
             not isinstance(header["workspace"], str) or not Path(header["workspace"]).is_absolute()
         ):
             raise ValueError("会话工作区必须是绝对路径。")
+        if type(header.get("plan_mode", False)) is not bool:
+            raise ValueError("规划模式无效")
         if "delegated_from" in header:
             self._validate_delegated_from(session_id, header["delegated_from"])
 
@@ -318,6 +320,10 @@ class SessionStore:
                 raise ValueError("无效的会话记录。")
             if set(record) == {"name"}:
                 header["name"] = self._validate_name(record["name"])
+            elif set(record) == {"plan_mode"}:
+                if type(record["plan_mode"]) is not bool or pending is not None:
+                    raise ValueError("规划模式切换无效")
+                header["plan_mode"] = record["plan_mode"]
             elif set(record) == {"approval_choice"}:
                 item = record["approval_choice"]
                 if (not isinstance(item, dict) or set(item) not in ({"token", "shell", "choice", "binding_session", "workspace"},
@@ -470,10 +476,10 @@ class SessionStore:
     def new_session(
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
-        initial_model: str | None = None, delegated_from: str | None = None,
+        initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False,
     ) -> str:
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from)
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset, plan_mode)
         if initial_model is not None or delegated_from is not None:
             self._publish(session_id, data)
             return session_id
@@ -490,10 +496,16 @@ class SessionStore:
             raise ValueError("委派来源会话 ID 无效。")
 
     @staticmethod
-    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from) -> bytes:
+    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset=None, plan_mode=False) -> bytes:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         header = {"version": 2, "session_id": session_id, "task": task}
+        if type(plan_mode) is not bool:
+            raise ValueError("规划模式无效")
+        if plan_mode:
+            header["plan_mode"] = True
+        if preset is not None:
+            header["preset"] = preset
         if workspace_files:
             header["workspace_files"] = True
         if images:
@@ -834,9 +846,9 @@ class SessionStore:
                 records[0].update(parent_turn=selected["turn"])
             if node is not None:
                 records[0]["parent_node"] = node
-            prefix = self._parse(session_id, "".join(
+            prefix, _, prefix_header, _ = self._parse(session_id, "".join(
                 json.dumps(r, ensure_ascii=False) + "\n" for r in records
-            ).encode("utf-8"))[0]
+            ).encode("utf-8"))
             if summary:
                 end = len(state.messages)
                 start = len(prefix.messages) - (1 if message is not None else 0)
@@ -846,6 +858,8 @@ class SessionStore:
                 }})
             elif header.get("branch_summary_source"):
                 records.append({"branch_summary_source": None})
+            if header.get("plan_mode") and not prefix_header.get("plan_mode"):
+                records.append({"plan_mode": True})
             records[0].update(session_id=new_id, parent_session_id=session_id)
             records[0].pop("imported_from_session_id", None)
             for record in records[1:]:
@@ -1069,6 +1083,20 @@ class SessionStore:
             raise ValueError("请求诊断记录不在合法请求边界。")
         self._append_record(session_id, valid_end, {"request_info": item})
 
+    def plan_mode(self, session_id: str) -> bool:
+        return self._read(session_id)[2].get("plan_mode", False)
+
+    def set_plan_mode(self, session_id: str, enabled: bool) -> None:
+        with self.claim(session_id):
+            state, end, header, pending = self._read(session_id)
+            if type(enabled) is not bool or pending or state.stop_reason in {"requires_approval", "interrupted_tools"}:
+                raise ValueError("请先处理审批或未决工具，再切换规划模式")
+            if enabled != header.get("plan_mode", False):
+                self._append_record(session_id, end, {"plan_mode": enabled})
+
+    def preset(self, session_id: str) -> dict | None:
+        return self._read(session_id)[2].get("preset")
+
     def selected_model(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("selected_model")
 
@@ -1237,8 +1265,10 @@ class SessionStore:
             raise FileNotFoundError(f"会话不存在：{session_id}")
         with exclusive_file_lock(self._lock_path(session_id), "会话正在另一个进程中运行。"):
             try:
+                from ..plugin_runtime.storage import session_state
                 self._write_heads[session_id] = None
-                yield
+                with session_state(self.root, session_id):
+                    yield
             finally:
                 self._write_heads.pop(session_id, None)
 

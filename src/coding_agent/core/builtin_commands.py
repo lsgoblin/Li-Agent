@@ -4,8 +4,16 @@
 带斜杠或不带斜杠的副本而漏判。名称统一不带前导 `/`。
 """
 
+from ..builtin.registry import PLUGIN_COMMANDS
+
 COMMANDS = {
     "/help": "显示帮助",
+    "/plugins": "插件列表，info/enable/disable <ID>、reload、doctor",
+    "/tools": "查看生效工具与来源",
+    "/prompt": "查看提示段顺序和来源：/prompt sections",
+    "/presets": "列出可用预设和当前选择",
+    "/capabilities": "查看当前模型、权限、插件与工具",
+    **{name: description for name, (_, description) in PLUGIN_COMMANDS.items()},
     "/model": "查看候选或切换模型：/model [已配置名称]；切换后用 /resume 继续",
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",

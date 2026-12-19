@@ -1,0 +1,145 @@
+"""聊天管理命令。清单只读静态描述，工具及提示段以宿主轮次快照为准。"""
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+from ..builtin.registry import BUILTINS
+from ..config import project_resource_trust, read_settings
+from ..core.disk import run_disk
+from ..core.extensions import (
+    EXTENSION_RELATIVE, ExtensionRuntime, _package_sources, format_extension_diagnostic,
+)
+from ..harness.builder import AgentBuilder
+from ..harness.preset import BUILTIN_PRESETS, apply_preset, load_preset
+from ..plugin_runtime.discovery import discover, package_id, selected
+from ..plugin_runtime.permissions import authorized
+
+
+@dataclass(frozen=True)
+class Entry:
+    origin: str
+    version: str = ""
+    provides: tuple = ()
+    allowed: bool = True
+    runtime: ExtensionRuntime | None = None
+
+
+def inventory(config, group):
+    root = config._bound_root
+    # 仅为列举已关闭的入口而放开选择过滤，不调整信任或授权，不导入入口。
+    scan = replace(config, plan_mode=False, enabled_plugins=None, disabled_plugins=(), preset_plugins=None)
+    rows = {d.id: Entry("builtin", d.version, d.capabilities) for d in BUILTINS}
+    packages, _ = _package_sources(root, scan)
+    for key in packages:
+        rows[package_id(key[1])] = Entry(f"package {key[0]}", runtime=group.packages.get(key))
+    legacy = root / EXTENSION_RELATIVE
+    if legacy.is_file() or group.local.active:
+        rows["project.legacy"] = Entry(f"project {legacy}", runtime=group.local)
+    candidates, _ = discover(root, scan, packages)
+    for key in candidates.keys() | group.plugins.keys():
+        runtime = group.plugins.get(key)
+        desc = runtime.descriptor if runtime else candidates[key].descriptor
+        path = runtime.path if runtime else candidates[key].entry
+        rows[key] = Entry(f"{desc.source.value} {path}", desc.version, desc.capabilities,
+                          authorized(desc, config, root), runtime)
+    return rows
+
+
+def describe(config, group, key=None):
+    rows = inventory(config, group)
+    if key is not None and key not in rows:
+        raise ValueError(f"未知插件：{key}")
+    lines = []
+    for name in [key] if key else sorted(rows):
+        item = rows[name]
+        runtime = item.runtime
+        if not selected(config, name):
+            state = "已停用"
+        elif not item.allowed:
+            state = "未授权"
+        elif item.origin == "builtin":
+            state = "已选用"
+        elif runtime and runtime.active:
+            state = "已激活"
+        else:
+            state = "未加载"
+        lines.append(f"{name} · {state} · {item.origin} {item.version}".rstrip())
+        if key:
+            if item.provides:
+                lines.append("声明：" + "、".join(item.provides))
+            if runtime and runtime.active:
+                if runtime.load_ms is not None:
+                    lines.append(f"加载 {runtime.load_ms:.2f} ms")
+                if runtime.commands:
+                    lines.append("命令：" + " ".join("/" + command for command in runtime.commands))
+                if runtime.tools.names():
+                    lines.append("注册工具：" + "、".join(runtime.tools.names()) + "（生效项见 /tools）")
+    return "\n".join(lines)
+
+
+def toggle(config, group, key, enable, blocked, session_id):
+    rows = inventory(config, group)
+    if key not in rows:
+        raise ValueError(f"未知插件：{key}")
+    if enable and not rows[key].allowed:
+        raise ValueError(f"{key} 未授权，启用命令不授予执行权限")
+    if enable == selected(config, key):
+        return config
+    if key == "builtin.plan" and config.plan_mode:
+        raise ValueError("请先 /plan off 退出计划模式")
+    if key in config.required_plugins:
+        raise ValueError("不能停用预设必需插件")
+    if session_id is not None:
+        raise ValueError("会话已绑定插件组合，请先 /new 再调整")
+    if enable and key not in blocked:
+        raise ValueError("宿主或预设已限制该插件")
+    disabled = tuple(x for x in config.disabled_plugins if x != key) if enable else (*config.disabled_plugins, key)
+    return apply_preset(replace(config, disabled_plugins=disabled, preset_digest=None))
+
+
+def presets(config):
+    names = set(BUILTIN_PRESETS)
+    user = Path.home().resolve() / ".coding-agent"
+    roots = [user]
+    if project_resource_trust(config._bound_root, read_settings(user / "settings.json"), config.trust_project_resources):
+        roots.append(config._bound_workspace / ".coding-agent")
+    for root in roots:
+        folder = root / "presets"
+        if folder.resolve() == folder:
+            names.update(path.stem for path in folder.glob("*.toml"))
+    lines = []
+    for name in sorted(names):
+        try:
+            origin = load_preset(config, name).origin
+        except (ValueError, OSError) as exc:
+            origin = f"不可用 · {exc}"
+        lines.append(f"{'*' if name == config.preset else '-'} {name} · {origin}")
+    return "\n".join(lines)
+
+
+async def inspect_turn(command, config, group, store, session_id):
+    messages = (await run_disk(store.load, session_id)).messages if session_id else []
+    delegation = not session_id or not await run_disk(store.delegated_from, session_id)
+    agent = await AgentBuilder.build(config, group)
+    async with agent.turn(messages, delegation=delegation, activate=False) as caps:
+        if command == "/tools":
+            return "\n".join(f"{name} · {info.source} · {info.summary}"
+                             for name, info in caps.tool_info.items()) or "当前无可用工具"
+        if command == "/prompt":
+            preview = await run_disk(lambda: caps.preview)
+            return "\n".join(f"{i}. {s.name} · {s.source}" for i, s in enumerate(preview.sections, 1))
+        if command == "doctor":
+            await run_disk(lambda: caps.preview)
+            return [format_extension_diagnostic(d) for d in caps.diagnostics if d.kind != "info"]
+        plugins = [d.id for d in BUILTINS if selected(config, d.id)]
+        plugins.extend(key for key, runtime in caps.extensions.plugins.items() if runtime.active)
+        plugins.extend(package_id(key[1]) for key, runtime in caps.extensions.packages.items() if runtime.active)
+        if caps.extensions.local.active:
+            plugins.append("project.legacy")
+        return "\n".join((
+            f"预设 {config.preset} · 模型 {config.model} · {'只读' if config.read_only or config.plan_mode else '受宿主权限控制'}",
+            "工具：" + ("、".join(caps.registry.names()) or "无"),
+            "已选内置及活动扩展：" + ("、".join(plugins) or "无"),
+            "扩展命令：" + ("、".join(caps.extensions.commands) or "无"),
+            f"技能 {len(caps.catalog.skills)} · 输入预算 {config.input_token_budget}",
+        ))

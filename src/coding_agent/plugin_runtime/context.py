@@ -8,6 +8,8 @@ from pathlib import Path
 from types import MappingProxyType
 
 from .registry import Events, Lifecycle, Registration, Transforms, bind
+from .storage import PluginStorage
+from .ui import PluginUI
 from .types import PluginDescriptor
 
 
@@ -40,6 +42,8 @@ class PluginContext:
     config: Mapping = field(default_factory=lambda: MappingProxyType({}))
     logger: logging.LoggerAdapter | None = None
     resources: Resources | Registration | None = None
+    storage: PluginStorage | None = None
+    ui: PluginUI | None = None
 
     @property
     def capabilities(self):
@@ -47,8 +51,18 @@ class PluginContext:
 
 
 def declared_config(descriptor, config):
-    values = config.plugin_config.get(descriptor.id, {})
-    return {key: values[key] for key in descriptor.config_keys if key in values}
+    values = dict(descriptor.config_defaults)
+    if not descriptor.config_keys:
+        return values
+    for source, layer in config.plugin_settings():
+        if not isinstance(layer, dict) or not isinstance(layer.get(descriptor.id, {}), dict):
+            raise ValueError(f"{source} [plugin_config.{descriptor.id}] 必须是配置对象")
+        settings = layer.get(descriptor.id, {})
+        for key in descriptor.config_keys:
+            if key in settings:
+                descriptor.validate_config(key, settings[key], source)
+                values[key] = settings[key]
+    return values
 
 
 def same_config(left, right):
@@ -94,6 +108,9 @@ def registration_context(runtime, registry, config):
 
     entry = runtime.path
     resources = entry.parent / "resources" if entry.name == "plugin.py" else entry.with_suffix(".resources")
-    return PluginContext(descriptor, **bind(runtime, registry), config=MappingProxyType(settings),
+    if "ui" in descriptor.capabilities:
+        runtime.ui = PluginUI(descriptor.id, lambda text: redact(text, secrets))
+    return PluginContext(descriptor, ui=runtime.ui, **bind(runtime, registry), config=MappingProxyType(settings),
                          logger=Logger(logging.getLogger("coding_agent.plugin." + descriptor.id), {}),
+                         storage=PluginStorage(runtime) if "storage" in descriptor.capabilities else None,
                          resources=Resources(resources) if "resources" in descriptor.capabilities else None)

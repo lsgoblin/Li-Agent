@@ -9,6 +9,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
+import logging
 from inspect import isawaitable
 from time import monotonic
 from uuid import uuid4
@@ -24,6 +25,8 @@ from agent_core.tools import ToolResult
 from .config import Config
 from .core.safety import project_only
 from .plugin_runtime.permissions import check_tool
+from .plugin_runtime.events import PluginEvents
+from .plugin_runtime.hooks import filter_result
 from .core.convergence import Convergence
 from .core.approval import StaleApprovalError
 from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
@@ -34,6 +37,7 @@ from .core.extensions import WorkspaceExtensions, can_borrow_extensions, format_
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
 from .harness.runtime import AgentRuntime, DELEGATE_TASK
+from .harness.preset import apply_preset, session_binding
 from .harness.workspace import bind_workspace, shell_path as _shell_path
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
 from .core.skills import expand_skill_input, format_diagnostic
@@ -47,6 +51,9 @@ from .core.tools.bash_options import resolve_context, context_binding
 
 
 def session_config(config: Config, store: SessionStore, session_id: str) -> Config:
+    config = bind_workspace(config, store.workspace(session_id) or config.workspace)
+    config = config.with_session_plan(store.plan_mode(session_id))
+    config = apply_preset(config, store.preset(session_id))
     model = store.selected_model(session_id)
     if model is None:
         return config
@@ -77,6 +84,31 @@ def _configured_stream(config: Config):
                    model=config.model, max_tokens=config.max_output_tokens, **effort)
 
 
+def _summary_stream(config, store, plugins, purpose="summary"):
+    raw = _configured_stream(config)
+
+    async def request(messages, schemas):
+        if not await plugins.allow("before_model_request", purpose=purpose):
+            raise PermissionError("插件策略拒绝摘要请求")
+        response = measured_stream(raw, messages, schemas, store=store, config=config,
+                                   session_id=plugins.event.session_id, purpose=purpose)
+        try:
+            async for event in response:
+                yield event
+        finally:
+            await response.aclose()
+        await plugins.emit("after_model_response", purpose=purpose)
+
+    return request
+
+
+def _summary_context(config, store, plugins, *, enabled=True):
+    context = SummaryContext(_context_policy(config), _summary_stream(config, store, plugins), enabled=enabled)
+    context.before_compaction = plugins.before_compaction
+    context.after_compaction = plugins.after_compaction
+    return context
+
+
 async def _execute(
     task: str, config: Config, store: SessionStore, initial: AgentState, *,
     on_event: EventHook | None = None, has_steering: Callable[[], bool] | None = None,
@@ -105,15 +137,10 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
     config, skill_catalog = capabilities.config, capabilities.catalog
     tools, extensions = capabilities.registry, capabilities.extensions
     extension_diagnostics = capabilities.diagnostics
+    plugins = PluginEvents(extensions, config, initial, protected=capabilities.protected)
     raw_stream = _configured_stream(config)
 
-    stream = partial(measured_stream, raw_stream, store=store, session_id=initial.session_id, config=config, purpose="summary")
-
-    context = SummaryContext(
-        _context_policy(config),
-        stream,
-        enabled=config.use_summary,
-    )
+    context = _summary_context(config, store, plugins, enabled=config.use_summary)
     context.restore(initial)
     context.branch_summaries = (await _disk(store.branch_info, initial.session_id))["summaries"]
     if choose_child_approval is not None and DELEGATE_TASK.name in tools.names():
@@ -182,7 +209,7 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
     started = monotonic()
 
     async def observe(event: RunEvent):
-        nonlocal pending_sample
+        nonlocal pending_sample, on_event
         # 核心循环确认响应与工具调用有效后才发出 message_end。
         if event.kind == "message_end" and pending_sample is not None:
             context.observe_request(*pending_sample)
@@ -205,12 +232,16 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
                 "start_step": initial.step, "end_step": event.step,
                 "stop_reason": event.data["stop_reason"],
             })
-        if not extensions.active or await _disk(can_borrow_extensions, extensions, config):
-            await extensions.emit(event)
+        await plugins.observe(event)
         if on_event is not None:
-            result = on_event(event)
-            if isawaitable(result):
-                await result
+            try:
+                result = on_event(event)
+                if isawaitable(result):
+                    await result
+            except (Exception, SystemExit) as exc:
+                # 显示失败不能关闭宿主计量、插件事件或授权检查。
+                on_event = None
+                logging.getLogger(__name__).warning("运行事件回调已停用：%s", type(exc).__name__)
 
     # 首次请求前以加载的状态为基准，此后以最近一次主循环快照为基准。
     # 分批保存不消耗待合并用量，主循环仍在正常 checkpoint 中只合并一次。
@@ -262,6 +293,10 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
         pending_sample = (messages, schemas, prompt_tokens)
 
     options = {"has_steering": has_steering} if has_steering is not None else {}
+    if plugins.protected or any(r.decisions or "agent_start" in r.hooks for r in extensions._runtimes()):
+        options.update(before_agent_start=plugins.start,
+                       before_model_request=partial(plugins.allow, "before_model_request", purpose="main"),
+                       prepare_tool=capabilities.scope.prepare)
     state = await run(
         task,
         stream=task_stream,
@@ -324,9 +359,11 @@ async def decide_approval(
             if token != checked["token"]:
                 raise StaleApprovalError("审批标识已变化，请重新查看请求。")
             bound = await _disk(bind_workspace, config, pending["workspace"])
+            bound = await _disk(session_config, bound, store, session_id)
             runtime = await AgentBuilder.build(bound, extension_runtime)
             caps = await scope.enter_async_context(runtime.turn([]))
-            if "bash" not in caps.registry.names() or not await check_tool(bound, caps.extensions, "bash"):
+            if "bash" not in caps.registry.names() or not await check_tool(
+                    bound, caps.extensions, "bash", checked["arguments"]):
                 raise ValueError("当前工具权限禁止执行审批命令")
             extension_runtime = caps.extensions
         request = await _disk(store.choose_approval, session_id, token, shell, choice, execution_binding=binding)
@@ -345,6 +382,8 @@ async def decide_approval(
             async def notify(kind, **data):
                 nonlocal sequence, observer
                 sequence += 1
+                if extension_runtime.active and can_borrow_extensions(extension_runtime, bound):
+                    await extension_runtime.emit(RunEvent(kind, run_id, sequence, session_id, state.step, data))
                 if observer is not None:
                     try:
                         value = observer(RunEvent(kind, run_id, sequence, session_id, state.step, deepcopy(data)))
@@ -369,6 +408,7 @@ async def decide_approval(
                         fallback_encoding=config.bash_fallback_encoding, on_update=update,
                         approved_command=(context["command"], context["cwd"]),
                         options=config.bash_options, _context=context, project_only=project_only(state.messages))
+                    result = await filter_result(extension_runtime, "bash", result)
                 await _disk(store.finish_approval, session_id, token, result.to_message())
                 saved = True
             finally:
@@ -406,7 +446,7 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
 
     def create_session() -> None:
         nonlocal child_id
-        child_id = store.new_session(task, workspace=config.workspace, initial_model=config.model, delegated_from=parent)
+        child_id = store.new_session(task, workspace=config.workspace, initial_model=config.model, delegated_from=parent, preset=session_binding(config))
 
     async def run_child() -> AgentState:
         await _disk(create_session)
@@ -443,51 +483,8 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
                 store.append_step(child_id, state)
         return ""
 
-    child = asyncio.create_task(run_child())
-    cleanup = None
-
-    def stop_child() -> asyncio.Task[str]:
-        nonlocal cleanup
-
-        async def stop() -> str:
-            if not child.done():
-                child.cancel()
-            await asyncio.gather(child, return_exceptions=True)
-            try:
-                return await _disk(save_stop)
-            except (OSError, ValueError, RuntimeError) as exc:
-                return f"无法确认子会话的保存状态（{type(exc).__name__}）。"
-
-        # 超时收尾期间按 Ctrl+C 也只请求一次取消，并等待同一次清理。
-        if cleanup is None:
-            cleanup = asyncio.create_task(stop())
-        return cleanup
-
-    try:
-        done, _ = await asyncio.wait((child,), timeout=DELEGATION_TIMEOUT)
-        if not done:
-            detail = await asyncio.shield(stop_child())
-            return report("timed_out", f"超时（{DELEGATION_TIMEOUT:g} 秒）", detail)
-        try:
-            state = child.result()
-        except Exception as exc:
-            detail = await asyncio.shield(stop_child())
-            return report("failed", "失败", f"{type(exc).__name__}。{detail}")
-        if state.finished:
-            return report("done", "已完成", state.messages[-1].get("content") or "子会话没有返回正文。")
-        if state.stop_reason == "requires_approval":
-            detail = await asyncio.shield(stop_child())
-            return report("failed", "失败", "当前聊天无法显示审批面板，命令未执行。" + detail)
-        return report("failed", "失败", state.stop_reason)
-    except asyncio.CancelledError:
-        stopping = stop_child()
-        while not stopping.done():
-            try:
-                await asyncio.shield(stopping)
-            except asyncio.CancelledError:
-                continue
-        await on_update(report("cancelled", "已取消", stopping.result()))
-        raise
+    from .builtin.subagent.delegate import supervise
+    return await supervise(run_child, save_stop, report, on_update, DELEGATION_TIMEOUT)
 
 
 async def run_task(
@@ -510,6 +507,8 @@ async def run_task(
                                   delegation=choose_child_approval is not None) as (task, workspace_files, prepared_tools):
         store = store or SessionStore(config.session_dir)
         metadata = {"workspace_files": True} if workspace_files else {}
+        if config.plan_mode:
+            metadata["plan_mode"] = True
         if initial_model is not None:
             metadata["initial_model"] = initial_model
         image_records = [item.to_record() for item in images] if images else None
@@ -518,7 +517,7 @@ async def run_task(
                 f"当前模型 {config.model} 未确认支持图片输入；"
                 "请设置 AGENT_IMAGE_MODELS、用户模型的 imageInput，或改用支持图片的模型。"
             )
-        session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, **metadata)
+        session_id = await _disk(store.new_session, task, workspace=workspace, images=image_records, preset=session_binding(config), **metadata)
         with store.claim(session_id):
             initial = await _disk(store.load, session_id)
             options = {"has_steering": has_steering} if has_steering is not None else {}
@@ -539,11 +538,15 @@ async def _expand_user_input(raw, runtime, history=(), *, workspace_references=F
     with_files = (await _disk(attach_workspace_files, raw, expanded, config.workspace)
                   if workspace_references and not template else expanded)
     workspace_files = with_files != expanded
-    if not template and with_files == raw:
+    ordinary = not template and with_files == raw
+    if ordinary and not config.required_plugins:
         yield with_files, workspace_files, None
         return
     messages = [*history, {"role": "user", "content": with_files}]
     async with runtime.turn(messages, delegation=delegation) as prepared:
+        if ordinary:
+            yield with_files, workspace_files, prepared
+            return
         tools = prepared.registry
         system, _, _ = await _disk(lambda: prepared.prompt)
         first = next((m for m in history if m["role"] == "user"), None)
@@ -662,13 +665,13 @@ async def submit_turn(
                                   on_event=on_event, runtime=runtime, **options)
 
 
-async def _summary_inputs(config, state, store, extensions, delegation):
+@asynccontextmanager
+async def _summary_turn(config, state, store, extensions, delegation):
     runtime = await AgentBuilder.build(config, extensions)
     if delegation and await _disk(store.delegated_from, state.session_id):
         delegation = False
-    async with runtime.turn(state.messages, delegation=delegation, activate=False) as capabilities:
-        system, _, _ = await _disk(lambda: capabilities.prompt)
-        return system, capabilities.registry.schemas()
+    async with runtime.turn(state.messages, delegation=delegation) as caps:
+        yield caps, PluginEvents(caps.extensions, caps.config, state, protected=caps.protected)
 
 
 class CompactSummaryBudgetError(ValueError):
@@ -696,25 +699,21 @@ async def compact_session(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
         config = await _disk(bind_workspace, config, workspace)
-        context = SummaryContext(
-            _context_policy(config),
-            partial(measured_stream, _configured_stream(config), store=store, session_id=session_id,
-                    config=config, purpose="summary"),
-        )
-        context.restore(state)
-        context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
-        context.system_prompt, schemas = await _summary_inputs(
-            config, state, store, extension_runtime, delegation)
+        async with _summary_turn(config, state, store, extension_runtime, delegation) as (caps, plugins):
+            context = _summary_context(config, store, plugins)
+            context.restore(state)
+            context.branch_summaries = (await _disk(store.branch_info, session_id))["summaries"]
+            context.system_prompt, _, _ = await _disk(lambda: caps.prompt)
 
-        async def save_batch():
-            context.flush(state)
-            await _disk(store.append_step, session_id, state)
+            async def save_batch():
+                context.flush(state)
+                await _disk(store.append_step, session_id, state)
 
-        context.on_progress = save_batch
-        try:
-            await context.manual(state.messages, schemas, focus=focus)
-        except OverflowError as exc:
-            raise CompactSummaryBudgetError(str(exc)) from exc
+            context.on_progress = save_batch
+            try:
+                await context.manual(state.messages, caps.registry.schemas(), focus=focus)
+            except OverflowError as exc:
+                raise CompactSummaryBudgetError(str(exc)) from exc
         return state
 
 
@@ -758,21 +757,20 @@ async def summarize_branch(
             if not source:
                 item.update(error="no_new_history", usage_known=True)
             else:
-                result = await summarize(source, policy, stream=partial(
-                    measured_stream, _configured_stream(config), store=store, session_id=session_id, config=config,
-                    purpose="branch_summary"), on_usage=usage_reported)
-                item.update(text=result.text, error=result.error)
-                if result.text:
-                    context = SummaryContext(policy, None, enabled=False)
-                    context.restore(state)
-                    context.branch_summaries = (
-                        [*info["summaries"], item] if leaving is None
-                        else store.with_switch_summary(info["summaries"], item)
-                    )
-                    context.system_prompt, schemas = await _summary_inputs(
-                        config, state, store, extension_runtime, delegation)
-                    # 复用实际发送视图和预算检查，不调用摘要或任务模型。
-                    await context(state.messages, schemas)
+                async with _summary_turn(config, state, store, extension_runtime, delegation) as (caps, plugins):
+                    result = await summarize(source, policy, stream=_summary_stream(
+                        config, store, plugins, "branch_summary"), on_usage=usage_reported)
+                    item.update(text=result.text, error=result.error)
+                    if result.text:
+                        context = SummaryContext(policy, None, enabled=False)
+                        context.restore(state)
+                        context.branch_summaries = (
+                            [*info["summaries"], item] if leaving is None
+                            else store.with_switch_summary(info["summaries"], item)
+                        )
+                        context.system_prompt, _, _ = await _disk(lambda: caps.prompt)
+                        # 复用实际发送视图和预算检查，不调用摘要或任务模型。
+                        await context(state.messages, caps.registry.schemas())
         except asyncio.CancelledError:
             item.update(text="", error="cancelled")
             await _disk(store.save_branch_summary, session_id, item, switching=leaving is not None)

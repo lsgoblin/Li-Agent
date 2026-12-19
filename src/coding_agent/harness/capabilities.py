@@ -25,6 +25,12 @@ class AgentCapabilities:
     scope: ToolScope
     tool_info: dict = field(default_factory=dict)
 
+    @property
+    def protected(self):
+        from ..builtin.registry import BUILTINS
+        active = {item.source for item in self.tool_info.values()}
+        return tuple(d.id for d in BUILTINS if d.id in active and {"storage", "prompts"}.issubset(d.capabilities))
+
     @cached_property
     def preview(self):
         config = self.config

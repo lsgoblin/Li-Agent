@@ -33,8 +33,8 @@ class _CreatingStore(SessionStore):
 class AgentSession:
     """在同一 asyncio 事件循环上使用的持久会话句柄。"""
 
-    def __init__(self, config: Config, *, session_id: str | None = None) -> None:
-        self._config = config
+    def __init__(self, config: Config, *, session_id: str | None = None, preset: str | None = None) -> None:
+        self._config = config if preset is None else replace(config, preset=preset)
         self._store = _CreatingStore(config.session_dir)
         self._session_id = session_id
         self._run_task: asyncio.Task[AgentState] | None = None

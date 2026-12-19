@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Callable
 
+from .hooks import NAMES
+
 
 @dataclass(frozen=True)
 class Registration:
@@ -52,9 +54,12 @@ def bind(runtime, registry):
         runtime.prompts[name] = Prompt(name, content, order, tuple(requires))
 
     def hook(name, callback):
-        if name != "before_tool" or not callable(callback):
-            raise ValueError("仅支持 before_tool 安全检查")
-        runtime.guards.append(callback)
+        if not callable(callback) or name not in NAMES | {"before_tool"}:
+            raise ValueError("未知决策 Hook 或回调不可调用")
+        if name == "before_tool":
+            runtime.guards.append(callback)
+        else:
+            runtime.decisions.setdefault(name, []).append(callback)
 
     return dict(
         tools=Registration(allow("tools", registry.register)),

@@ -316,11 +316,18 @@ class Config:
     trust_project_skills: bool | None = None
     trust_project_resources: bool | None = None
     trust_project_extensions: bool | None = None
+    plan_mode: bool = field(default=False, kw_only=True)
+    _host_plan_mode: bool | None = field(default=None, kw_only=True, repr=False)
+    preset: str | None = field(default=None, kw_only=True)
+    preset_role: str | None = field(default=None, kw_only=True)
+    required_plugins: tuple[str, ...] = field(default=(), kw_only=True)
+    preset_digest: str | None = field(default=None, kw_only=True)
     preset_plugins: tuple[str, ...] | None = field(default=None, kw_only=True)
     enabled_plugins: tuple[str, ...] | None = field(default=None, kw_only=True)
     disabled_plugins: tuple[str, ...] = field(default=(), kw_only=True)
     read_only: bool = field(default=False, kw_only=True)
     allowed_tools: tuple[str, ...] | None = field(default=None, kw_only=True)
+    preset_plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
     plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
     plugin_grants: dict[str, tuple[str, ...]] = field(default_factory=dict, kw_only=True, repr=False)
     image_models: tuple[str, ...] = ()
@@ -336,10 +343,31 @@ class Config:
         default_factory=dict, repr=False, compare=False, kw_only=True,
     )
 
+    @property
+    def host_plan_mode(self) -> bool:
+        return self.plan_mode if self._host_plan_mode is None else self._host_plan_mode
+
+    def with_session_plan(self, enabled: bool) -> Config:
+        # 首次绑定时保留宿主下限。分叉、打开和用户切换只替换会话部分。
+        return replace(self, plan_mode=self.host_plan_mode or enabled, _host_plan_mode=self.host_plan_mode)
+
     def check_workspace_binding(self) -> None:
         path = Path(self.workspace).resolve()
         if path != self._bound_workspace or project_root(path) != self._bound_root:
             raise ValueError("工作区或项目根已变化，请重新构建 Agent。")
+
+    def plugin_settings(self):
+        """按覆盖顺序提供配置层。项目设置不能自行授予资源信任。"""
+        user_path = Path.home() / ".coding-agent/settings.json"
+        user = read_settings(user_path)
+        yield str(user_path), user.get("plugin_config", {})
+        if project_resource_trust(self._bound_root, user, self.trust_project_resources):
+            path = self._bound_workspace / ".coding-agent/settings.json"
+            if path.resolve() != path:
+                raise ValueError(f"{path}：插件配置不允许路径重定向")
+            yield str(path), read_settings(path).get("plugin_config", {})
+        yield "preset_plugin_config", self.preset_plugin_config
+        yield "plugin_config", self.plugin_config
 
     def for_workspace(self, path: Path) -> Config:
         path = path.resolve()
@@ -348,7 +376,7 @@ class Config:
             return replace(self, workspace=str(path))
         if root != self._bound_root:
             # 保留宿主显式禁止，只撤掉上一个项目的许可。
-            self = replace(self, plugin_grants={}, plugin_config={}, **{
+            self = replace(self, plugin_grants={}, plugin_config={}, preset_plugin_config={}, **{
                 name: None for name in ("trust_project_extensions", "trust_project_resources", "trust_project_skills")
                 if getattr(self, name) is True
             })
@@ -376,8 +404,13 @@ class Config:
                        **{key: value for key, (value, _) in values.items()})
 
     def __post_init__(self) -> None:
-        if type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
+        if type(self.plan_mode) is not bool or type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
             raise ValueError("无效的只读或插件授权配置")
+        for name in ("preset_plugin_config", "plugin_config"):
+            layer = getattr(self, name)
+            if not isinstance(layer, dict) or any(not isinstance(k, str) or not isinstance(v, dict)
+                                                  for k, v in layer.items()):
+                raise ValueError(f"{name} 必须是插件 ID 到配置对象的映射")
         for names in (self.preset_plugins, self.enabled_plugins, self.disabled_plugins, self.allowed_tools, *self.plugin_grants.values()):
             if names is not None and (not isinstance(names, tuple) or not all(isinstance(n, str) for n in names)):
                 raise ValueError("工具和权限列表必须为字符串元组")

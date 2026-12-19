@@ -1,11 +1,12 @@
 """宿主拥有最终决定权。只传工具名，不把参数、凭据或环境写入审计。"""
 
-import inspect
 import logging
+from copy import deepcopy
 
 from agent_core.tools import ToolResult
 
 from .types import PluginSource
+from .hooks import decide, filter_result, invoke
 
 audit = logging.getLogger("coding_agent.plugins")
 READ_ONLY = frozenset({"read", "find", "grep", "ls"})
@@ -28,11 +29,11 @@ def permits(config, name):
     from .discovery import selected
     if name in TOOL_GROUPS and not selected(config, TOOL_GROUPS[name]):
         return False
-    return (not config.read_only or name in READ_ONLY) and (
+    return (not (config.read_only or config.plan_mode) or name in READ_ONLY) and (
         config.allowed_tools is None or name in config.allowed_tools)
 
 
-async def check_tool(config, extensions, name):
+async def check_tool(config, extensions, name, arguments=None):
     from ..core.extensions import can_borrow_extensions
     config.check_workspace_binding()
     if not permits(config, name) or (extensions.active and not can_borrow_extensions(extensions, config)):
@@ -40,14 +41,13 @@ async def check_tool(config, extensions, name):
     for runtime in extensions._runtimes():
         for hook in runtime.guards:
             try:
-                decision = hook(name)
-                if inspect.isawaitable(decision):
-                    decision = await decision
-                if decision is not True:
+                if await invoke(hook, name) is not True:
                     return False
             except (Exception, SystemExit):
                 audit.warning("plugin safety decision failed, denied")
                 return False
+    if not await decide(extensions, "before_tool_call", tool_name=name, arguments=arguments or {}):
+        return False
     config.check_workspace_binding()
     return not extensions.active or can_borrow_extensions(extensions, config)
 
@@ -59,18 +59,44 @@ class ToolScope:
         self.config = config
         self.extensions = extensions
         self._enabled = activate
+        self._bindings = {}
         self._owners = tuple(r for r in extensions._runtimes() if r.active)
 
     def close(self):
         self._enabled = False
+        self._bindings.clear()
 
     def _available(self):
         return self._enabled and all(r.active for r in self._owners)
 
+    async def prepare(self, bound, arguments):
+        """在 tool_start 前决策，通知后仍由宿主检查当前授权。"""
+        from ..core.extensions import can_borrow_extensions
+        if not self._available() or bound not in self._bindings:
+            return None
+        name, execute = self._bindings[bound]
+        arguments = deepcopy(arguments)
+        if not await check_tool(self.config, self.extensions, name, arguments):
+            return None
+
+        async def checked(*, on_update=None):
+            self.config.check_workspace_binding()
+            if not self._available() or (self.extensions.active and not can_borrow_extensions(self.extensions, self.config)):
+                return ToolResult(False, "轮次已结束或授权已失效")
+            updates = {"on_update": on_update} if on_update is not None else {}
+            result = await execute(**arguments, **updates)
+            if not self._available() or (self.extensions.active and not can_borrow_extensions(self.extensions, self.config)):
+                return ToolResult(result.ok, "轮次已结束或授权已失效", result.meta)
+            return await filter_result(self.extensions, name, result)
+
+        return checked
+
     def bind(self, execute, name):
-        async def invoke(**kwargs):
-            if (not self._available() or not await check_tool(self.config, self.extensions, name)
-                    or not self._available()):
+        async def bound(**kwargs):
+            update = kwargs.pop("on_update", None)
+            checked = await self.prepare(bound, kwargs)
+            if checked is None:
                 return ToolResult(False, "轮次未激活、已结束或安全策略拒绝执行")
-            return await execute(**kwargs)
-        return invoke
+            return await checked(on_update=update)
+        self._bindings[bound] = name, execute
+        return bound

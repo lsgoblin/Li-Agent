@@ -14,6 +14,7 @@ class MemorySessionStore(SessionStore):
     def __init__(self, root=".agent-sessions"):
         super().__init__(root)
         self._logs = {}
+        self._plugin_state = {}
         self._times = {}
         self._locks = {}
         self._guard = Lock()
@@ -28,9 +29,9 @@ class MemorySessionStore(SessionStore):
             self._times[session_id] = time_ns()
 
     def new_session(self, task, *, workspace=None, workspace_files=False, images=None, initial_model=None,
-                    delegated_from=None):
+                    delegated_from=None, preset=None, plan_mode=False):
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from)
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset, plan_mode)
         self._publish(session_id, data)
         return session_id
 
@@ -69,6 +70,8 @@ class MemorySessionStore(SessionStore):
         if not lock.acquire(blocking=False):
             raise RuntimeError("会话正在另一个任务中运行。")
         try:
-            yield
+            from ..plugin_runtime.storage import session_state
+            with session_state(self.root, session_id, self._plugin_state):
+                yield
         finally:
             lock.release()

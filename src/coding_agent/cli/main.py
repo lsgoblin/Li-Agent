@@ -115,6 +115,7 @@ async def _continue_approvals(state, config, renderer, *, store=None):
 
 @app.command("run")
 def run_command(
+    preset: str | None = typer.Option(None, "--preset", help="选择 Agent 预设"),
     task: str | None = typer.Argument(None, help="要 agent 完成的任务"),
     task_file: Path | None = typer.Option(None, "--file", help="从 UTF-8 文本文件读取任务"),
     stdin: bool = typer.Option(False, "--stdin", help="显式从管道或重定向读取 UTF-8 任务"),
@@ -145,7 +146,7 @@ def run_command(
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
-        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+        config = _skill_options(replace(config, preset=preset), skill, no_skills, skill_commands, trust_skills)
         attachments = None
         if image:
             if not config.image_input_supported:
@@ -196,6 +197,7 @@ def run_command(
 @app.command("resume")
 def resume_command(
     session_id: str,
+    preset: str | None = typer.Option(None, "--preset", help="选择 Agent 预设"),
     max_steps: int | None = typer.Option(None, "--max-steps", help="原轮总请求步数上限，默认不限步数"),
     recover_context: bool = typer.Option(False, "--recover-context", help="溢出时允许在发送视图中省略最新工具组过大的结果正文"),
     sessions_dir: str | None = typer.Option(None, "--sessions-dir"),
@@ -217,7 +219,7 @@ def resume_command(
                                  for_chat=True,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
-        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+        config = _skill_options(replace(config, preset=preset), skill, no_skills, skill_commands, trust_skills)
         events = JsonEvents(config.api_key) if json_events else None
         if stream and not json_events:
             renderer = StreamRenderer(config.model, verbose_tools=verbose_tools)
@@ -253,6 +255,7 @@ def resume_command(
 
 @app.command("rpc")
 def rpc_command(
+    preset: str | None = typer.Option(None, "--preset", help="选择 Agent 预设"),
     listen: int | None = typer.Option(None, "--listen", min=0, max=65535,
                                      help="在 127.0.0.1 监听此 TCP 端口；0 为自动分配"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="agent 的工作目录"),
@@ -271,7 +274,7 @@ def rpc_command(
         config = Config.from_env(workspace=workspace, session_dir=sessions_dir, max_steps=max_steps,
                                  trust_project_resources=trust_project,
                                  trust_project_extensions=trust_extensions)
-        config = _skill_options(config, skill, no_skills, skill_commands, trust_skills)
+        config = _skill_options(replace(config, preset=preset), skill, no_skills, skill_commands, trust_skills)
         if listen is None:
             code = run_rpc(config)
         else:
@@ -290,6 +293,7 @@ def rpc_command(
 
 @app.command("chat")
 def chat_command(
+    preset: str | None = typer.Option(None, "--preset", help="选择 Agent 预设"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="新会话工作目录"),
     session_id: str | None = typer.Option(None, "--session", help="打开已完成的会话"),
     max_steps: int | None = typer.Option(None, "--max-steps", help="每轮请求步数上限，默认不限步数"),
@@ -326,7 +330,7 @@ def chat_command(
             trusted = trust_skills
             if trust_scope is not None and project_root(Path(config.workspace).resolve()) != trust_scope:
                 trusted = None
-            return _skill_options(config, skill, no_skills, skill_commands, trusted)
+            return _skill_options(replace(config, preset=preset), skill, no_skills, skill_commands, trusted)
 
         config = configure(session_id)
         if any(override is not None for override in (trust_project, trust_extensions, trust_skills)):

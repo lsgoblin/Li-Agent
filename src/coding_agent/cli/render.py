@@ -684,6 +684,8 @@ class StreamRenderer:
                 self.status(f"[扩展] {diagnostic}")
         if self.chat_status is not None:
             self.chat_status.observe(event)
+            if event.kind == "tool_end" and getattr(self.chat_status, "plugin_ui", None):
+                self.chat_status.plugin_ui.render(event.data)
         if self.transcript is not None:
             self.visual_event(event)
             return

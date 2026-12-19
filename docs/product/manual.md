@@ -167,6 +167,26 @@ uv run li-agent trust-project --workspace D:/work/demo --deny
 
 缺少可加载的文件或缺少键时回退到较低层。JSON 语法及结构错误、`runtime` 中的未知键会报错。只有最终选中的值会检查类型和范围，所选值无效时停止启动并指出来源与键，组合预算错误列出三个来源。提示省略设置值。
 
+### Agent 预设与插件
+
+`uv run li-agent chat --preset minimal` 只提供读取工具。默认 `coding` 由宿主选择工具，`review` 只读，搜索还要求宿主启用。SDK 可用 `AgentSession(config, preset="review")`。已有会话恢复绑定的组合。必需插件缺失、版本或授权变化时，先恢复原组合或新建会话，未决操作不会自动重放。
+
+自定义预设放在用户目录或受信项目的 `.coding-agent/presets/<名称>.toml`。内置名保留，同名自定义项优先选择受信项目文件。下面的 `inspect.toml` 可通过 `--preset inspect` 选用。
+
+```toml
+role = "Inspect files and report evidence."
+enabled_plugins = ["builtin.filesystem"]
+allowed_tools = ["read"]
+read_only = true
+```
+
+还可指定已配置的 `model`、`disabled_plugins` 和 `[plugin_config.demo]`。省略允许列表沿用宿主限制，空列表禁用全部；预设不能扩大宿主授权。项目资源信任与执行 Python 插件的授权分开。先审查代码，再由宿主按来源和 ID 授予声明过的能力。进程内插件没有沙箱。
+
+- 用 `/presets`、`/plugins`、`/plugins info ID`、`/tools`、`/capabilities`、`/prompt sections` 检查实际组合。`/plugins doctor` 查看诊断，`/usage` 按模型汇总请求，缺失用量显示未知。
+- 用 `/plugins disable ID` 临时停用，`/plugins enable ID` 仅恢复允许的选择。`/plugins reload` 在空闲时重载，已绑定的组合不能任意切换。
+- `/plan on` 进入只读规划，`/plan off` 恢复预设限制，宿主强制规划仍有效。在新 Coding 会话输入 `/review 范围`，核对草稿后发送。按需在允许列表包含 `builtin.todo`，模型可维护当前会话清单，`/todo` 查看进度。
+- 记忆默认关闭。显式选择 `builtin.memory` 后，还需在用户 `~/.coding-agent/settings.json` 中配置 `{"memoryProjects":{"/项目绝对根路径":true}}` 或由宿主授权。每项目最多 32 条，每条最多 500 字，最近 5 条可进入模型提示。只保存允许发给模型的内容，勿记录凭据。撤权停止访问，删除笔记需在授权有效时执行。
+
 ### 可执行项目扩展
 
 项目根内 `.coding-agent/extensions/extension.py` 可提供同步 `register(registry)` 函数，用既有工具注册表注册自定义工具，也可注册事件 hook、chat 命令和主任务请求视图变换。默认不加载，也不受项目运行设置、Skills、静态资源包或项目自身配置授权；扩展是用户显式授信的本地 Python 代码，在宿主进程内运行，不提供沙箱。

@@ -97,6 +97,8 @@ class ChatStatus:
             metrics = f"↑{number(usage['prompt_tokens'])} ↓{number(usage['completion_tokens'])} | CH见 /session"
         lines = [f"{self.phase} | {self.model} | {self.session} | {self.workspace}",
                  f"{budgets} | 摘要 {auto}" if width >= 60 else budgets, metrics]
+        if getattr(self, "plugin_ui", None):
+            lines.extend(self.plugin_ui.lines())
         def fit(line):
             result = ""
             for char in line:

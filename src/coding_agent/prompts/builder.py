@@ -18,10 +18,15 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
                   tool_info=None, extensions=None, scoped=False):
     registry = PromptRegistry()
     env = Environment(workspace, tuple(tool_names))
-    if config is None or selected(config, "builtin.coding"):
+    if config is not None and config.preset_role:
+        registry.add("host", "role", config.preset_role, order=10)
+    elif config is None or selected(config, "builtin.coding"):
         descriptor = next(item for item in BUILTINS if item.id == "builtin.coding")
         register_plugins([(descriptor, coding.register)], context_factory=lambda d: PluginContext(
             d, prompts=Registration(partial(registry.add, d.id))))
+    if config is not None:
+        from ..builtin.registry import register_prompts
+        register_prompts(registry, config, env.tools)
     registry.add("host", "environment", env.render(bash_path), order=20)
     for name in env.tools:
         info = (tool_info or {}).get(name)

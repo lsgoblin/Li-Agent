@@ -1,4 +1,4 @@
-# 插件运行时首日交接
+# 插件运行时两阶段交接
 
 2026-12-18，macOS，Python 3.12，`codex/plugin-harness`，基线 `8d2d571`。首日插件改动已通过最终独立审核，本地提交 `9659743`，未推送。首日 94 个 HAR、6 个 BPL 的逐项清单及阶段测试见本地当天任务记录。06 的独立记录见[默认 Agent 构建](log-20261218-agent-harness.md)。
 
@@ -66,6 +66,37 @@ def register(ctx):
 
 基于上轮候选仅叠加上述三处代码与测试，保留基线预算实现。独立副本已核对模块路径，未导入原工作区源码或分词模块。控制用例从 2 失败、2 通过变为 4 通过，另有旧入口与 wheel 借入 4 通过。macOS、Python 3.12、200 列、短临时目录下运行 `pytest -q tests -k 'not live'`，1287 通过、14 跳过、70 未选、1 失败。唯一失败为 `test_clipboard_image_reports_no_image`，在干净 `8d2d571` 同环境复现。FIX-023 的两项终端按键测试本次在基线和候选均通过。本轮未运行在线或 Windows 测试。
 
-## 次日复验
+## 首日交接时的复验计划（历史）
 
 按次日计划接入完整事件和决策 Hook，再验证取消、审批及参数变更后重新检查。接入配置覆盖与预设后复验三入口、会话恢复、缺失版本、撤权、Minimal 和 Review 的直接及间接写入限制。完整子任务、管理界面、插件状态与服务依赖仍属后续范围。未覆盖 Windows、原生终端按键联验、其余在线用例与远程插件生态。FIX-023 仍开放。
+
+<a id="stage-two"></a>
+## 第二阶段集成验收 · 2026-12-19
+
+父版本 `8f78074`。16～19 原六例在两份副本通过，联合 138 通过。20～22 修复欢迎页、打开及历史分叉的 Plan 限制后，独审 floor 47 通过、controls 56 通过，套件有重叠。24 另修复连续重载时丢失技能快照，并将内置命令路由移到静态清单。第二阶段集成候选待独立复核。
+
+设计、台账各 180 个编号，集合一致且无重复。首阶段 94 HAR、6 BPL，第二阶段 65 HAR、6 BPL 已勾选。剩余 9 个 HAR-11-01～09 属于任务 23。委派和 Plan 调用宿主，Todo 和记忆各自使用存储，Review 通过预设与工具表工作。没有插件请求另一插件提供服务，保留待排期。勾选数为交付追踪，不代表每个环境都已实测。
+
+### 架构验收逐项记录
+
+按[设计顺序](../design/plugin-harness.md#acceptance)列出。测试相对 `tests/coding_agent/`。
+
+1. 工具注册。插件通过 `ctx.tools.register` 加入实际工具表，`plugin_runtime/test_registration.py` 校验归属、整体回滚和撤权，无需修改主循环。
+2. 命令注册。`test_plugin_commands.py` 经聊天调用外部 echo 和临时内置 sample，清单提供名称与说明，分发无需逐项写入 CLI。
+3. 提示注册。`prompts/test_sections.py` 检查动态、静态、条件段的顺序和实际请求，插件无需修改构建器。
+4. 内置插件。`builtin/registry.py` 声明 ID 和能力，各类入口经 `register_plugins` 注册。Usage Monitor 的命令经真实聊天测试，缺失用量保持未知。
+5. 受信插件。`plugin_runtime/test_discovery.py` 在独立目录放置清单与 Python 入口，无授权不导入，获授权后宿主加载。
+6. 禁用 Shell。`builtin/test_groups.py`、提示段测试和隔离检查核对模型声明、提示和分发均无 Bash，伪造调用未创建文件。
+7. 只读。隔离检查保留 read，edit、write 查找失败，实际伪造请求不能改变样本。
+8. Minimal。`harness/test_presets.py` 与隔离检查确认请求只有 read，读取成功，命令快捷方式和模型写入被拒绝。
+9. Review。`builtin/test_review_memory.py::test_review_copy` 从聊天及 SDK 读取文件，拒绝写入、Shell 和委派，前后文件快照一致。搜索关闭时不强开。
+10. 加载失败。`test_plugin_commands.py` 和 `test_extension_runtime.py` 校验来源、脱敏、激活回滚和同根授权复核。
+11. 重载。旧扩展运行中延迟切换，空闲重载不重复注册，清理旧实例。`test_ui_settings.py::test_chat_reload_applies_then_reports_no_change` 验证连续重载保留比较快照。
+12. 恢复。`harness/test_presets.py` 覆盖缺失、版本变化、撤权和必需插件注册失败，拒绝时不先追加追问。审批否决保留请求，旧异步任务无法访问下一轮状态。
+13. 组合。`test_cli_and_sdk` 从 CLI、SDK 和分叉恢复覆盖 Coding、Minimal、Review，共用构建器。`harness/test_builder.py` 另测 CLI、SDK、RPC 默认组合。
+14. 真实任务。仅发送合成订单、价格、看板及标准工具上下文。配置模型在独立 HOME 与工作区读三份输入，写汇总、改看板、回读两份输出。独立脚本检查完成状态、步数、工具范围、输入未改、文件集合、逐项净额、看板和回读。茶 375、墨 420、笔 210，合计 1005 分，保留 owner 和 revision。禁用子进程，不加载项目扩展和技能。
+15. 对照。迁移前 `996719a` 与候选各 4 步、7 次工具调用，均通过上列 8 项检查。输入/输出 Token 分别为 5473/677、5157/686。最初隔离进程返回 403，保留系统网络设置后重试成功。单次样本不作性能推断。
+
+### 回归范围
+
+macOS，原项目虚拟环境、200 列、短临时目录，在独立导出中运行 `python -m pytest -q -k 'not live' tests`，确认导入各自源码。迁移前 1142 通过，第二阶段 1386 通过。两版各 14 跳过、70 未选，均仅 `test_input_shortcuts.py::test_clipboard_image_reports_no_image` 失败。macOS 返回仅支持 Windows，断言期待空图提示，沿用 FIX-023。独审用例、专项与权限检查另跑 67 通过，未并入全量计数。Windows、原生终端按键、其余在线覆盖、远程插件生态和未触发的服务依赖不在本次结论内。

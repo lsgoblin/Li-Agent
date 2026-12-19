@@ -3,6 +3,7 @@
 import asyncio
 import inspect
 import signal
+import sys
 from dataclasses import replace
 from collections.abc import Callable, Coroutine
 from contextlib import ExitStack
@@ -22,6 +23,8 @@ from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from rich.text import Text
 from .transcript import Transcript
+from .plugin_ui import ChatPluginUI
+from . import plugin_view
 
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
@@ -29,9 +32,11 @@ from coding_agent.config import Config, project_root
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.builtin.registry import PLUGIN_COMMANDS
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import export_text, redact
+from coding_agent.harness.preset import apply_preset, check_required
 from coding_agent.core.extensions import (
     ExtensionCommandContext, WorkspaceExtensions, format_extension_diagnostic, refresh_chat_extension,
 )
@@ -209,6 +214,7 @@ def apply_ui(prompt, ui) -> list[str]:
     app = getattr(prompt, "app", None)
     if app is not None:
         keys, diagnostics = build_keybindings(view, lambda: prompt, ui.overrides(), [])
+        prompt.key_bindings = keys
         app.key_bindings = keys
         # _CombinedRegistry 按窗口/控件缓存合并结果，换绑定后需清缓存才生效。
         registry = getattr(getattr(app, "key_processor", None), "_bindings", None)
@@ -316,6 +322,8 @@ async def _chat(
     rich_terminal = console.is_terminal and not console.is_dumb_terminal
     if full_screen and not rich_terminal:
         raise ValueError("全屏 chat 需要支持终端交互的 TTY。")
+    # 欢迎页和会话回调可以重建工作区配置，但不能解除入口宿主施加的限制。
+    initial_host_plan = config.host_plan_mode
     startup_workspace = None
     default_model = config.model
     if session_id is None and rich_terminal and configure_workspace is not None:
@@ -326,6 +334,18 @@ async def _chat(
         startup_workspace, default_model = config.workspace, config.model
         if model != default_model:
             config = replace(config, model=model, fallback_models=tuple(dict.fromkeys((default_model, *config.fallback_models))))
+    base_config = config
+
+    def resolve_preset(current, selected):
+        if initial_host_plan or base_config.host_plan_mode:
+            current = replace(current, plan_mode=True, _host_plan_mode=True)
+        if selected is None:
+            return apply_preset(current)
+        workspace = Path(store.workspace(selected) or current.workspace)
+        current = current.with_session_plan(store.plan_mode(selected))
+        return apply_preset(current.for_workspace(workspace), store.preset(selected))
+
+    config = await run_disk(resolve_preset, config, session_id)
     if rich_terminal:
         size = console.size
         console.print(chat_banner(size.width, size.height), justify="center")
@@ -391,8 +411,11 @@ async def _chat(
         elif configure is not None:
             updated = await run_disk(configure, selected, store)
         else:
-            return config
-        return replace(updated, model=config.model, fallback_models=config.fallback_models)
+            updated = base_config
+        updated = replace(updated, model=config.model, fallback_models=config.fallback_models)
+        if selected is not None and session_id is None and disabled_here:
+            updated = replace(updated, disabled_plugins=(*updated.disabled_plugins, *sorted(disabled_here)))
+        return await run_disk(resolve_preset, updated, selected)
 
     def skill_workspace() -> str:
         return bound_workspace()
@@ -523,12 +546,35 @@ async def _chat(
             inputs.pending()
             print_chat("审批操作后的排队消息仍保留，可用 /take 取回再提交。")
 
+    plugin_ui = ChatPluginUI(feedback) if rich_terminal and sys.stdin.isatty() and isinstance(prompt, PromptSession) else None
+    status.plugin_ui = plugin_ui
+    if plugin_ui:
+        cleanup.callback(plugin_ui.close)
+
+    disabled_here = set()
+    load_errors = []
+    load_ms = 0.0
+
     def refresh_extensions(*, reload: bool = False) -> None:
-        nonlocal extension_runtime
+        nonlocal extension_runtime, load_ms
+        started = monotonic()
         root = project_root(Path(bound_workspace()).resolve())
         extension_config = config.for_workspace(Path(bound_workspace()))
         extension_runtime, diagnostics = refresh_chat_extension(
             extension_runtime, extension_config, root=root, reserved_commands=COMMAND_NAMES, reload=reload)
+        if reload:
+            load_ms = (monotonic() - started) * 1000
+            load_errors.clear()
+        load_errors.extend(format_extension_diagnostic(d) for d in diagnostics if d.kind != "info")
+        del load_errors[:-100]
+        try:
+            check_required(extension_config, extension_runtime)
+        except ValueError:
+            if plugin_ui:
+                plugin_ui.close()
+            raise
+        if plugin_ui:
+            plugin_ui.attach(extension_runtime, prompt, ui, full_screen)
         for diagnostic in diagnostics:
             feedback(format_extension_diagnostic(diagnostic))
 
@@ -541,7 +587,15 @@ async def _chat(
     async def run_shell_shortcut(kind: str, command: str) -> None:
         """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
         from coding_agent.plugin_runtime.permissions import check_tool
-        if not await check_tool(config.for_workspace(Path(bound_workspace())), extension_runtime, "bash"):
+        from coding_agent.plugin_runtime.hooks import decide
+        from coding_agent.core.extensions import can_borrow_extensions
+        try:
+            refresh_extensions()
+        except (OSError, RuntimeError, ValueError) as exc:
+            feedback(str(exc), error=True)
+            return
+        bound = config.for_workspace(Path(bound_workspace()))
+        if not await check_tool(bound, extension_runtime, "bash", {"command": command}):
             feedback("当前工具权限禁止执行命令", error=True)
             return
         try:
@@ -559,6 +613,10 @@ async def _chat(
             return
         if meta.get("decision") == "deny":
             feedback("该命令被安全策略拒绝，未执行。", error=True)
+            return
+        if ((extension_runtime.active and not await run_disk(can_borrow_extensions, extension_runtime, bound))
+                or not await decide(extension_runtime, "after_tool_call", tool_name="bash", result=result)):
+            feedback("插件策略未允许展示或保存命令结果。", error=True)
             return
         marker = "!!" if kind == "local" else "!"
         print_chat(f"{marker} {command}", markup=False, highlight=False, emoji=False)
@@ -626,6 +684,18 @@ async def _chat(
             # 空闲时 Ctrl+C 清掉当前输入。
             share_preview = None
             continue
+        if isinstance(message, tuple) and plugin_ui:
+            key, inputs.draft = message
+            try:
+                refresh_extensions()
+                if key in plugin_ui.shortcuts:
+                    _, callback = plugin_ui.shortcuts[key]
+                    result = callback()
+                    if inspect.isawaitable(result):
+                        await result
+            except (Exception, SystemExit) as exc:
+                feedback(f"插件快捷键失败：{type(exc).__name__}", error=True)
+            continue
         stripped = message.strip()
         if not stripped:
             continue
@@ -644,7 +714,9 @@ async def _chat(
             continue
         resume_current = False
         try:
-            if stripped != "/reload":
+            if stripped.split() == ["/plugins", "reload"]:
+                stripped = "/reload"
+            if stripped.split()[0] not in {"/reload", "/exit", "/new", "/open"}:
                 refresh_extensions()
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
@@ -663,6 +735,57 @@ async def _chat(
                     else:
                         if isinstance(result, str) and result:
                             feedback(result)
+                    continue
+                if command in PLUGIN_COMMANDS:
+                    from coding_agent.builtin.commands import dispatch
+                    updated, notice, request = await run_disk(dispatch, command, args, config, store, session_id)
+                    feedback(notice)
+                    if updated is not config:
+                        config = updated
+                        skills = SkillCache(config)
+                        refresh_extensions(reload=True)
+                    if request:
+                        inputs.draft = request
+                    continue
+                if command == "/plugins" and args != ["doctor"]:
+                    if not args or (len(args) == 2 and args[0] == "info"):
+                        feedback(await run_disk(plugin_view.describe, config, extension_runtime, args[1] if args else None))
+                    elif len(args) == 2 and args[0] in ("enable", "disable"):
+                        key, enable = args[1], args[0] == "enable"
+                        updated = await run_disk(plugin_view.toggle, config, extension_runtime, key, enable,
+                                                 disabled_here, session_id)
+                        if updated is not config:
+                            config = updated
+                            if enable:
+                                disabled_here.discard(key)
+                            else:
+                                disabled_here.add(key)
+                            skills = SkillCache(config)
+                            refresh_extensions(reload=True)
+                        feedback(await run_disk(plugin_view.describe, config, extension_runtime, key))
+                    else:
+                        raise ValueError("用法：/plugins [info|enable|disable <ID> | reload | doctor]")
+                    continue
+                if command in ("/plugins", "/tools", "/prompt", "/presets", "/capabilities"):
+                    expected = {"/plugins": ["doctor"], "/prompt": ["sections"]}.get(command, [])
+                    if args != expected:
+                        raise ValueError("用法：" + " ".join([command, *expected]))
+                    if command == "/presets":
+                        feedback(await run_disk(plugin_view.presets, config))
+                    else:
+                        view = "doctor" if command == "/plugins" else command
+                        current = replace(config, model=current_model())
+                        if view == "doctor":
+                            issues = list(load_errors)
+                            try:
+                                issues.extend(await plugin_view.inspect_turn(view, current, extension_runtime, store, session_id))
+                            except (ValueError, RuntimeError, OSError) as exc:
+                                issues.append(str(exc))
+                            issues.extend(format_extension_diagnostic(d) for r in extension_runtime._runtimes()
+                                          for d in r.diagnostics if d.kind != "info")
+                            feedback(f"最近加载 {load_ms:.2f} ms · " + ("\n".join(dict.fromkeys(issues)) or "未发现插件错误"))
+                        else:
+                            feedback(await plugin_view.inspect_turn(view, current, extension_runtime, store, session_id))
                     continue
                 if command == "/model":
                     if len(args) > 1:
@@ -703,6 +826,9 @@ async def _chat(
                     workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
                     if not workspace:
                         raise ValueError("会话缺少有效工作区绑定。")
+                    if session_id is None:
+                        config = await run_disk(apply_preset, replace(config, preset_digest=None))
+                        skills.config = config
                     # UI 设置：设置文件读取失败时保留上一份可用配置；内容未变则不重复应用。
                     fresh = resolve_ui_settings(config, workspace)
                     if fresh.load_failed:
@@ -951,10 +1077,12 @@ async def _chat(
                 elif command == "/new":
                     clear_pending()
                     config = await config_for(None)
+                    disabled_here.clear()
+                    skills = SkillCache(config)
                     session_id = None
-                    refresh_extensions()
                     prompt = make_prompt()
                     bind_status()
+                    refresh_extensions(reload=True)
                     await restore_history()
                     attach_completions()
                     print_chat("已切换到新会话。")
@@ -972,10 +1100,15 @@ async def _chat(
                         turn = int(args[0]) if len(args) == 1 else None
                     except ValueError:
                         raise ValueError("用法：/fork [轮次] 或 /fork --message N 或 /fork --node N，编号须为正整数。") from None
-                    session_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message, node=selected_node, summary=with_summary)
+                    child_id = await run_disk(store.fork, parent_id, turn=turn, message=selected_message,
+                                              node=selected_node, summary=with_summary)
+                    config = await run_disk(resolve_preset, config, child_id)
+                    session_id = child_id
+                    skills = SkillCache(config)
                     clear_pending()
                     prompt = make_prompt()
                     bind_status()
+                    refresh_extensions(reload=True)
                     await restore_history()
                     attach_completions()
                     print_chat(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
@@ -1015,12 +1148,14 @@ async def _chat(
                             continue
                         print_chat("已携带离开分支摘要。" if item["text"] else "无需要携带的新增历史。")
                     config = selected_config
+                    disabled_here.clear()
+                    skills = SkillCache(config)
                     session_id = selected
                     offer_approval = opened.stop_reason == "requires_approval"
-                    refresh_extensions()
                     clear_pending()
                     prompt = make_prompt()
                     bind_status()
+                    refresh_extensions(reload=True)
                     await restore_history()
                     attach_completions()
                     print_chat(f"已打开会话 {session_id}", markup=False)

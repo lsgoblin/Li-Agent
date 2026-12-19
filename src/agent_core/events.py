@@ -13,6 +13,8 @@ class RunEvent:
         "run_start", "turn_start", "text_delta", "reasoning_delta",
         "message_end", "tool_start", "tool_update", "tool_end", "turn_end", "error", "run_end",
         "retry_wait", "retry_end",
+        "session_start", "session_end", "agent_start", "agent_end", "agent_error",
+        "after_model_response", "after_compaction",
     ]
     run_id: str
     sequence: int
