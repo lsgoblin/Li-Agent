@@ -1,0 +1,335 @@
+{
+  "model": "DeepSeek-V4.1-Flash",
+  "cases": {
+    "direct": {
+      "stop": "done",
+      "steps": 1,
+      "tokens_in": 1071,
+      "tokens_out": 142,
+      "tools": [],
+      "expected": [
+        [
+          "9ZAA3XA",
+          "正在复核",
+          3,
+          1
+        ],
+        [
+          "LPTAJSU",
+          "已经归档",
+          1,
+          2
+        ]
+      ],
+      "actual": [
+        [
+          "9ZAA3XA",
+          "正在复核",
+          3,
+          1
+        ],
+        [
+          "LPTAJSU",
+          "已经归档",
+          1,
+          2
+        ]
+      ],
+      "matched": true
+    },
+    "followup": {
+      "stop": "done",
+      "steps": 1,
+      "tokens_in": 1147,
+      "tokens_out": 88,
+      "tools": [],
+      "expected": [
+        "green",
+        "red"
+      ],
+      "actual": [
+        "green",
+        "red"
+      ],
+      "matched": true
+    },
+    "css": {
+      "stop": "done",
+      "steps": 3,
+      "tokens_in": 3610,
+      "tokens_out": 429,
+      "tools": [
+        "read_image",
+        "read",
+        "edit"
+      ],
+      "expected": [
+        [
+          "Save",
+          "green"
+        ],
+        [
+          "Share",
+          "blue"
+        ],
+        [
+          "Export",
+          "red"
+        ]
+      ],
+      "actual": [
+        [
+          "Save",
+          "green"
+        ],
+        [
+          "Share",
+          "blue"
+        ],
+        [
+          "Export",
+          "red"
+        ]
+      ],
+      "matched": true
+    },
+    "browser": {
+      "stop": "done",
+      "steps": 3,
+      "tokens_in": 3135,
+      "tokens_out": 156,
+      "tools": [
+        "browser.open",
+        "browser.screenshot"
+      ],
+      "expected": [
+        "8HZP938",
+        "B",
+        86,
+        "D",
+        29
+      ],
+      "actual": [
+        "8HZP938",
+        "B",
+        86,
+        "D",
+        29
+      ],
+      "matched": true
+    },
+    "chat": {
+      "stop": "done",
+      "steps": 1,
+      "tokens_in": 1123,
+      "tokens_out": 96,
+      "tools": [],
+      "expected": [
+        [
+          "WDS93T7J",
+          "报告导出",
+          971
+        ],
+        [
+          "3KYVKX62",
+          "消息回放",
+          167
+        ],
+        [
+          "T33CC4JB",
+          "指令解析",
+          769
+        ]
+      ],
+      "actual": [
+        [
+          "WDS93T7J",
+          "报告导出",
+          971
+        ],
+        [
+          "3KYVKX62",
+          "消息回放",
+          167
+        ],
+        [
+          "T33CC4JB",
+          "指令解析",
+          769
+        ]
+      ],
+      "matched": true
+    },
+    "dense": {
+      "stop": "done",
+      "steps": 3,
+      "tokens_in": 3203,
+      "tokens_out": 403,
+      "tools": [
+        "browser.open",
+        "browser.snapshot",
+        "browser.screenshot"
+      ],
+      "expected": [
+        [
+          "TV5LCTAD",
+          "消息回放",
+          940,
+          "通过"
+        ],
+        [
+          "GRLRLW6R",
+          "指令解析",
+          139,
+          "等待"
+        ],
+        [
+          "KNLW2STE",
+          "用量统计",
+          390,
+          "通过"
+        ],
+        [
+          "CTSTADPR",
+          "消息回放",
+          962,
+          "通过"
+        ]
+      ],
+      "actual": [
+        [
+          "TV5LCTAD",
+          "消息回放",
+          940,
+          "通过"
+        ],
+        [
+          "GRLRLW6R",
+          "指令解析",
+          139,
+          "等待"
+        ],
+        [
+          "KNLW2STE",
+          "用量统计",
+          390,
+          "通过"
+        ],
+        [
+          "CTSTADPR",
+          "消息回放",
+          962,
+          "通过"
+        ]
+      ],
+      "matched": true
+    }
+  },
+  "session_checks": {
+    "direct": "refused",
+    "chat": "refused",
+    "css": "omitted",
+    "browser": "omitted",
+    "dense": "omitted"
+  },
+  "css_render": {
+    "before": [
+      [
+        "export",
+        50,
+        64,
+        132,
+        56,
+        "rgb(37, 99, 235)"
+      ],
+      [
+        "save",
+        204,
+        64,
+        132,
+        56,
+        "rgb(220, 38, 38)"
+      ],
+      [
+        "share",
+        358,
+        64,
+        132,
+        56,
+        "rgb(22, 163, 74)"
+      ]
+    ],
+    "actual": [
+      [
+        "export",
+        358,
+        64,
+        132,
+        56,
+        "rgb(220, 38, 38)"
+      ],
+      [
+        "save",
+        50,
+        64,
+        132,
+        56,
+        "rgb(22, 163, 74)"
+      ],
+      [
+        "share",
+        204,
+        64,
+        132,
+        56,
+        "rgb(37, 99, 235)"
+      ]
+    ],
+    "target": [
+      [
+        "export",
+        358,
+        64,
+        132,
+        56,
+        "rgb(220, 38, 38)"
+      ],
+      [
+        "save",
+        50,
+        64,
+        132,
+        56,
+        "rgb(22, 163, 74)"
+      ],
+      [
+        "share",
+        204,
+        64,
+        132,
+        56,
+        "rgb(37, 99, 235)"
+      ]
+    ],
+    "layout_colors": true,
+    "png_identical": true,
+    "changed": true
+  },
+  "sha256": {
+    "1.png": "1e41f450ae8be18d17c3c907d66a6b0eae4483c962b9fefbc4f880302caeb485",
+    "2.png": "9fcae4102df6b8c9b228bb0fc67c1d87e0e139ae3c0ff2dc4ed696793aac726a",
+    "actual.css": "aa521f968b6211905d883f45cfde53573a0aafed98578471f5e2a577c756d451",
+    "actual.png": "4ef4f0f01fed514378829ec6c171f7b181bb8fa9fbf7ca2f50b2c54f7c664435",
+    "browser.png": "08123fda4909880d382cbc49fb357d34f53a04f0a12f57bb25d4819347250b51",
+    "dense-capture.png": "36869c6133f2f28a33df3a795445b77066469bbab92d8df0089989cc88a37cd2",
+    "dense.png": "7252d9ce4a348beaebbaee74755fe5427a16160e6be67eb953468312e296bcc2",
+    "initial.css": "5594f6025d71f675122793da4923e442f7d580c23e2153c1342385d401dd459e",
+    "initial.png": "8e5984197bb87755d67d5676ef89df54758251a0d518a41aec360464013fd5b4",
+    "target.png": "4ef4f0f01fed514378829ec6c171f7b181bb8fa9fbf7ca2f50b2c54f7c664435"
+  },
+  "totals": {
+    "steps": 12,
+    "tokens_in": 13289,
+    "tokens_out": 1314
+  }
+}

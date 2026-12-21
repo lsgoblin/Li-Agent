@@ -788,7 +788,7 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 
 需要审批的命令不会因模型说“同意”而执行。批准来自明确的用户入口，审批参数不在模型工具 Schema 中。程序不保证外部工具副作用恰好执行一次。若你自行完成被暂停的工作，应另开会话明确告知实际操作，不要再批准旧工具请求。
 
-图片输入支持 `run --image` 文件入口，以及 chat 的 `/image` 文件附加与 Windows `/paste-image` 剪贴板粘贴；非 Windows 剪贴板、真实视觉模型效果和原生 POSIX 终端尚未验证。图片能力依赖显式配置的模型白名单，不是自动探测，5 MiB 是本地文件校验上限而非模型接受保证。其他能力和已知限制见[功能清单](features.md)。
+图片输入支持 `run --image` 文件入口，以及 chat 的 `/image` 文件附加与 Windows `/paste-image` 剪贴板粘贴；[DeepSeek-V4.1-Flash 视觉样例](../reports/20261221-vision/README.md)覆盖多图、追问与截图读数。非 Windows 剪贴板和原生终端窗口尚未验证。图片能力依赖显式配置的模型白名单，不是自动探测，5 MiB 是本地文件校验上限而非模型接受保证。其他能力和已知限制见[功能清单](features.md)。
 
 若要进行编程能力评测，请阅读 [评测任务说明](../../evals/tasks/README.md)。固定五题结果只代表选定子集，不是完整基准成绩，也不能替代真实项目使用验收。
 相关文档：[文档导航](../README.md)、[功能清单](features.md)、[实现契约](../spec/runtime-events.md)、[阶段记录](../history/archive/day08-log.md)。

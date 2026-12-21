@@ -65,6 +65,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [默认模型视觉验收](reports/20261221-vision/README.md) | 双图、会话追问、看图改 CSS、浏览器截图和聊天附图 |
 | [Day 1](history/archive/day01-log.md) | 工程分层与本地工具 |
 | [Day 2](history/archive/day02-log.md) | 模型流适配与最小 Agent 闭环 |
 | [Day 3](history/archive/day03-log.md) | 上下文预算、摘要与会话恢复 |
