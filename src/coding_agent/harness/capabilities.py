@@ -24,6 +24,7 @@ class AgentCapabilities:
     scoped: bool
     scope: ToolScope
     tool_info: dict = field(default_factory=dict)
+    delegated: bool = False
 
     @property
     def protected(self):
@@ -36,7 +37,8 @@ class AgentCapabilities:
         config = self.config
         return build_preview(Path(config.workspace), self.registry.names(), shell_path(config),
                              config.input_token_budget, self.catalog, config=config,
-                             tool_info=self.tool_info, extensions=self.extensions, scoped=self.scoped)
+                             tool_info=self.tool_info, extensions=self.extensions, scoped=self.scoped,
+                             delegated=self.delegated)
 
     @cached_property
     def prompt(self):

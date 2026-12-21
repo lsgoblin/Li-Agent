@@ -10,6 +10,9 @@ class Section:
     text: str
     order: int
     category: str = "system"
+    contributors: tuple[str, ...] = ()
+    private: bool = False
+    kind: str = "instruction"
 
 
 @dataclass(frozen=True)
@@ -30,10 +33,10 @@ class PromptRegistry:
     def __init__(self):
         self.sections = {}
 
-    def add(self, source, name, text, *, order, category="system"):
+    def add(self, source, name, text, *, order, category="system", contributors=(), private=False, kind="instruction"):
         if (source, name) in self.sections:
             raise ValueError("提示段来源和名称重复")
-        self.sections[source, name] = Section(source, name, text, order, category)
+        self.sections[source, name] = Section(source, name, text, order, category, contributors, private, kind)
 
     def render(self, paths):
         return PromptPreview(tuple(sorted(self.sections.values(), key=lambda item: item.order)), paths)

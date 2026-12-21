@@ -10,9 +10,9 @@ from ...core.tools.write import WRITE
 
 def register(ctx, workspace, catalog):
     for tool, summary, guidance in (
-        (READ, "Read a file.", "Inspect relevant content before changing it."),
-        (EDIT, "Edit matching text.", "Use exact matches within the workspace."),
-        (WRITE, "Write a file.", "Check the destination before replacing content."),
+        (READ, "Read lines.", "Use offset (1-based) and limit. Reuse current text."),
+        (EDIT, "Edit workspace text.", "Match old_string once, exactly."),
+        (WRITE, "Write whole files.", "Check the target."),
     ):
         options = {"workspace_root": workspace}
         if tool is READ and catalog is not None:

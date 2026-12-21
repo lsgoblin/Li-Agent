@@ -91,19 +91,19 @@ async def test_memory_project_and_revocation(host, tmp_path):
         assert "pytest" not in (await execute(action="search", text="absent")).content
     second = await AgentBuilder.build(config.for_workspace(other))
     async with second.turn([]) as caps:
-        assert "pytest" not in caps.prompt[0]
+        assert "unit suite uses pytest" not in caps.prompt[0]
         assert (await caps.registry.get("memory").execute(action="search")).content == "[]"
     async with agent.turn([]) as caps:
-        assert "pytest" in caps.prompt[0]
+        assert "unit suite uses pytest" in caps.prompt[0]
         grants(other)
         assert not (await caps.registry.get("memory").execute(action="search")).ok
     async with agent.turn([]) as caps:
-        assert not caps.registry.names() and "pytest" not in caps.prompt[0]
+        assert not caps.registry.names() and "unit suite uses pytest" not in caps.prompt[0]
     grants(host.workspace)
     async with agent.turn([]) as caps:
         await caps.registry.get("memory").execute(action="forget", text="unit suite uses pytest")
     async with agent.turn([]) as caps:
-        assert "pytest" not in caps.prompt[0]
+        assert "unit suite uses pytest" not in caps.prompt[0]
 
 
 async def test_memory_actual_request_and_late_revocation(host, monkeypatch):

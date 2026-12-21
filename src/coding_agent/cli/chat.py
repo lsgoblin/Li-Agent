@@ -812,9 +812,13 @@ async def _chat(
                         raise ValueError("用法：/plugins [info|enable|disable <ID> | reload | doctor]")
                     continue
                 if command in ("/plugins", "/tools", "/prompt", "/presets", "/capabilities"):
-                    expected = {"/plugins": ["doctor"], "/prompt": ["sections"]}.get(command, [])
-                    if args != expected:
-                        raise ValueError("用法：" + " ".join([command, *expected]))
+                    if command == "/prompt":
+                        if args not in ([], ["sections"], ["stats"], ["show"], ["show", "raw"]):
+                            raise ValueError("用法：/prompt [sections|stats|show [raw]]")
+                        if args and args != ["sections"]:
+                            command = " ".join([command, *args])
+                    elif args != (["doctor"] if command == "/plugins" else []):
+                        raise ValueError("用法：" + ("/plugins doctor" if command == "/plugins" else command))
                     if command == "/presets":
                         feedback(await run_disk(plugin_view.presets, config))
                     else:
@@ -830,7 +834,9 @@ async def _chat(
                                           for d in r.diagnostics if d.kind != "info")
                             feedback(f"最近加载 {load_ms:.2f} ms · " + ("\n".join(dict.fromkeys(issues)) or "未发现插件错误"))
                         else:
-                            feedback(await plugin_view.inspect_turn(view, current, extension_runtime, store, session_id))
+                            feedback(await plugin_view.inspect_turn(
+                                view, current, extension_runtime, store, session_id,
+                                terminal=prompt if rich_terminal else None))
                     continue
                 if command == "/model":
                     if len(args) > 1:

@@ -138,3 +138,48 @@ async def test_open_with_explicitly_restored_selection(host, monkeypatch, capsys
                         "/plugins disable builtin.shell", "/open last", "/usage", "/capabilities")
     assert "会话 · 1 请求" in text and "已选内置及活动扩展：" in text
     assert "builtin.shell" not in text.split("已选内置及活动扩展：")[-1]
+
+
+async def test_prompt_stats(host, monkeypatch, capsys):
+    plugin(Path(host.workspace), """
+from pathlib import Path
+def dynamic(env):
+    with Path("count").open("a") as f: f.write("x")
+    return "hidden-body"
+def register(ctx):
+    ctx.prompts.register("sample", dynamic)
+""", capabilities=["prompts"])
+    config = replace(host, trust_project_extensions=True, plugin_grants={"project:demo": ("prompts",)})
+    text = await script(config, monkeypatch, capsys, "/prompt", "/prompt sections", "/prompt stats")
+    assert text.count("sample · demo") == 3 and "hidden-body" not in text
+    assert "变换前" in text and "Token" in text and "Schema" in text
+    assert Path("count").read_text() == "xxx"
+
+
+async def test_prompt_privacy(host, monkeypatch, capsys):
+    root = Path(host.workspace)
+    (root / "AGENTS.md").write_text("rule-sentinel")
+    plugin(root, 'def register(ctx): ctx.prompts.register("custom", "external-sentinel")', capabilities=["prompts"])
+    config = replace(host, trust_project_extensions=True, plugin_grants={"project:demo": ("prompts",)})
+    text = await script(config, monkeypatch, capsys, "/prompt show", "/prompt show raw", "/prompt stats")
+    assert "已遮盖" in text and "已取消" in text and "sentinel" not in text
+    assert "Separate observed" in text
+
+
+async def test_raw_requires_separate_local_confirmation(host, monkeypatch):
+    from coding_agent.cli import plugin_view
+
+    (Path(host.workspace) / "AGENTS.md").write_text("local-rule-marker")
+    args = ("/prompt show raw", host, None, None, None)
+    assert "已取消" in await plugin_view.inspect_turn(*args)
+
+    class Terminal:
+        async def prompt_async(self, message):
+            return next(answers)
+
+    answers = iter(["no", "SHOW"])
+    monkeypatch.setattr(plugin_view, "PromptSession", Terminal)
+    monkeypatch.setattr(plugin_view.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(plugin_view.sys.stdout, "isatty", lambda: True)
+    assert "local-rule-marker" not in await plugin_view.inspect_turn(*args, terminal=Terminal())
+    assert "local-rule-marker" in await plugin_view.inspect_turn(*args, terminal=Terminal())

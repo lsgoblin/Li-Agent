@@ -16,8 +16,9 @@ def command(args, config, store, session_id):
 
 
 def register(ctx):
-    ctx.prompts.register("plan", "Plan only. Inspect the available evidence and propose actionable steps, risks and "
-                         "verification. Do not make changes or delegate tasks. Wait for the user to exit plan mode.",
+    ctx.prompts.register("plan", "Plan only. Inspect first. Ask only about unresolved decisions. "
+                         "Give the goal, ordered changes, risks, checks and acceptance criteria. "
+                         "Do not modify or delegate. Wait for the user to exit plan mode, even after verbal agreement.",
                          order=12)
 
 

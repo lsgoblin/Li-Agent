@@ -195,6 +195,7 @@ async def test_chat_uses_current_terminal_for_child_approval(tmp_path, monkeypat
 
     async def stream(messages, schemas, **_):
         history = results(messages)
+        assert ("assigned task" in messages[0]["content"]) == (user_task(messages) == "需要审批的子任务")
         if user_task(messages) == "主任务" and not history:
             yield tool("delegate_task", task="需要审批的子任务")
             yield StreamEvent("done", finish_reason="tool_calls")

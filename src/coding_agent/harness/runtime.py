@@ -30,14 +30,14 @@ class AgentRuntime:
     borrowed: WorkspaceExtensions | ExtensionRuntime | None
 
     @asynccontextmanager
-    async def turn(self, messages, *, delegation=False, activate=True):
+    async def turn(self, messages, *, delegation=False, delegated=False, activate=True):
         config = self.config
         await run_disk(config.check_workspace_binding)
         scoped = config.effective_permissions == "workspace-write" or project_only(messages)
         tools = build_default_registry(
             config.workspace, bash_path=shell_path(config), bash_options=config.bash_options,
             bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
-            skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegation and not scoped)
+            skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegation and not scoped and not delegated)
         builtin_names = set(tools.names())
         extensions = self.borrowed
         owned = extensions is None or not await run_disk(can_borrow_extensions, extensions, config)
@@ -72,7 +72,7 @@ class AgentRuntime:
                     info = ToolInfo(name, tool.description, source, "tools", tool.description, "")
                 records[name] = info
             with turn_state(config, extensions, activate):
-                yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records)
+                yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records, delegated)
         finally:
             scope.close()
             if owned:

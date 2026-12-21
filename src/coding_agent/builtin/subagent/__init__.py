@@ -15,5 +15,6 @@ DELEGATE_TASK = Tool(
 
 
 def register(ctx):
-    ctx.tools.register(replace(DELEGATE_TASK), summary="Delegate one independent task.",
-                       guidance="Specify the scope, constraints and expected result.")
+    ctx.tools.register(replace(DELEGATE_TASK), summary="Delegate one independent outcome.",
+                       guidance="Specify scope, limits and evidence. Use findings without rereading unless stale, "
+                       "incomplete, conflicting or high-impact. Verify changes and tests.")

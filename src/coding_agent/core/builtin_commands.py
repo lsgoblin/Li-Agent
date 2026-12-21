@@ -11,7 +11,7 @@ COMMANDS = {
     "/help": "显示帮助",
     "/plugins": "插件列表，info/enable/disable <ID>、reload、doctor",
     "/tools": "查看生效工具与来源",
-    "/prompt": "查看提示段顺序和来源：/prompt sections",
+    "/prompt": "查看提示段、估算和预览：/prompt [sections|stats|show [raw]]",
     "/presets": "列出可用预设和当前选择",
     "/capabilities": "查看当前模型、权限、插件与工具",
     **{name: description for name, (_, description) in PLUGIN_COMMANDS.items()},

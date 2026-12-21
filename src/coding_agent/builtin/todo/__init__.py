@@ -35,7 +35,8 @@ def register(ctx, config):
 
     ctx.tools.register(Tool("todo", "List or replace the tasks for this session.", SCHEMA, execute),
                        summary="Track session progress.",
-                       guidance="Read without arguments. Send the complete items list to update progress.")
+                       guidance="Skip simple tasks unless requested. Update multi-step progress as it changes. Read without arguments before resuming. "
+                       "Replace the complete list via items, preserve unrelated items and mark done only when finished.")
 
 
 def command(args, config, store, session_id):

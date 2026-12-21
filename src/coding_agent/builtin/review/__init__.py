@@ -16,11 +16,9 @@ def command(args, config, store, session_id):
 
 
 def register(ctx):
-    ctx.prompts.register("report", "Inspect the requested code and relevant tests using available read-only tools. "
-                         "Prioritize correctness, security and regressions. For each supported finding give severity, "
-                         "file and line, triggering conditions, impact and a concrete fix. Distinguish evidence from "
-                         "assumptions. If no issues are found, say so. Report coverage gaps and unverified behavior. "
-                         "Do not change files, execute commands or delegate.", order=12)
+    ctx.prompts.register("report", "Prioritize supported defects by severity. Cite file and line, triggering conditions, "
+                         "impact and a concrete fix. Separate assumptions, unspecified behavior and coverage gaps. "
+                         "Say when no defects are supported. Do not edit, execute commands or delegate.", order=12)
 
 
 def register_command(ctx):

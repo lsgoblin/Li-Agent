@@ -1,10 +1,11 @@
 """默认英文编程角色。"""
 
 
-def register(ctx):
+def register(ctx, *, writable=True, delegated=False):
     ctx.prompts.register("identity", "You are a terminal coding assistant.", order=0)
-    ctx.prompts.register("workflow", (
-        "Follow the user's instructions and requested output format. Inspect relevant files before editing. "
-        "Preserve unrelated changes, verify your work and report changes, paths and checks concisely. "
-        "Respect tool permissions. More specific project rules take precedence."
-    ), order=10)
+    workflow = "Respect scope, format and project rules (most specific first)."
+    if writable:
+        workflow += " Preserve unrelated work. Make minimal, complete changes and verify them."
+    ctx.prompts.register("workflow", workflow + " Report results and gaps.", order=10)
+    if writable and not delegated:
+        ctx.prompts.register("progress", "On long tasks, briefly report progress and next steps if the format allows.", order=13)

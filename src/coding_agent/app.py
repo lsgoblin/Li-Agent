@@ -124,11 +124,12 @@ async def _execute(
     if runtime is None:
         config = await _disk(session_config, config, store, initial.session_id)
     require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
-    if choose_child_approval is not None and await _disk(store.delegated_from, initial.session_id):
+    delegated = bool(await _disk(store.delegated_from, initial.session_id))
+    if delegated:
         choose_child_approval = None
     if prepared_tools is None:
         runtime = runtime or await AgentBuilder.build(config, extension_runtime)
-        turn = runtime.turn(initial.messages, delegation=choose_child_approval is not None)
+        turn = runtime.turn(initial.messages, delegated=delegated, delegation=choose_child_approval is not None)
     else:
         turn = nullcontext(prepared_tools)
     async with turn as capabilities:
@@ -545,7 +546,7 @@ async def run_task(
 
 @asynccontextmanager
 async def _expand_user_input(raw, runtime, history=(), *, workspace_references=False, branch_info=None,
-                             delegation: bool = False):
+                             delegation: bool = False, delegated: bool = False):
     """展开输入，并在预检与执行之间保留同一次激活得到的工具表。"""
     config, catalog = runtime.config, runtime.catalog
     template = raw.strip().startswith(PROMPT_PREFIX)
@@ -558,7 +559,7 @@ async def _expand_user_input(raw, runtime, history=(), *, workspace_references=F
         yield with_files, workspace_files, None
         return
     messages = [*history, {"role": "user", "content": with_files}]
-    async with runtime.turn(messages, delegation=delegation) as prepared:
+    async with runtime.turn(messages, delegation=delegation, delegated=delegated) as prepared:
         if ordinary:
             yield with_files, workspace_files, prepared
             return
@@ -632,11 +633,12 @@ async def submit_turn(
         runtime = await AgentBuilder.build(config, extension_runtime)
         draft = await _disk(store.draft_prompt, session_id) is not None
         history = initial.messages[:-1] if draft else initial.messages
-        if choose_child_approval is not None and await _disk(store.delegated_from, session_id):
+        delegated = bool(await _disk(store.delegated_from, session_id))
+        if delegated:
             choose_child_approval = None
         async with _expand_user_input(
             prompt, runtime, history, workspace_references=workspace_references,
-            branch_info=partial(store.branch_info, session_id),
+            branch_info=partial(store.branch_info, session_id), delegated=delegated,
             delegation=choose_child_approval is not None,
         ) as (prompt, workspace_files, prepared_tools):
             metadata = {"workspace_files": True} if workspace_files else {}
@@ -684,9 +686,8 @@ async def submit_turn(
 @asynccontextmanager
 async def _summary_turn(config, state, store, extensions, delegation):
     runtime = await AgentBuilder.build(config, extensions)
-    if delegation and await _disk(store.delegated_from, state.session_id):
-        delegation = False
-    async with runtime.turn(state.messages, delegation=delegation) as caps:
+    delegated = bool(await _disk(store.delegated_from, state.session_id))
+    async with runtime.turn(state.messages, delegation=delegation, delegated=delegated) as caps:
         yield caps, PluginEvents(caps.extensions, caps.config, state, protected=caps.protected)
 
 

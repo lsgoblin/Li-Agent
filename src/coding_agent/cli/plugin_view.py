@@ -2,9 +2,13 @@
 
 from dataclasses import dataclass, replace
 from pathlib import Path
+import sys
 
-from ..builtin.registry import BUILTINS
+from prompt_toolkit import PromptSession
+
+from ..builtin.registry import BUILTINS, TOOL_GROUPS
 from ..config import project_resource_trust, read_settings
+from ..core.context import preview_tokens
 from ..core.disk import run_disk
 from ..core.extensions import (
     EXTENSION_RELATIVE, ExtensionRuntime, _package_sources, format_extension_diagnostic,
@@ -59,12 +63,20 @@ def describe(config, group, key=None):
             state = "未授权"
         elif item.origin == "builtin":
             state = "已选用"
+            if name == "builtin.search" and not config.discovery_tools:
+                state += "（搜索工具开关关闭）"
+            if name == "builtin.skills" and config.no_skills:
+                state += "（自动发现关闭）"
         elif runtime and runtime.active:
             state = "已激活"
         else:
             state = "未加载"
         lines.append(f"{name} · {state} · {item.origin} {item.version}".rstrip())
         if key:
+            if item.origin == "builtin":
+                declared = [tool for tool, owner in TOOL_GROUPS.items() if owner == name]
+                if declared:
+                    lines.append("声明工具：" + "、".join(declared) + "（实际开放项见 /tools）")
             if item.provides:
                 lines.append("声明：" + "、".join(item.provides))
             if runtime and runtime.active:
@@ -117,17 +129,64 @@ def presets(config):
     return "\n".join(lines)
 
 
-async def inspect_turn(command, config, group, store, session_id):
+def _prompt_view(command, caps):
+    preview = caps.preview
+    lines = ["当前配置检查轮次 · 扩展变换前 · 非历史请求"]
+    if command == "/prompt show raw":
+        lines.append(preview.text)
+    elif command == "/prompt show":
+        lines.append("\n\n".join(f"[{s.name} · 已遮盖]" if s.private else s.text for s in preview.sections))
+    elif command == "/prompt":
+        lines.extend(f"{i}. {s.name} · {s.source}" for i, s in enumerate(preview.sections, 1))
+    else:
+        def tokens(value):
+            estimate = preview_tokens(value, caps.config.model)
+            return "未知" if estimate is None else str(estimate)
+
+        lines.append("顺序 · 名称 · 来源 · 类型 · 字符 · 估算 Token（本地权重，分段之和可能不同）")
+        for s in preview.sections:
+            shared = " · 共享 " + ", ".join(s.contributors) if len(s.contributors) > 1 else ""
+            lines.append(f"{s.order} · {s.name} · {s.source} · {s.kind} · {len(s.text)} · {tokens(s.text)}{shared}")
+        body = preview.text
+        lines.append(f"system {len(body)} 字符 · {tokens(body)} Token · 工具 Schema {tokens(caps.registry.schemas())} Token")
+    return "\n".join(lines)
+
+
+async def _confirm_raw(terminal):
+    if not isinstance(terminal, PromptSession) or not sys.stdin.isatty() or not sys.stdout.isatty():
+        return False
+    try:
+        answer = await PromptSession().prompt_async("本地显示规则、记忆和插件原文，可能含敏感信息。输入 SHOW 确认 > ")
+        return answer == "SHOW"
+    except (EOFError, KeyboardInterrupt):
+        return False
+
+
+async def inspect_turn(command, config, group, store, session_id, *, terminal=None):
+    if command == "/prompt show raw" and not await _confirm_raw(terminal):
+        return "已取消原文预览。仅限本地交互终端确认。"
+    from ..core.safety import project_only
     messages = (await run_disk(store.load, session_id)).messages if session_id else []
-    delegation = not session_id or not await run_disk(store.delegated_from, session_id)
+    delegated = bool(session_id and await run_disk(store.delegated_from, session_id))
     agent = await AgentBuilder.build(config, group)
-    async with agent.turn(messages, delegation=delegation, activate=False) as caps:
+    async with agent.turn(messages, delegation=not delegated, delegated=delegated, activate=False) as caps:
         if command == "/tools":
-            return "\n".join(f"{name} · {info.source} · {info.summary}"
-                             for name, info in caps.tool_info.items()) or "当前无可用工具"
-        if command == "/prompt":
-            preview = await run_disk(lambda: caps.preview)
-            return "\n".join(f"{i}. {s.name} · {s.source}" for i, s in enumerate(preview.sections, 1))
+            requested = {call.get("function", {}).get("name") for message in messages
+                         for call in message.get("tool_calls") or ()}
+            lines = [f"{name} · {info.source} · {info.summary} · " +
+                     ("有调用请求" if name in requested else "本会话未调用")
+                     for name, info in caps.tool_info.items()]
+            if not lines:
+                lines.append("当前无可用工具")
+            filtered = [name for name, owner in TOOL_GROUPS.items()
+                        if selected(caps.config, owner) and name not in caps.tool_info]
+            if filtered:
+                lines.append(f"已选插件中有 {len(filtered)} 项工具本轮未开放，详见 /plugins info <ID>。")
+            if "read_image" in filtered and not caps.config.image_input_supported:
+                lines.append("如需看图，请用 /model 选择已声明图片能力的模型。")
+            return "\n".join(lines)
+        if command in ("/prompt", "/prompt stats", "/prompt show", "/prompt show raw"):
+            return await run_disk(_prompt_view, command, caps)
         if command == "doctor":
             await run_disk(lambda: caps.preview)
             return [format_extension_diagnostic(d) for d in caps.diagnostics if d.kind != "info"]
@@ -137,9 +196,10 @@ async def inspect_turn(command, config, group, store, session_id):
         if caps.extensions.local.active:
             plugins.append("project.legacy")
         return "\n".join((
-            f"预设 {config.preset} · 模型 {config.model} · {'只读' if config.read_only or config.plan_mode else '受宿主权限控制'}",
+            f"预设 {config.preset} · 模型 {config.model} · {'只读' if config.effective_permissions == 'read-only' else '受宿主权限控制'}",
             "工具：" + ("、".join(caps.registry.names()) or "无"),
             "已选内置及活动扩展：" + ("、".join(plugins) or "无"),
             "扩展命令：" + ("、".join(caps.extensions.commands) or "无"),
+            caps.config.permission_summary(project_only(messages)),
             f"技能 {len(caps.catalog.skills)} · 输入预算 {config.input_token_budget}",
         ))
