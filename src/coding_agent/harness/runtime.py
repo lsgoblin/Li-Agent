@@ -56,7 +56,7 @@ class AgentRuntime:
                 name = tool.name
                 if not permits(config, name) or (config.effective_permissions == "read-only" and name not in builtin_names):
                     continue
-                if name == "delegate_task" and name not in builtin_names:
+                if name in {"delegate_task", "read_image"} and name not in builtin_names:
                     continue
                 if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue

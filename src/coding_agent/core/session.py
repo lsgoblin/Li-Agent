@@ -26,7 +26,7 @@ from .diagnostics import check_context_trace, tool_evidence
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
-from .images import validate_image_records
+from .images import validate_image_records, validate_tool_images
 from .skill_message import display_text, display_user_message
 
 
@@ -116,11 +116,18 @@ class SessionStore:
         if any("workspace_files" in m and (m["role"] != "user" or m["workspace_files"] is not True)
                for m in state.messages):
             raise ValueError("工作区文件引用标记只能位于用户消息中且必须为 true。")
-        if any("images" in m and m.get("role") != "user" for m in state.messages):
-            raise ValueError("图片记录只能位于用户消息中。")
-        for m in state.messages:
-            if "images" in m:
-                validate_image_records(m["images"])
+        for head, *results in groups:
+            if "images" in head:
+                if head["role"] != "user":
+                    raise ValueError("图片记录只能位于用户消息或图片工具结果中。")
+                validate_image_records(head["images"])
+            if results:
+                names = {call["id"]: call.get("function", {}).get("name") for call in head["tool_calls"]}
+                for result in results:
+                    if "images" in result:
+                        if names[result["tool_call_id"]] != "read_image" or result.get("approval_required"):
+                            raise ValueError("图片工具结果与调用不符。")
+                        validate_tool_images(result["images"])
         initial_task = next(
             (m.get("content") for m in state.messages if m.get("role") == "user"), None,
         )

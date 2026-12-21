@@ -44,7 +44,7 @@ from .harness.workspace import bind_workspace, shell_path as _shell_path
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
 from .core.skills import expand_skill_input, format_diagnostic
 from .core.file_references import FileReferenceError, attach_workspace_files
-from .core.images import ImageAttachment, ImageCapabilityError, require_image_support, to_wire_messages
+from .core.images import ImageAttachment, ImageCapabilityError, model_view, require_image_support, to_wire_messages
 from .core.session import SessionStore
 from .config import ApprovalConfig
 from .core.metrics import measured_stream
@@ -79,6 +79,11 @@ def _context_policy(config: Config) -> CompactPolicy:
     counter = FlashCounter(Path(directory), config.reasoning_effort) if directory and config.model == FLASH else None
     return CompactPolicy(config.input_token_budget, model=config.model, counter=counter,
                          endpoint_digest=sha256(repr((config.base_url, config.reasoning_effort)).encode()).digest())
+
+
+def _check_session_images(state, config):
+    supported = config.image_input_supported
+    require_image_support(model_view(state.messages, supported=supported), model=config.model, supported=supported)
 
 
 def _configured_stream(config: Config):
@@ -123,7 +128,7 @@ async def _execute(
 ) -> AgentState:
     if runtime is None:
         config = await _disk(session_config, config, store, initial.session_id)
-    require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
+    _check_session_images(initial, config)
     delegated = bool(await _disk(store.delegated_from, initial.session_id))
     if delegated:
         choose_child_approval = None
@@ -167,6 +172,7 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
 
     async def prepare_messages(messages, schemas):
         nonlocal request_details, prompt_sections, rule_files
+        messages = model_view(messages, supported=config.image_input_supported)
         if not context.system_prompt:
             context.system_prompt, prompt_sections, rule_files = await _disk(lambda: capabilities.prompt)
         view = None
@@ -280,6 +286,7 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
         nonlocal request_usage, pending_sample
         request_usage = pending_sample = None
         context.clear_sample()
+        require_image_support(messages, model=config.model, supported=config.image_input_supported)
         await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
         response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")
@@ -656,7 +663,7 @@ async def submit_turn(
                 initial = initial.steer(prompt) if steering or navigation else initial.next_turn(prompt)
                 initial.messages[-1].update(metadata)
             # 在写入新轮之前复查实际请求模型；无能力时不落盘、不消费待处理输入。
-            require_image_support(initial.messages, model=config.model, supported=config.image_input_supported)
+            _check_session_images(initial, config)
             try:
                 if draft:
                     await _disk(store.submit_draft, session_id, prompt, **metadata)

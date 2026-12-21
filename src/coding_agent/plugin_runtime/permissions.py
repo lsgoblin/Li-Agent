@@ -9,7 +9,7 @@ from .types import PluginSource
 from .hooks import decide, filter_result, invoke
 
 audit = logging.getLogger("coding_agent.plugins")
-READ_ONLY = frozenset({"read", "find", "grep", "ls"})
+READ_ONLY = frozenset({"read", "read_image", "find", "grep", "ls"})
 
 
 def authorized(descriptor, config, root):
@@ -27,6 +27,8 @@ def authorized(descriptor, config, root):
 def permits(config, name):
     from ..builtin.registry import TOOL_GROUPS
     from .discovery import selected
+    if name == "read_image" and not config.image_input_supported:
+        return False
     if name in TOOL_GROUPS and not selected(config, TOOL_GROUPS[name]):
         return False
     return (config.effective_permissions != "read-only" or name in READ_ONLY) and (
@@ -91,6 +93,8 @@ class ToolScope:
             result = await execute(**arguments, **updates)
             if not still_allowed():
                 return ToolResult(result.ok, "轮次已结束或授权已失效", result.meta)
+            if result.images and name != "read_image":
+                return ToolResult(False, "该工具无权返回图片。")
             return await filter_result(self.extensions, name, result)
 
         return checked

@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from copy import deepcopy
+from dataclasses import replace
 from inspect import isawaitable
 from functools import partial
 from typing import Any
@@ -191,6 +192,7 @@ async def run(
             "role": "tool",
             "tool_call_id": call.tool_call_id,
             "content": result.to_message(),
+            **({"images": result.images} if result.ok and result.images else {}),
             **({"approval_required": True,
                 **({"approval_permissions": result.meta["approval_permissions"]}
                    if "approval_permissions" in result.meta else {}),
@@ -201,6 +203,8 @@ async def run(
 
     async def end_tool(call: StreamEvent, result: ToolResult, elapsed: float, *, skipped: bool = False) -> None:
         del active_tools[call.tool_call_id]
+        if result.images:
+            result = replace(result, images=[])
         await emit("tool_end", tool_call_id=call.tool_call_id, tool_name=call.tool_name,
                    result=result, skipped=skipped, elapsed=elapsed)
 

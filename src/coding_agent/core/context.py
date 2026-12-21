@@ -390,6 +390,8 @@ def _fit_results(remaining, policy, tools, approvals):
         raise OverflowError("系统提示、初始任务或工具定义等固定输入超过预算。")
     empty = [{**m, "content": ""} for m in results]
     if should_compact([*fixed, calls, *empty], policy, tools=tools):
+        if image_count(results):
+            raise OverflowError("最新工具截图超过剩余输入预算，请提高 AGENT_CONTEXT_TOKEN_BUDGET 或改用文本模型继续。")
         raise OverflowError("最新工具调用、调用参数及配对开销超过剩余输入预算。")
 
     def candidate(limit):

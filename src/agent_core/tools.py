@@ -19,6 +19,8 @@ class ToolResult:
     # 结构化附加信息，不喂给模型，用于统计与排障
     meta: dict[str, Any] = field(default_factory=dict)
 
+    images: list[dict[str, Any]] = field(default_factory=list, repr=False)
+
     def to_message(self) -> str:
         return self.content if self.ok else f"工具执行失败：{self.content}"
 
