@@ -194,3 +194,7 @@ D15 实施补充：使用 Rich 渲染 Markdown 与工具块，在 PromptSession 
 延续 D22。网络授权按项目、插件和目标范围保存在用户侧或由 SDK 传入。把传输放进宿主，可在 DNS 解析、跳转和浏览器子请求时执行相同的检查。aiohttp 提供异步分块读取与可注入的解析器。DuckDuckGo 直接请求指定 HTML 端点，避免自动选择未知引擎。Beautiful Soup 和 markdownify 分别负责正文选择和结构转换。pypdf 单独安装，在有时限的子进程中解析。
 
 Playwright 负责 Chromium 导航、可访问性引用和截图。最低版本 1.60 覆盖 [Page 快照](https://playwright.dev/python/docs/api/class-page#page-aria-snapshot)和[显式 CDP 连接的 no_defaults](https://playwright.dev/python/docs/api/class-browsertype#browser-type-connect-over-cdp)。轮次退出即释放上下文，追问需重开网页，减少跨会话复用身份的风险。浏览器截图复用原有图片附件协议。
+
+## D25 本地 MCP 工具按项目预授权、按轮次发现（2026-12-21）
+
+沿用用户设置中的项目授权机制。项目仓库不能单方面指定要执行的程序。使用可选的官方 MCP SDK 处理 stdio 通信、协议协商和子进程清理，使用 jsonschema 校验动态工具参数。每个客户端由独立异步任务管理，避免 SDK 的取消作用域干扰 Agent 主循环。每轮重新发现会增加启动时间，换取简明的撤权和退出行为。服务返回的描述留在工具声明内，宿主控制系统提示。见[本地 MCP 契约](../spec/mcp.md)。

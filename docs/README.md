@@ -67,6 +67,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [本地 MCP 接入](history/log-20261221-mcp.md) | [使用说明](product/manual.md#mcp-plugin) · [工具契约](spec/mcp.md) · [离线测试](../tests/coding_agent/test_mcp.py) |
 | [网页插件与浏览器联验](history/log-20261221-web-plugins.md) | [使用说明](product/manual.md#web-plugins) · [工具契约](spec/web.md) · [测试](../tests/coding_agent/web/) |
 | [默认模型视觉验收](reports/20261221-vision/README.md) | 双图、会话追问、看图改 CSS、浏览器截图和聊天附图 |
 | [Beta 截图和工具选择](history/log-20261221-beta-vision.md) | 离线请求、权限和会话回归 |

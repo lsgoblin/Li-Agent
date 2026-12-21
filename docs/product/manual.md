@@ -189,6 +189,40 @@ read_only = true
 - `/plan on` 进入只读规划，`/plan off` 恢复预设限制，宿主强制规划仍有效。在新 Coding 会话输入 `/review 范围`，核对草稿后发送。按需在允许列表包含 `builtin.todo`，模型可维护当前会话清单，`/todo` 查看进度。
 - 记忆默认关闭。显式选择 `builtin.memory` 后，还需在用户 `~/.coding-agent/settings.json` 中配置 `{"memoryProjects":{"/项目绝对根路径":true}}` 或由宿主授权。每项目最多 32 条，每条最多 500 字，最近 5 条可进入模型提示。只保存允许发给模型的内容，勿记录凭据。撤权停止访问，删除笔记需在授权有效时执行。
 
+<a id="mcp-plugin"></a>
+
+### 本地 MCP 服务
+
+使用 `uv sync --inexact --extra mcp` 安装可选依赖。在项目根目录可用 `uv run --no-sync python -c "import sys; print(sys.executable)"` 查看解释器路径。仓库附带[示例服务](../../scripts/mcp_demo.py)，只查询固定的演示数据。
+
+把以下内容合并到用户目录的 `~/.coding-agent/settings.json`。把项目根路径、解释器和示例脚本替换为本机绝对路径。Windows 可使用正斜线，解释器通常位于 `.venv/Scripts/python.exe`。
+
+```json
+{
+  "mcpProjects": {
+    "/absolute/project": {
+      "enabled": true,
+      "servers": {
+        "demo": {
+          "enabled": true,
+          "type": "stdio",
+          "command": "/absolute/Li-Agent/.venv/bin/python",
+          "args": ["-I", "/absolute/Li-Agent/scripts/mcp_demo.py"],
+          "allowed_tools": ["lookup"]
+        }
+      }
+    }
+  }
+}
+```
+
+1. 在已授权工作区用 `uv run --no-sync li-agent chat` 新建对话。输入 `/mcp` 核对授权，此命令不会启动服务。
+2. 输入 `/mcp tools`。看到 `mcp__demo__lookup` 表示成功发现工具。该检查结束后会关闭进程，无须调用模型。
+3. 发送“使用 demo 服务查询第 12 号工单”。如果模型选择该工具，可以在工具卡片和会话中查看调用和返回值。示例工单描述设置页未记住主题。
+4. 将服务的 `enabled` 改为 `false` 即可停用。插件组合变化时需新建会话。详见[配置限制与故障处理](../spec/mcp.md)。
+
+**只授权可信程序和可以直接执行的工具。** 启动本地服务会运行其代码。`allowed_tools` 是预先授权，没有逐次审批。只读、Plan、工作区写入限制和子任务下不会启动服务。程序有当前系统用户的访问能力，不受 Web 域名限制。不要把密钥放进参数或授权需要逐次确认的操作。
+
 <a id="web-plugins"></a>
 
 ### 网页抓取、搜索与浏览器
@@ -710,6 +744,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 
 | 命令 | 用途 |
 | --- | --- |
+| `/mcp`、`/mcp tools` | 查看当前项目的授权配置、启动本地服务并检查工具，见[本地 MCP](#mcp-plugin) |
 | `/help` | 查看命令说明 |
 | `/session`、`/sessions` | 当前状态及当前工作区会话 |
 | `/skills`、`/skills refresh` | 查看技能列表（名称、描述、来源、可见性、诊断）；refresh 重新扫描磁盘，均不请求模型 |
