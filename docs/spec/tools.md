@@ -4,14 +4,27 @@
 
 ## 默认工具集
 
-默认注册 read、edit、write、bash 四个工具并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。
+coding 默认注册 read、edit、write、bash，当前模型已声明图片能力时增加 read_image并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。
 
-read、edit、write 在访问文件前检查解析后的目标路径，限制在绑定工作区内；read 另允许当前已登记技能的只读资源。write 自动创建父目录，与 edit 共用同目录临时文件和等待磁盘操作收尾的机制。
+默认情况下，read、edit、write 在访问文件前检查解析后的目标路径，限制在绑定工作区内；read 另允许当前已登记技能的只读资源。write 自动创建父目录，与 edit 共用同目录临时文件和等待磁盘操作收尾的机制。
+
+## 宿主权限
+
+[模式表与操作示例](../product/manual.md#permissions)。SDK 使用 `Config(…, permissions="workspace-write", approval_policy="ask")`。宿主可另设 `permission_limit`，从低到高为 read-only、workspace-write、default、full-access，取较低值。上限默认 full-access，自身不授予完全访问。Plan 和只读预设继续限制工具。未声明参数不能覆盖宿主绑定。工具只在所属轮次内有效，子任务沿用父配置且不得再次委派。
+
+read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。路径检查不能防御并发替换目录等文件系统竞态。只读工具表不限制受信 Python 插件自身的文件访问。
 
 ## read
 
 - 默认读取 400 行；结果提示仍有剩余时，调用方须用 `offset` 继续。
 - 行号、截断、编码及路径错误必须明确；图片读取与消息发送不属于本工具。
+
+## read_image
+
+- builtin.filesystem 提供只读调用 `read_image(path)`。只接受非空文件路径，按绑定工作区解析。沿用文件权限和项目限定，不借用技能目录授权。minimal、review 的工具允许列表未包含此工具。
+- 单帧 PNG、JPEG（.jpg 或 .jpeg）、WebP，扩展名与内容须一致。最多 5 MiB，单边最多 8192 像素，总计最多 1600 万像素。限长读取后用 Pillow 校验并解码同一份数据，不缩放、不截图、不写临时文件。
+- 需要生成截图或裁剪图且允许写入时，优先保存在工作区内的 `.li-checks/`，用相对路径读取。路径越界时返回请求路径、工作区和重试建议，不自动移动文件或扩大授权。
+- 失败、拒绝或结果被隐藏时无图片。成功时结果正文仅含文件信息，图片按[会话协议](runtime-events.md)随配对结果保存。取消时等待磁盘线程结束，遵循已有中断恢复规则。
 
 ## write / edit
 
@@ -25,7 +38,7 @@ read、edit、write 在访问文件前检查解析后的目标路径，限制在
 
 用户消息包含“写入范围：项目内”“仅在项目内写入”等明确限定时，应用按已绑定工作区根执行。后续请求和审批继续从用户历史核对。系统提示提醒临时文件与清理也受限。仅暴露内置工具，关闭委派和扩展工具。拒绝和审批分类保持原优先级。审批时绑定实际命令、目录与含临时目录的环境。
 
-macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件写入，允许工作区和 /dev/null。临时目录变量 TMPDIR、TEMP、TMP 与长输出日志指向工作区。其他平台、不可用的执行器、注入后端或越界 cwd 不执行受限命令。普通文件工具仍做真实路径检查。规则不隔离网络、其他服务、已加载扩展自身代码、用户手动 Shell、应用会话与配置存储。自然语言模式不解析任意路径或更窄的子目录。
+macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件写入，允许工作区和 /dev/null。临时目录变量 TMPDIR、TEMP、TMP 与长输出日志指向工作区。其他平台、不可用的执行器、注入后端或越界 cwd 不执行受限命令。普通文件工具仍做真实路径检查。规则不隔离网络、其他服务、已加载扩展自身代码、宿主外部手动 Shell、应用会话与配置存储。自然语言模式不解析任意路径或更窄的子目录。
 
 ## bash 参数
 
@@ -65,8 +78,8 @@ macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件
 - `command_prefix`：前缀与原命令之间加换行，仅拼接一次。
 - `spawn_hook`：同步、无副作用的上下文解析函数，接收并返回 command/cwd/env。只有应用显式声明 `spawn_hook_is_pure=True` 才允许调用；开发者负责纯度。不得在解析时启动进程或做外部写入。
 
-原始和实际命令均检查安全规则。ASK/DENY 不调用真正的执行后端；前缀或纯 hook 引入 ASK 时也暂停。审批 token 绑定会话、原参数、工作区、实际 command/cwd/shell、完整 env 的摘要及 operations 身份；批准落盘后直接使用已绑定上下文，不为执行再运行 hook。
+原始和实际命令均检查安全规则。默认 ASK/DENY 不调用真正的执行后端；前缀或纯 hook 引入 ASK 时也暂停。审批 token 绑定会话、原参数、工作区、实际 command/cwd/shell、完整 env 的摘要及 operations 身份；批准落盘后直接使用已绑定上下文，不为执行再运行 hook。
 
 ## 安全规则
 
-执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。ASK 返回 `requires_approval`，命令不会启动；DENY 始终拒绝。文件工具的路径检查与 Bash 的命令规则**不构成文件系统沙箱**：命令仍可能访问工作区之外的路径。审批流程见 [审批契约](approval.md)。
+执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。默认 ASK 返回 `requires_approval`，命令不会启动；DENY 始终拒绝。文件工具的路径检查与 Bash 的命令规则**不构成文件系统沙箱**：命令仍可能访问工作区之外的路径。审批流程见 [审批契约](approval.md)。

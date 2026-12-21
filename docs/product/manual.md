@@ -83,7 +83,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_WORKSPACE` | `.` | 新会话的工具工作区 |
 | `AGENT_SESSION_DIR` | `.agent-sessions` | 会话目录，相对路径按启动目录解析 |
 | `AGENT_CONTEXT_TOKEN_BUDGET` | 基础配置 `40000` | 应用上下文总预算 |
-| `AGENT_MAX_OUTPUT_TOKENS` | 基础配置 `4000` | `run` 等入口的单次输出上限。`chat` 和 `resume` 由服务端决定上限 |
+| `AGENT_MAX_OUTPUT_TOKENS` | 不设置 | 仅显式设置时限制 `run`、`rpc` 等入口的单次输出。`chat` 和 `resume` 由服务端决定上限 |
 | `AGENT_CONTEXT_SAFETY_MARGIN` | `4000` | 输入预算中预留的安全余量 |
 | `AGENT_CONVERGENCE_HINTS` | `false` | 设为 `true` 后，同一验证结论累计三次且没有新增证据时，向模型提示补测或交付。原有停止条件优先。见[收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) |
 | `AGENT_USE_SUMMARY` | `true` | 超预算时尝试自动生成历史摘要 |
@@ -91,7 +91,7 @@ uv run li-agent chat --session SESSION_ID
 | `AGENT_BASH_FALLBACK_ENCODING` | 不设置（UTF-8） | 显式指定整个输出流的兼容编码，如 gbk；不自动猜码 |
 | `AGENT_DISCOVERY_TOOLS` | `false` | 是否启用 grep、find、ls |
 
-布尔配置仅接受 `true` 或 `false`。`run` 等使用基础配置的入口，将总预算减去输出上限和安全余量作为有效输入预算，默认为 32,000。追问或恢复也可复用上次计量。如果上一主请求成功报告输入用量，且模型、端点、推理档位、发送前缀和工具定义均未变化，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、换模型或没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。图片按张数乘以本地保守常量加入同一有效输入预算，实际图片计费以所用服务为准。
+布尔配置仅接受 `true` 或 `false`。`run`、`rpc` 默认省略 `max_tokens`，服务端决定输出上限。默认总预算 40,000 时，本地预留 4,000，扣除安全余量后输入预算为 32,000。总预算 1,000,000 时预留 32,000，按默认安全余量计算可输入 964,000。若曾从旧模板复制 `AGENT_MAX_OUTPUT_TOKENS=4000`，删除该行及设置文件中不需要的 `runtime.maxOutputTokens` 后重新启动。追问或恢复也可复用上次计量。如果上一主请求成功报告输入用量，且模型、端点、推理档位、发送前缀和工具定义均未变化，应用用已报告输入加新增消息粗估判断是否需要压缩。首次发送、换模型或没有可复用用量时，按完整视图粗估。实际模型窗口和服务端输出上限以所用服务公布的规格为准。图片按张数乘以本地保守常量加入同一有效输入预算，实际图片计费以所用服务为准。
 
 默认不限步数，主循环照常累计模型请求步数。`run`、普通或全屏 `chat`、`resume` 和 `rpc` 接受 `--max-steps N`，只有传入正整数才为本次命令设定每轮上限。
 
@@ -129,7 +129,6 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
     "useSummary": false,
     "contextSafetyMargin": 0,
     "contextTokenBudget": 32000,
-    "maxOutputTokens": 4000,
     "modelMaxRetries": 1,
     "discoveryTools": true
   }
@@ -142,7 +141,7 @@ AGENT_BASH_PATH=D:/Git/bin/bash.exe
 | --- | --- | --- |
 | `runtime.useSummary` | JSON 布尔值 | `AGENT_USE_SUMMARY` |
 | `runtime.contextSafetyMargin` | 大于等于 0 的整数 | `AGENT_CONTEXT_SAFETY_MARGIN` |
-| `runtime.contextTokenBudget` | 大于等于 1 的整数，且须大于输出上限与安全余量之和 | `AGENT_CONTEXT_TOKEN_BUDGET` |
+| `runtime.contextTokenBudget` | 大于等于 1 的整数，且须大于输出预留（或显式上限）与安全余量之和 | `AGENT_CONTEXT_TOKEN_BUDGET` |
 | `runtime.maxOutputTokens` | 大于等于 1 的整数 | `AGENT_MAX_OUTPUT_TOKENS` |
 | `runtime.modelMaxRetries` | 0～10 的整数 | `AGENT_MODEL_MAX_RETRIES` |
 | `runtime.discoveryTools` | JSON 布尔值 | `AGENT_DISCOVERY_TOOLS` |
@@ -182,6 +181,9 @@ read_only = true
 
 还可指定已配置的 `model`、`disabled_plugins` 和 `[plugin_config.demo]`。省略允许列表沿用宿主限制，空列表禁用全部；预设不能扩大宿主授权。项目资源信任与执行 Python 插件的授权分开。先审查代码，再由宿主按来源和 ID 授予声明过的能力。进程内插件没有沙箱。
 
+- 用 `/prompt` 或 `/prompt sections` 查看提示段顺序和来源。`/prompt stats` 列出字符数、本地 Token 估值与工具 Schema。每条命令按当前配置独立检查，动态插件可能返回新值。检查发生在扩展变换之前，不能复原历史请求。
+- `tool_policy` 随工具组合变化。看到 `notes_boundary` 表示当前没有托管笔记工具，模型被提示不要猜测其存储路径。这不会禁止读取用户指定的普通文件。
+- `/prompt show` 在遮盖位置显示占位符，隐藏项目规则、笔记、自定义角色、技能目录和外部内容。工作区路径仍可见。仅在本地交互终端使用 `/prompt show raw` 并在独立提示中输入大写 `SHOW` 才能展开。其他输入或取消均不展示原文。已知凭据仍会过滤，注意终端回滚和屏幕共享。
 - 用 `/presets`、`/plugins`、`/plugins info ID`、`/tools`、`/capabilities`、`/prompt sections` 检查实际组合。`/plugins doctor` 查看诊断，`/usage` 按模型汇总请求，缺失用量显示未知。
 - 用 `/plugins disable ID` 临时停用，`/plugins enable ID` 仅恢复允许的选择。`/plugins reload` 在空闲时重载，已绑定的组合不能任意切换。
 - `/plan on` 进入只读规划，`/plan off` 恢复预设限制，宿主强制规划仍有效。在新 Coding 会话输入 `/review 范围`，核对草稿后发送。按需在允许列表包含 `builtin.todo`，模型可维护当前会话清单，`/todo` 查看进度。
@@ -280,13 +282,13 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 
 - **外部编辑器**：空闲或运行中按 Ctrl+X Ctrl+E，把当前输入区文本交给 `$VISUAL`、`$EDITOR`，Windows 未设置时回退 `notepad`。保存并退出编辑器后，文本回到同一输入区，仍需按 Enter 才提交；编辑器非零退出或启动失败时保留原输入并提示。VS Code 等不阻塞的编辑器请使用 `code --wait` 一类参数，确保返回前已保存。
 - **图片附加**：`/image <路径>` 附加一张图片，可重复，最多 10 张；`/image` 查看待发送图片，`/image clear` 清空。`/paste-image` 从 Windows 剪贴板读取图片；其他平台明确提示仅支持 Windows，不伪造能力。图片复用 `run --image` 的解析、单张 5 MiB、10 张、PNG/JPEG/GIF/WebP、图片模型白名单、输入预算和会话保存保护。当前模型未在白名单时拒绝附加，不请求模型；附加状态与正文草稿独立，失败、中断或取消不会丢掉已输入的正文或已附加图片。
-- **`!` / `!!` shell**：仅在空闲时、整条消息以标记开头才执行。`! 命令` 在会话工作区运行，使用与 Bash 工具相同的受控 Shell、安全规则和输出截断；成功或失败的有界输出加入下一次普通消息的模型上下文。`!! 命令` 只在本终端显示，不进入会话或模型上下文。需要审批（ASK）或被拒绝（DENY）的命令不会执行，也不会生成审批请求；运行中、模板展开、模型输出和排队正文都不会自动触发。`!` 输出里的 `@` 不作为文件引用解析。下一条消息若是 `/skill:`、`/prompt:` 或其他命令，待加入的输出会保留到之后的普通消息。
+- **`!` / `!!` shell**：仅在空闲时、整条消息以标记开头才执行。`! 命令` 在会话工作区运行，使用与 Bash 工具相同的受控 Shell、安全规则和输出截断；成功或失败的有界输出加入下一次普通消息的模型上下文。`!! 命令` 只在本终端显示，不进入会话或模型上下文。快捷命令不生成审批请求，DENY 始终拒绝，ASK 仅在有效的 full-access + never 且无项目限定时执行；运行中、模板展开、模型输出和排队正文都不会自动触发。`!` 输出里的 `@` 不作为文件引用解析。下一条消息若是 `/skill:`、`/prompt:` 或其他命令，待加入的输出会保留到之后的普通消息。
 
 支持 ANSI 的终端中，正文实际渲染 Markdown：标题、强调、段落、列表、引用、表格、链接与高亮代码块。接口实际返回的 thinking 使用独立弱化斜体区域。chat 的消息区流式更新，与输入/菜单/底栏共用刷新。普通 chat 在轮次正常完成后立即把完整记录写入终端滚动历史。PageUp/PageDown 可浏览运行中的消息区。工具采用独立背景块，运行中、完成、失败同时用背景和文字说明状态。终端控制码转为可见转义。`run/resume --no-stream` 在终端渲染最终 Markdown；重定向输出保留文本，NO_COLOR 保留无色显示，非 ANSI 环境沿文本回退。未完成输出仍有提示；显示样式不修改会话保存的 Markdown 源文。
 
-工具卡片按“名称/参数 → 返回 → 状态/耗时”展示，开始与结束更新同一张卡片。普通和全屏 chat 中，运行时和轮次结束后都可双击指定卡片的标题，原位展开该次调用的参数与已保留的输出。再次双击同一标题收起，多张卡片可各自展开。鼠标滚轮和 PageUp/PageDown 可浏览长结果。Ctrl+O 仍可切换最近工具。
+工具卡片按“名称/参数 → 返回 → 状态/耗时”展示，开始与结束更新同一张卡片。运行中、全屏 chat 和 F7 交互历史中，可双击指定卡片的标题，原位展开该次调用的参数与已保留的输出。再次双击同一标题收起，多张卡片可各自展开。鼠标滚轮和 PageUp/PageDown 可浏览长结果。Ctrl+O 仍可切换最近工具。
 
-普通 chat 中，刚结束一轮的工具卡片留在输入框上方。按 F7 打开交互历史，可双击更早轮次或重开会话后恢复的工具卡片。再次按 F7 或按 Esc 返回输入区并保留草稿。终端滚动历史中的卡片会提示从 F7 打开交互历史。
+普通 chat 完成一轮后，工具卡片和答复一起写入终端滚动历史。按 F7 打开交互历史，可双击本轮、早前轮次或重开会话后恢复的工具卡片，也可按 Ctrl+O 定位并切换最近的工具。再次按 F7 或按 Esc 返回输入区并保留草稿。终端滚动历史中的卡片会提示从 F7 打开交互历史。
 
 卡片默认折叠。折叠时按终端列宽显示摘要，普通结果默认显示前 8 和后 4 个显示行，Bash 实时输出显示尾部 5 行。`--verbose-tools` 可在各入口默认展开参数与返回。工具自身截断仍存在。
 
@@ -504,6 +506,16 @@ compact 需要模型接口。分支摘要与 compact 摘要分别保存，共同
 
 本地输入预算决定何时压缩。模型实际窗口与输出限制以所用服务为准。应用会在可用时采用服务端返回的输入和输出用量。首次发送、换模型或无法复用相同前缀时改用本地粗估，粗估可能明显高于或低于实际。
 
+### 7.1 可选的 DeepSeek 离线文本计数
+
+模型名为 `DeepSeek-V4.1-Flash` 时，可从[官方模型仓库](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash/tree/main)将 `tokenizer.json` 和 `chat_template.jinja` 保存到同一目录。无需模型权重或 Python 编码脚本。使用 `uv run --extra deepseek` 安装可选依赖并启动。例子使用仓库根目录下的本地文件。
+
+```sh
+AGENT_DEEPSEEK_TOKENIZER_DIR="$PWD/output/deepseek-v41-tokenizer-3bd368ab" uv run --extra deepseek li-agent chat
+```
+
+也可以在启动目录的 `.env` 中把 `AGENT_DEEPSEEK_TOKENIZER_DIR` 设为该目录的绝对路径。清空变量即可停用。程序首次加载时校验两个文件的 SHA-256，要求与 [固定版本](../../src/agent_ai/tokenization.py) 一致。更新文件后请重启。计数在本地执行，无额外模型请求。未配置、缺少依赖、文件不匹配、图片输入或不支持的推理档位均沿用原估算。保留安全余量，网关可能添加额外内容。
+
 ## 8. 导入、导出与记录管理
 
 ```text
@@ -613,6 +625,14 @@ uv run li-agent run --file "task.txt"
 uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'coding_agent', 'run'], input=Path('task.txt').read_bytes()).returncode)"
 ```
 
+#### 让助手检查已有截图
+
+用 `/model` 选择已声明图片输入能力的模型，在 `/tools` 确认能用 `read_image`。例如输入“查看 screenshots/home.png，检查标题是否遮挡按钮，只修改相关 CSS”。工具只读现有文件。改完后需重新生成截图才能核对画面。允许写入时，建议把截图和裁剪图保存到工作区内的 `.li-checks/`，例如 `.li-checks/home.png`。默认权限下，命令能写入系统临时目录不代表图片工具能读取该目录。支持的格式与限制见[图片工具契约](../spec/tools.md#read_image)。
+
+截图随请求发送到当前模型服务，也会保存在会话和导出中。切回文本模型后，历史工具截图会在请求中省略，可继续文本任务。用户用 `/image` 或 `--image` 主动附加的图片仍要求会话使用图片模型。
+
+用 `/plugins` 查看插件是否选用，用 `/plugins info builtin.filesystem` 查看声明，再对照 `/tools` 的本轮开放项和 `/prompt sections` 的指导段。已选插件的工具可能受开关、预设或权限限制。调用记录只表示当前会话分支曾请求同名工具，执行结果见工具卡片。coding 默认关闭独立搜索工具，设置 `AGENT_DISCOVERY_TOOLS=true` 后重启可启用。Todo 需要显式选用。Skills 默认按信任设置发现，匹配时才读取正文。`--no-skills` 关闭自动发现，显式指定的技能路径仍保留。
+
 #### 为 run 附加图片
 
 `run` 可用 `--image PATH` 附加图片，参数可重复；chat 可用 `/image <路径>` 附加文件、`/paste-image` 读取 Windows 剪贴板图片。每次最多 10 张，单张上限 5 MiB；支持 PNG、JPEG、GIF、WebP，按文件内容识别类型，不只看扩展名。`run --image` 路径相对于启动目录解析；chat 的 `/image` 路径同样按启动目录解析。chat 图片随下一次普通消息发送，正文草稿与图片状态分开保留。
@@ -676,7 +696,7 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 
 主模型调用前记录模型 ID、请求步数、输入估算、输入预算、发出的输出上限设置和发送消息数。会话预算另记录输出预留。记录写入失败时不继续发起该次模型请求。旧记录缺少请求信息时显示 `unknown`。分叉到更早位置时只展示该历史前缀中已有的请求信息。
 
-`input_estimate` 是最后一次主模型请求当时用于预算判断的发送视图估算，包含工具和摘要。新消息或 compact 后需要按当时的视图重新估算。诊断中 `local` 表示通用字节估算，`calibrated` 表示 DeepSeek-V4.1-Flash 的本地校准估算，`prefix_usage` 表示已有前缀使用端点报告值，新增消息单独估算。查看真实输入量请核对该请求的用量记录。累计 token 仅为已报告数量，不能直接当作完整计费量；未决批次的计数单独显示，不能重复相加。
+`input_estimate` 是最后一次主模型请求当时用于预算判断的发送视图估算，包含工具和摘要。新消息或 compact 后需要按当时的视图重新估算。诊断中 `local` 表示通用字节估算，`calibrated` 表示 DeepSeek-V4.1-Flash 的本地校准估算，`prefix_usage` 表示已有前缀使用端点报告值，新增消息单独估算。`tokenizer` 表示使用官方词表和模板，`prefix_tokenizer` 表示前缀使用端点报告值，再加上本地分词增量。查看真实输入量请核对该请求的用量记录。累计 token 仅为已报告数量，不能直接当作完整计费量；未决批次的计数单独显示，不能重复相加。
 
 最新工具结果过大时，主请求会先去掉 Bash 颜色码。裁掉旧历史后仍放不下时，模型会看到结果头尾和带调用 ID 的截断提示。用 `export SESSION_ID PATH.jsonl` 按 `tool_call_id` 查询会话原文。若 Bash 在执行时已截断输出，可按结果中的完整日志路径查阅。无需为找回省略内容重新执行命令。
 
@@ -696,11 +716,12 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | 找不到 `rg` | 安装 ripgrep 并加入 PATH，或暂时关闭可选搜索工具 |
 | 中文乱码 | 核对命令的输出编码，必要时配置回退编码 |
 | `max_steps` | 原轮请求步数达到上限，检查进展后可直接恢复，或用 `--max-steps` 设置新的总上限 |
+| `model_empty_answer` | 模型未给出最终正文。先核对已保存的工具结果，避免重复执行 |
 | `model_length` | 单次响应被截断。核对终端显示的预算来源，再按提示从最后一个完整结果重试该请求 |
 | `context_overflow` | 固定规则、历史、图片或摘要放不进输入预算；检查规则大小、图片张数及配置，不把预算值当成真实模型窗口 |
 | 图片模型未确认支持 | 会话含图片但当前请求模型不在生效的图片白名单；切回已确认模型或新建不含图片的会话，不请求模型、不改动已保存会话 |
 | `requires_approval` | 命令等待决定。交互式终端可用 `resume ID` 或 `chat --session ID` 打开审批面板 |
-| `no_progress` | 检测到重复动作，停止自动继续；核对原因后另开任务并说明已有进展 |
+| `no_progress` | 相同调用或整批相同失败重复达到阈值。核对结果后用 `/new` 另开任务并说明已有进展，不可直接恢复 |
 | `interrupted_tools` 或未决工具 | 工具可能已执行但结果未保存；先检查工作区，禁止自动重放；需要时另开会话说明实际状态 |
 | `cancelled` | 任务已中止；先查看是否有未决工具，再判断是否适合 resume |
 | `model_error:<类型>` | 模型接口或响应协议失败；类型只到异常类（如 `JSONDecodeError`、`RuntimeError`、`ValueError`），同类内的不同原因不可区分，需结合端点、响应格式与 `request_metrics` 的 outcome 排查 |
@@ -733,7 +754,33 @@ NO_PROXY=agi.tongji.edu.cn
 
 ## 11. 安全边界与当前限制
 
-edit、write 检查解析后的路径并限制在绑定工作区内；read 另允许当前已登记技能的只读资源，范围见下方 Skills 说明。write 可以创建文件和父目录，也可以替换文件内容；edit 用于精确局部修改。默认模型可调用 read、bash、edit、write，可选启用 grep、find、ls。
+<a id="permissions"></a>
+
+### 权限模式与审批
+
+`chat`、`run`、`resume`、`rpc` 和 `approval` 接受 `--permissions` 与 `--approval-policy`。不传时使用 `default` 和 `ask`。例如：
+
+```sh
+li-agent chat --permissions read-only
+li-agent run --permissions workspace-write --approval-policy never --json "检查测试失败原因"
+```
+
+| 权限 | 文件和搜索工具 | Bash |
+| --- | --- | --- |
+| `default` | 工作区内，保留已授权技能读取 | 工作区是起始目录，可访问区外 |
+| `read-only` | 只开放已启用的 read、grep、find、ls | 禁用，含 ! 和 !! |
+| `workspace-write` | 工作区内读写，保留已授权技能读取 | 仅 macOS 本地写入沙箱，隔离不可用则拒绝 |
+| `full-access` | 可访问系统用户有权访问的区外路径 | 无项目写入沙箱，仍检查命令 |
+
+`ask` 遇 ASK 暂停，非交互入口返回暂停状态。用同一权限参数查看并决定请求。`never` 遇 ASK 直接拒绝，只有显式选用 **full-access + never** 且没有项目限定时才自动执行 ASK。DENY 始终拒绝。选择完全访问前，请确认任务需要读写项目外文件。
+
+在空闲聊天中输入 `/permissions` 查看生效值和限制来源。用 `/permissions workspace-write ask` 切换，省略审批项则保持原值。提高权限或改变审批需在交互终端再次输入大写 `YES`，其他回答取消。先处理待审批请求。切换不写入设置文件。打开其他会话或新建会话时，聊天内新增授权受启动配置限制。
+
+项目设置、模型输入、历史和分叉记录均不能授予权限。Plan、Review、Minimal、宿主上限和工具白名单继续生效。项目写入限制下关闭扩展工具、委派、记忆及待办工具。进程内插件仍是受信代码。权限模式不隔离网络、应用日志或会话存储。
+
+### 路径与执行边界
+
+默认情况下，edit、write 检查解析后的路径并限制在绑定工作区内；read 另允许当前已登记技能的只读资源，范围见下方 Skills 说明。write 可以创建文件和父目录，也可以替换文件内容；edit 用于精确局部修改。默认模型可调用 read、bash、edit、write，可选启用 grep、find、ls。
 
 需要把模型工具的写入限定在项目内时，把工作区设为目标目录，在任务里单独写明“写入范围：项目内”。识别后整个会话沿用该限制，审批也不放宽范围。macOS 本地 Bash 的临时文件和长输出日志会写入项目，注意不要误提交。其他平台在此模式下无法运行 Bash。任意自然语言表述或子目录名称不保证被识别，详见[工具契约](../spec/tools.md#project-only)。
 
@@ -812,6 +859,8 @@ Bash 参数为 `command` 和可选 `timeout`（秒，允许小数）；timeout �
 工具只返回尾部最多 2000 行或 51200 字节，先达到者生效；正常短输出不创建日志，超过阈值时创建单个 `li-agent-bash-*.log`，结果的 `full_output_path` 是完整日志的绝对路径。日志位于系统临时目录，结束、超时或取消后保留，需手动清理；本版无自动轮转、配额或自动清理。截断范围、部分末行、完整日志入口和耗时独立显示。
 
 在 chat 中双击工具卡片标题，可浏览该次调用的完整参数与已保留的结果。`--verbose-tools` 可默认展开参数与返回。需要查看工具截断前的原始 Bash 日志时，打开返回中列出的本地日志路径。run/resume/chat 的流式入口消费工具更新，文本回退输出快照。`--no-stream` 在结束后显示 Bash 最终尾部、状态及日志入口。NO_COLOR 保持无色。审批前不执行也不产生工具输出，批准并通过执行前持久化校验后才显示新的实际执行块；未决工具仍不能重放。
+
+模型以 `stop` 结束但正文为空或仅含空白时，若仍有步数，系统会额外请求一次补答。补答计入步数和用量，禁用工具，不自动重试。
 
 `AGENT_MODEL_MAX_RETRIES` 默认 2，范围 0～10，0 关闭。仅主模型请求在尚未收到任何响应事件时，对连接/超时及 HTTP 408、429、5xx 做有限重试；401/403、配置或协议错误、已经收到分片后的断流不重试。等待依次为 1、2、4…秒，结合有效的 Retry-After 秒数或 HTTP 日期，单次等待最多 30 秒。可见提示包含尝试次数、错误类型、等待时间，Ctrl+C 可取消等待和请求。重试后的响应若仍不合法或模型因输出上限停止，会先结束该次重试提示，再按停止原因退出。摘要请求不自动重试。
 

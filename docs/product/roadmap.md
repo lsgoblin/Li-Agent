@@ -44,7 +44,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| RUN-01 | [持续运行验收样例](../history/log-20261216-p1.md)。**RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
+| RUN-01 | [多工具失败与截图重试回归](../history/log-20261221-beta-vision.md#截图路径与重复失败)。[持续运行验收样例](../history/log-20261216-p1.md)。**RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
 | RUN-02 | **RUN-02.1**：共享应用入口、多轮提交与保存后追问；[Day 5](../history/archive/day05-log.md) | — |
 | RUN-03 | **RUN-03.1**：正文/reasoning、工具开始/结束、轮次与运行结束通知；[Day 5](../history/archive/day05-log.md)、[事件协议](../spec/runtime-events.md) | **RUN-03.2** 已实现并获审核（本机范围）：工具中途更新事件及关联、顺序和结束语义；与 TOOL-06.2 联合验收 |
 | RUN-04 | **RUN-04.1**：Ctrl+C 清理模型、子进程与在途操作后返回输入；[Day 5](../history/archive/day05-log.md) | — |
@@ -67,11 +67,11 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| CTX-01 | **CTX-01.1**：统一组装职责、工具、工作区与实际环境并计入输入预算；[Day 6](../history/archive/day06-log.md)，`be5f01e` | — |
+| CTX-01 | [HAR-07、BPL-01 插件开放项与工具选择核查](../history/log-20261221-beta-vision.md)，真实选择质量待验。**CTX-01.1**：统一组装职责、工具、工作区与实际环境并计入输入预算；[Day 6](../history/archive/day06-log.md)，`be5f01e`，[HAR-07 按工具及子任务身份组装并核对变换后归因](../reports/20261220-prompt-assembly/README.md)，[专用工具选择与笔记边界](../reports/20261220-dsh-prompts/README.md) | — |
 | CTX-02 | **CTX-02.1**：用户/项目规则发现、Git 范围、层级及 .AGENTS.md 兼容；[Day 6](../history/archive/day06-log.md)，`be5f01e` | — |
 | CTX-03 | **CTX-03.1**：Config、环境变量及 .env 配置；通用 AGENT_* 配置已提交 dc67532；随后移除旧配置与默认值（改动已获审核）；[配置说明](manual.md#3-配置参考)。**CTX-03.2** 用户与受信项目的运行配置、优先级及作用域见[配置契约](../spec/context.md) | 新增插件的独立配置见 HAR-10 |
 | CTX-04 | **CTX-04.1** 项目资源信任、非交互行为与[可执行扩展独立授权](../spec/context.md#可执行项目扩展) | 插件化迁移时按 HAR-12 复验撤权与恢复 |
-| CTX-05 | [恢复校准、摘要与流式回放](../history/log-20261216-stream-prefix.md)（CTX-05.2 / UI-03）。**CTX-05.1** 与 TOOL-06.1 支持[最新工具结果动态预算](../history/log-20261214-tool-result-budget.md)。与 SES-01.1 共用[分批摘要和持久化恢复](../history/log-20261214-summary-batches.md)。实现预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量。[Day 3](../history/archive/day03-log.md) **CTX-05.3** 普通与全屏聊天及 `resume` 省略请求的输出上限参数，显示本地输出预留，支持预算诊断和截断接续。[Issue #1](https://github.com/lsgoblin/Li-Agent/issues/1) · [验收记录](../history/log-20261213-server-output-limit.md) | **CTX-05.2** 已核对[1M 本地预算与分档请求](../history/log-20261214-context-boundary.md)。[输入估算基线](../reports/20261214-token-baseline/README.md)与 [DeepSeek-V4.1-Flash 独立对照](../reports/20261214-token-calibration/README.md)已覆盖前缀变化、增量估算和完整组保留。其他模型、端点硬上限和长会话效果仍需验证 |
+| CTX-05 | [恢复校准、摘要与流式回放](../history/log-20261216-stream-prefix.md)（CTX-05.2 / UI-03）。**CTX-05.1** 与 TOOL-06.1 支持[最新工具结果动态预算](../history/log-20261214-tool-result-budget.md)。与 SES-01.1 共用[分批摘要和持久化恢复](../history/log-20261214-summary-batches.md)。实现预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量。[Day 3](../history/archive/day03-log.md) **CTX-05.3** [各入口默认省略输出上限](../history/log-20261215-output-limit.md)，显示本地输出预留，支持预算诊断和截断接续。[Issue #1](https://github.com/lsgoblin/Li-Agent/issues/1) · [验收记录](../history/log-20261213-server-output-limit.md) | **CTX-05.2** 已核对[1M 本地预算与分档请求](../history/log-20261214-context-boundary.md)。[输入估算基线](../reports/20261214-token-baseline/README.md)与 [DeepSeek-V4.1-Flash 独立对照](../reports/20261214-token-calibration/README.md)已覆盖前缀变化、增量估算和完整组保留。[可选官方分词与增量复用](../history/log-20261214-flash-tokenization.md)覆盖文本请求。其他模型、图片、端点硬上限和长会话效果仍需验证 |
 | CTX-06 | **CTX-06.1**：手动 compact、指定重点、失败保护及继续对话；[Day 7](../history/archive/day07-log.md)，`751e72b` | — |
 
 ### 4.5 会话管理
@@ -82,7 +82,7 @@
 | SES-02 | **SES-02.1**：命名、工作区列表、按 ID 打开及最近会话；[Day 7](../history/archive/day07-log.md)，`30d5dc5` | — |
 | SES-03 | **SES-03.1**：末尾/完成轮次分叉与分支树；[Day 7](../history/archive/day07-log.md)。**SES-03.2**：用户原文编辑重提，`36bd6d3`。**SES-03.3**：分叉时可选源摘要，`24baede`。**SES-03.4**：全部消息浏览及安全节点分叉，`2fc5d23`；后三项见 [Day 8](../history/archive/day08-log.md) | **SES-03.5** 待实施：切换到已有分支时，可选携带离开分支的摘要；现有分叉摘要不视为此项已完成 |
 | SES-04 | **SES-04.1**：内存临时会话。**SES-04.2**：本地脱敏 HTML/JSONL 导出与 JSONL 校验导入；[Day 7](../history/archive/day07-log.md)，导出 `f9763d1`、导入 `1aff123` | **SES-04.3** 待明确目标后实施：外部分享入口、内容预览与显式发布；本地导出不等于已支持外部分享 |
-| SES-05 | **SES-05.1**：diagnose / show / /session 共用诊断，记录主请求信息并区分未知及未决，关联[裁剪、摘要与检查证据](../history/log-20261214-session-diagnostics.md)；[Day 8](../history/archive/day08-log.md)，`c7bc78c` | — |
+| SES-05 | **SES-05.1**：diagnose / show / /session 共用诊断，记录主请求信息并区分未知及未决，关联[裁剪、摘要与检查证据](../history/log-20261214-session-diagnostics.md)；[Day 8](../history/archive/day08-log.md)，`c7bc78c`，[HAR-07-11～12 提示段统计与本地预览](../reports/20261220-prompt-assembly/README.md) | — |
 
 ### 4.6 模型与用量
 
@@ -92,7 +92,7 @@
 | MOD-02 | **MOD-02.1**：可配置兼容端点；已提取通用 Chat Completions 协议模块、显式端点/模型（dc67532）；随后移除旧入口/配置和默认值（已获审核），主要真实验收为当前中转模型；[Day 2](../history/archive/day02-log.md)、[配置说明](manual.md#3-配置参考) | **MOD-02.2** 待实施并逐一验收：其他提供商的消息转换、工具协议与能力差异。DeepSeek 官方 API 独立接入见 [20261208-01](../tasks/20261208-tasks.md#20261208-01) |
 | MOD-03 | **MOD-03.1**：环境变量选择模型；[配置说明](manual.md#3-配置参考) | **MOD-03.2** 已配置模型的显式会话切换已交付并获审核；完整目录与推理级别仍待实施。**MOD-03.3** 403 本地 HTTP 边界＋真实备用模型续跑通过，历史/步数/保护保留，已获审核；真实代理路径 403 已定位并修复（任务 09）；切换仍仅有本地 403＋真实备用续跑证据，未额外做真实 403 后备用切换联验，不提供自动回退；见 [Day 9](../history/archive/day09-log.md) |
 | MOD-04 | **MOD-04.1**：环境/.env 密钥及敏感字段保护；[配置说明](manual.md#3-配置参考) | **MOD-04.2** 待实施：凭据来源/作用域管理、OAuth、登录/退出、状态及过期处理；按提供商能力拆分 |
-| MOD-05 | **MOD-05.1**：`run --image`、chat `/image`、Windows `/paste-image`、`AGENT_IMAGE_MODELS` 白名单、多模态请求、会话侧车保存/恢复、预算与能力复查；[图片文件输入](../history/log-20261202-image-input.md)、[输入快捷入口](../history/log-20261203-input-shortcuts.md)、[真实视觉验收与缺口核对](../history/log-20261205-mod05-acceptance.md) | 本地回环入口/保存/恢复/门禁已验收（20261205-02），真实视觉因无已授权白名单或能力声明受阻待独立复审；非 Windows 剪贴板、真实视觉效果未验 |
+| MOD-05 | **MOD-05.2** [本地截图读取、配对与文本降级](../history/log-20261221-beta-vision.md)，真实看图与画面调整待验。**MOD-05.1**：`run --image`、chat `/image`、Windows `/paste-image`、`AGENT_IMAGE_MODELS` 白名单、多模态请求、会话侧车保存/恢复、预算与能力复查；[图片文件输入](../history/log-20261202-image-input.md)、[输入快捷入口](../history/log-20261203-input-shortcuts.md)、[真实视觉验收与缺口核对](../history/log-20261205-mod05-acceptance.md) | 本地回环入口/保存/恢复/门禁已验收（20261205-02），真实视觉因无已授权白名单或能力声明受阻待独立复审；非 Windows 剪贴板、真实视觉效果未验 |
 | MOD-06 | **MOD-06.1**：请求输入/输出 token 累计、摘要用量归并及缺失标记；[Day 2](../history/archive/day02-log.md)、[Day 3](../history/archive/day03-log.md)、[Day 8](../history/archive/day08-log.md) | **MOD-06.2** 缓存字段、请求记录及片段耗时/TPS 已交付并获审核，真实字段/往返/回归见 [Day 9](../history/archive/day09-log.md)；写缓存语义、真实正命中及完整成本仍待核实/实施，未知不补零 |
 
 ### 4.7 Skills、扩展与定制
@@ -120,7 +120,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| LOCAL-01 | [项目内写入限制](../history/log-20261216-p1.md)。**LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 和 approval 接续时复用 chat 审批面板，非交互入口保留暂停行为。[逐条审批回归](../../tests/coding_agent/test_cli_interactive_approval.py) · [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) · [Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。 |
+| LOCAL-01 | [项目内写入限制](../history/log-20261216-p1.md)。**LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 和 approval 接续时复用 chat 审批面板，非交互入口保留暂停行为。[逐条审批回归](../../tests/coding_agent/test_cli_interactive_approval.py) · [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) · [Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。**LOCAL-01.6～13** 已实现，待审核。 [权限模式专项](../tasks/20261220-tasks.md#20261220-16)，依次覆盖配置、文件、Bash、审批、交互、插件、会话和回归 |
 | LOCAL-02 | **LOCAL-02.1**：普通与全屏 Chat 复用本地运行时委派子任务，记录会话关联，展示状态并回传结果，沿用审批规则和取消收尾。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [验收记录](../history/log-20261213-chat-delegation.md) | — |
 
 ## 5. 下一步建议与验收范围

@@ -28,7 +28,9 @@
 | [FIX-013](#fix-013) | 缺陷 | 浅色终端的 Markdown 行内代码显示黑底 | 2026-12-12 | 已修 |
 | [FIX-014](#fix-014) | 缺陷 | 自动摘要来源超出预算后未生成历史摘要 | 2026-12-13 | 已修 |
 | [FIX-015](#fix-015) | 已知限制 | 截断后的彩色终端输出经转义仍超过输入预算 | 2026-12-13 | 已修 |
+| [FIX-016](#fix-016) | 缺陷 | 基础配置自动限制单次输出为 4,000 | 2026-12-15 | 已修 |
 | [FIX-017](#fix-017) | 缺陷 | 交互式 run、resume 和 approval 遇到 Bash 审批直接退出 | 2026-12-15 | 已修 |
+| [FIX-018](#fix-018) | 缺陷 | npm 安装命令简写与全称的审批分类不同 | 2026-12-15 | 未修 |
 | [FIX-019](#fix-019) | 性能 | Live 每片重排全部历史 | 2026-12-16 | 已修 |
 | [FIX-020](#fix-020) | 性能 | 恢复后丢失主请求前缀计量 | 2026-12-16 | 已修 |
 | [FIX-021](#fix-021) | 缺陷 | 参数未拼完时断流缺少阶段证据 | 2026-12-16 | 已修 |
@@ -38,6 +40,11 @@
 | [FIX-025](#fix-025) | 缺陷 | 借入的项目扩展在持久授权撤销后仍提供工具 | 2026-12-18 | 已修 |
 | [FIX-026](#fix-026) | 缺陷 | 激活回调抛出取消异常时未调用清理回调 | 2026-12-18 | 已修 |
 | [FIX-027](#fix-027) | 缺陷 | 跨工作区重建时覆盖 SDK 显式重试设置 | 2026-12-18 | 已修 |
+| [FIX-028](#fix-028) | 缺陷 | 规划模式工具清单出现受限命令名 | 2026-12-21 | 已修 |
+| [FIX-029](#fix-029) | 缺陷 | 截图输出目录与图片工具可读范围不一致 | 2026-12-21 | 已修 |
+| [FIX-030](#fix-030) | 缺陷 | 同批不同参数的工具失败触发无进展停止 | 2026-12-21 | 已修 |
+| [FIX-031](#fix-031) | 缺陷 | 最终正文为空仍标记成功 | 2026-12-21 | 已修 |
+| [FIX-032](#fix-032) | 缺陷 | 普通 Chat 重复显示工具卡片，最终答复滚出可视区 | 2026-12-21 | 已修 |
 
 ---
 
@@ -256,15 +263,22 @@
 ## FIX-014 自动摘要来源超出预算后未生成历史摘要
 
 - 发现日期为 2026-12-13，状态为已修。见[分批真实端点和故障恢复验收](../history/log-20261214-summary-batches.md)。
-- 现象与影响见体素游戏评估第 4.1 节。首轮自动摘要在请求发送前超出预算，会话结束时仍无可用摘要。
-- 位置为 `src/coding_agent/core/context.py` 的 `summarize` 与 `SummaryContext.__call__`。使用原会话回放可复现。
+- 现象与影响见[体素游戏评估第 4.1 节](../reports/20261213-voxelcraft/README.md)。首轮自动摘要在请求发送前超出预算，会话结束时仍无可用摘要。
+- 位置为 `src/coding_agent/core/context.py` 的 `summarize` 与 `SummaryContext.__call__`。使用[原会话回放](../reports/20261213-voxelcraft/replay.txt)可复现。
 
 <a id="fix-015"></a>
 ## FIX-015 截断后的彩色终端输出经转义仍超过输入预算
 
 - 发现日期为 2026-12-13，状态为已修。见[64,000 输入预算回归及真实端点验收](../history/log-20261214-tool-result-budget.md)。
-- 现象与影响见体素游戏评估第 4.2 节。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
-- 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见配对组离线复现。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
+- 现象与影响见[体素游戏评估第 4.2 节](../reports/20261213-voxelcraft/README.md)。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
+- 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见[配对组离线复现](../reports/20261213-voxelcraft/replay.txt)。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
+
+<a id="fix-016"></a>
+
+## FIX-016 基础配置自动限制单次输出为 4,000
+
+- 2026-12-15 发现，已修。位置为 `src/coding_agent/config.py` 和 `.env.example`。
+- 未指定输出上限时，`run` 在第 2 步输出 4,000 token 后以 `model_length` 停止。详见[请求与端点验收](../history/log-20261215-output-limit.md)。
 
 <a id="fix-017"></a>
 
@@ -274,6 +288,13 @@
 - 现场会话第 48 步的布局检查命令含 `rm layout-check.js`，命中 ASK。整条命令未执行，保存为 `requires_approval` 后退出，终端未提供即时决定选项。离线分类确认移除清理段后其余部分为 ALLOW。
 
 - 12 月 16 日复现第 30 步审批后，第 34 步遇到新的请求直接退出。见 [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) 和[逐条审批测试](../../tests/coding_agent/test_cli_interactive_approval.py)。
+
+<a id="fix-018"></a>
+
+## FIX-018 npm 安装命令简写与全称的审批分类不同
+
+- 2026-12-15 发现，未修。位置为 `src/coding_agent/core/safety.py` 的 ASK_PATTERNS。
+- [工厂游戏会话](../reports/20261215-factory/README.md)第 30 步安装测试依赖时未要求批准。离线分类下，同一依赖的 npm i 与 npm install 分别为 ALLOW 和 ASK。
 
 <a id="fix-019"></a>
 
@@ -328,3 +349,35 @@
 ## FIX-027 跨工作区重建时覆盖 SDK 显式重试设置
 
 - 2026-12-18 已修，见[返修复验](../history/log-20261218-agent-harness.md#返修复验)。初次复现于 `config.py:Config.for_workspace`。对 from_env 返回的配置通过 dataclasses.replace 指定 model_max_retries=0，绑定没有项目设置的另一工作区后得到 2。见[审核记录](../history/log-20261218-agent-harness.md#审核复测)。
+
+<a id="fix-028"></a>
+
+## FIX-028 规划模式工具清单出现受限命令名
+
+- 2026-12-21，Beta 开发中间版本的 `cli/plugin_view.py` 在只读规划的 `/tools` 输出中显示 bash 名称。工具注册仍受限。强制规划、历史分支和欢迎页共 10 项断言失败。[复验证据](../history/log-20261221-beta-vision.md)。状态为已修。
+
+<a id="fix-029"></a>
+
+## FIX-029 截图输出目录与图片工具可读范围不一致
+
+- 2026-12-21，本地会话 8fd691c6 第 27 步。默认权限下 Bash 在 /tmp 生成三张截图，工作区在用户目录，read_image 拒绝读取。builtin/filesystem 与 core/tools/read_image.py 未提示可用的项目内路径。 状态为已修，见[离线复验](../history/log-20261221-beta-vision.md#截图路径与重复失败)。
+
+<a id="fix-030"></a>
+
+## FIX-030 同批不同参数的工具失败触发无进展停止
+
+- 2026-12-21，本地会话 8fd691c6 第 27 步。agent_core/loop.py 对三个不同图片路径的相同拒绝文案产生相同动作签名，模型收到反馈前运行已停止。 状态为已修，见[离线复验](../history/log-20261221-beta-vision.md#截图路径与重复失败)。
+
+<a id="fix-031"></a>
+
+## FIX-031 最终正文为空仍标记成功
+
+- 2026-12-21。工具成功后，模型只返回 stop，主循环仍以 done 结束，用户没有收到最终答复。见 [Agent 主循环](../../src/agent_core/loop.py#L360)。 [复现记录](../tasks/20261221-tasks.md#20261221-10)。状态为已修。
+- 空白正文不再写入成功消息。步数允许时仅补答一次，禁用工具并拦截额外调用。补答仍为空或无剩余步数时以 `model_empty_answer` 结束。见[主循环回归](../../tests/agent_core/test_empty_answer.py)和[临时会话回归](../../tests/coding_agent/test_empty_answer_session.py)。
+
+<a id="fix-032"></a>
+
+## FIX-032 普通 Chat 重复显示工具卡片，最终答复滚出可视区
+
+- 2026-12-21。普通 Chat 将完整记录写入终端历史后，又在输入框上方显示相同工具卡片。见 [Chat 收尾](../../src/coding_agent/cli/chat.py#L496)和[历史提交逻辑](../../src/coding_agent/cli/transcript.py#L60)。 [复现记录](../tasks/20261221-tasks.md#20261221-11)。状态为已修。
+- 普通模式提交后移除输入区的卡片副本，F7 仍可查看和展开历史工具。见[102×52 双卡片回归](../../tests/coding_agent/test_transcript.py)和[长答复回归](../../tests/coding_agent/test_chat.py)。

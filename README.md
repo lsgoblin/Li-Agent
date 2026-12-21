@@ -25,7 +25,7 @@ $ uv run li-agent run "修复 tests 里的失败用例" --workspace D:/work/demo
 - **真实工具**：`read` / `edit` / `write` / `bash`，可选 `grep` / `find` / `ls`。
 - **上下文管理**：按预算截断、自动摘要、手动 compact，完整历史不丢。
 - **会话能力**：自动保存、恢复、命名、分支、导出与导入。
-- **安全边界**：路径检查、危险命令规则、Bash 审批绑定。
+- **安全边界**：[四档权限与独立审批](docs/product/manual.md#permissions)、真实路径检查、危险命令规则和 Bash 审批绑定。
 - **可扩展**：Skills 发现与显式调用；主模型请求有限重试。
 - **可评测**：内置任务集与 runner，输出通过率、步数和 token。
 
@@ -63,7 +63,9 @@ uv run li-agent chat --workspace D:/work/demo
 
 首次运行会创建会话并打印 ID。`run` 正常结束返回 0，未完成返回 1，配置或存储错误返回 2。模型说“完成”只表示本轮结束，是否改对应看测试和实际运行。
 
-普通和全屏 `chat` 以及 `resume` 的单次输出上限由模型服务端决定。本地输入预算为输出预留 32,000 token。[预算说明](docs/product/manual.md#聊天与接续的-token-预算)
+默认不限步数。需要限制本轮模型请求时，在命令行加 `--max-steps N`。
+
+`run`、`rpc`、`chat` 和 `resume` 默认由服务端决定单次输出上限。本地输出预留只参与输入预算计算。[预算说明](docs/product/manual.md#聊天与接续的-token-预算)
 
 ## 常用命令
 
@@ -84,6 +86,7 @@ uv run li-agent chat --workspace D:/work/demo
 
 | 文档 | 内容 |
 | --- | --- |
+| [提示词组装](docs/spec/context.md#系统提示与规则发现) | 轮次快照、工具筛选、预览与发送计量 |
 | [产品说明书](docs/product/manual.md) | 安装、配置、日常操作、命令速查、排障 |
 | [功能清单](docs/product/features.md) | 能力、状态、优先级、验收标准、已知限制 |
 | [实现契约](docs/spec/runtime-events.md) | 事件协议、工具、审批、Skills、上下文、重试 |
