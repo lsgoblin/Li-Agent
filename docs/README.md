@@ -49,6 +49,8 @@
 | 安装或移除静态资源扩展包 | [扩展包契约](spec/packages.md)、[验收记录](history/log-20261202-extension-packages.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
 | 查插件化目标与实施步骤 | [插件化架构与实施清单](design/plugin-harness.md) |
+| 对照 DeepSeek Harness 提示词与 Li-Agent 工具指导 | [DSH 组成、中文释义与七组对照](reports/20261220-dsh-prompts/README.md) |
+| 查提示词分层、插件文案与评测方案 | [提示词组装专项设计](design/prompt-assembly.md) |
 | 查设计选择及理由 | [决策记录](design/decisions.md) |
 | 查最终测评计划 | [最终测评计划](design/evaluation-plan.md) |
 | 查历史公开任务成绩和产品问题（已归档） | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
@@ -66,6 +68,8 @@
 | 文档 | 内容 |
 | --- | --- |
 | [默认模型视觉验收](reports/20261221-vision/README.md) | 双图、会话追问、看图改 CSS、浏览器截图和聊天附图 |
+| [Beta 截图和工具选择](history/log-20261221-beta-vision.md) | 离线请求、权限和会话回归 |
+| [提示词组装](history/log-20261220-prompt-assembly.md) | [真实对照与逐请求计数](reports/20261220-prompt-assembly/README.md) |
 | [Day 1](history/archive/day01-log.md) | 工程分层与本地工具 |
 | [Day 2](history/archive/day02-log.md) | 模型流适配与最小 Agent 闭环 |
 | [Day 3](history/archive/day03-log.md) | 上下文预算、摘要与会话恢复 |
@@ -109,20 +113,28 @@
 | [全屏聊天侧栏](history/log-20261212-chat-sidebar.md) | UI-03.3 / UI-04.5 分栏操作、工具时间线与真实请求用量验收 |
 | [Markdown 行内代码底色](history/log-20261212-inline-code-background.md) | FIX-013 行内代码背景与终端输出验证 |
 | [工具卡片双击与交互历史](history/log-20261212-tool-card-history.md) | UI-04.6 普通和全屏聊天的卡片双击、输出和历史浏览验收 |
+| [长任务不限步数](history/log-20261212-unlimited-steps.md) | RUN-01.2 步数上限、原轮接续和停止保护的本地验收 |
+| [默认不限步数](history/log-20261212-default-unlimited-steps.md) | RUN-01.2 默认行为调整、旧设置兼容和接续验收 |
 | [聊天输出预算与截断接续](history/log-20261212-output-profiles.md) | CTX-05.3 两档请求、终端显示、真实端点与工具恢复验证 |
+| [聊天自动输出上限](history/log-20261213-auto-output-budget.md) | CTX-05.3 自动选择、命令行数值上限和本机配置复验 |
+| [聊天统一输出上限](history/log-20261213-fixed-output-budget.md) | CTX-05.3 固定上限、手动调低和截断接续复验 |
 | [移除聊天与接续的本地输出上限](history/log-20261213-server-output-limit.md) | CTX-05.3 请求体、输出预留与截断接续验收 |
 | [默认 Agent 构建与轮次能力](history/log-20261218-agent-harness.md) | HAR-01 · EXT-03 / CTX-03 |
+| [统一默认输出上限策略](history/log-20261215-output-limit.md) | CTX-05.3 · FIX-016 |
+| [收敛提示与浏览器验收](history/log-20261214-convergence-browser.md) | RUN-01.1 / RUN-01.2 · #18、#20 |
 | [分批摘要和持久化恢复](history/log-20261214-summary-batches.md) | CTX-05.1 / SES-01.1 · #13、#14 · FIX-014 |
 | [最新工具结果动态预算](history/log-20261214-tool-result-budget.md) | CTX-05.1 / TOOL-06.1 · #12 · FIX-015 |
 | [断流、工具回传、持续运行和写入范围](history/log-20261216-p1.md) | RUN-06 · TOOL-06 · RUN-01 · LOCAL-01 |
 | [长流、恢复校准和摘要对照](history/log-20261216-stream-prefix.md) | UI-03 · CTX-05 · MOD-06.2 |
+| [官方文本分词与片段缓存](history/log-20261214-flash-tokenization.md) | CTX-05.2 · DeepSeek-V4.1-Flash |
 | [按模型校准输入估算](history/log-20261214-token-calibration.md) | CTX-05.2 [独立样本与历史保留对照](reports/20261214-token-calibration/README.md) |
 | [输入 Token 估算基线](history/log-20261214-token-baseline.md) | CTX-05.2 [固定样本与历史回放](reports/20261214-token-baseline/README.md) |
+| [1M 输入预算与端点实测](history/log-20261214-context-boundary.md) | CTX-05.2 本地边界、首尾取回及超时记录 |
 | [会话诊断与检查证据](history/log-20261214-session-diagnostics.md) | SES-05.1 请求回放、自动摘要阶段和审批结果验收 |
+| [Chat 子 Agent 委派](history/log-20261213-chat-delegation.md) | LOCAL-02.1 独立会话、真实模型结果回传、审批及停止验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 
-| [1M 输入预算与端点实测](history/log-20261214-context-boundary.md) | CTX-05.2 本地边界、首尾取回及超时记录 |
 交接快照只作本地记录，不随仓库提交，因此不列入本表；阶段记录与评测报告随仓库保存。
 
 ## 4. 目录
@@ -145,6 +157,7 @@ docs/
 ├── design/               # 活文档：结构与取舍
 │   ├── architecture.md     当前模块、依赖、入口
 │   ├── plugin-harness.md   插件化目标设计及分阶段验收
+│   ├── prompt-assembly.md  提示词组装专项设计
 │   ├── decisions.md        决策记录（只追加，可带决策日期）
 │   ├── evaluation-plan.md  最终测评方案（功能完成后执行）
 │   └── runtime-events.md   迁移存根，内容见 spec/
