@@ -277,6 +277,8 @@ class ChatSidebar:
                 return
             yield f"第 {request['step']} 步 · 输入占用估算"
             yield ""
+            if request.get("context_trace", {}).get("sections_matched") is False:
+                yield "系统提示已变化，无法逐段归因"
             for category, label in _CONTEXT_LABELS.items():
                 if counts[category]:
                     yield f"{label}  {counts[category]:,}"

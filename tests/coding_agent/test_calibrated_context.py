@@ -85,6 +85,7 @@ async def test_extension_rechecks_changed_prefix_against_same_model_policy():
 
 @pytest.mark.parametrize("mode", ["duplicate", "missing", "failure", "cancel", "invalid"])
 async def test_unusable_responses_do_not_seed_prefix(mode, tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
     store = SessionStore(tmp_path / "sessions")
     config = Config(workspace=str(tmp_path), api_key="offline", model=MODEL,
                     base_url="http://127.0.0.1:1", no_skills=True, max_steps=2)

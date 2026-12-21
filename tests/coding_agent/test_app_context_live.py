@@ -21,6 +21,7 @@ def context_config(api_config, tmp_path, monkeypatch):
 
 
 async def test_live_app_uses_reported_usage_before_compacting(context_config, tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
     policy = app._context_policy(context_config)
     # 校准后连续字母的本地估值较低，保留两组整体超预算的测试条件。
     (tmp_path / "note.txt").write_text("x" * (20_000 if policy.calibrated else 15_000), encoding="utf-8")

@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import Any
 from collections.abc import Callable
 
+from agent_ai.tokenization import FLASH, FlashCounter
 from agent_ai.retry import retry_delay
 from agent_ai.types import Usage
 from agent_core.loop import StreamFn
@@ -35,6 +36,7 @@ class PromptSample:
     prompt_tokens: int
     model: str = ""
     endpoint_digest: bytes = b""
+    effort: str | None = None
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,12 @@ class CompactPolicy:
     sample: PromptSample | None = None
     model: str = ""
     endpoint_digest: bytes = b""
+    counter: FlashCounter | None = None
+
+    async def calculate(self, fn, *args, **kwargs):
+        if self.counter is None:
+            return fn(*args, **kwargs)
+        return await asyncio.to_thread(fn, *args, **kwargs)
 
     def __post_init__(self) -> None:
         if (
@@ -57,13 +65,20 @@ class CompactPolicy:
 
     @property
     def calibrated(self) -> bool:
-        return self.model == "DeepSeek-V4.1-Flash"
+        return self.model == FLASH
 
-    def prefix_estimate(self, messages, tools) -> int | None:
+    def _matching_sample(self, messages, tools) -> PromptSample | None:
         sample = self.sample
         if (not sample or sample.model != self.model or sample.endpoint_digest != self.endpoint_digest
+                or sample.effort != (self.counter.effort if self.counter else None)
                 or len(messages) < sample.message_count
                 or _prompt_digest(messages[:sample.message_count], tools) != sample.digest):
+            return None
+        return sample
+
+    def prefix_estimate(self, messages, tools) -> int | None:
+        sample = self._matching_sample(messages, tools)
+        if sample is None:
             return None
         suffix = messages[sample.message_count:]
         # JSON 列表增量计入首个逗号，去掉重复的空请求封装。
@@ -72,6 +87,15 @@ class CompactPolicy:
         return sample.prompt_tokens + extra
 
     def estimate_with_source(self, messages, tools) -> tuple[int, str]:
+        if self.calibrated and self.counter is not None and not image_count(messages):
+            total = self.counter.count(messages, tools)
+            if total is not None:
+                sample = self._matching_sample(messages, tools)
+                if sample is not None:
+                    previous = self.counter.count(messages[:sample.message_count], tools)
+                    if previous is not None:
+                        return sample.prompt_tokens + max(0, total - previous), "prefix_tokenizer"
+                return total, "tokenizer"
         prefix = self.prefix_estimate(messages, tools)
         if prefix is not None:
             return prefix, "prefix_usage"
@@ -132,6 +156,20 @@ def _flash_size(encoded: bytes) -> int:
     return size
 
 
+def preview_tokens(value, model):
+    """按正文或 Schema 的本地权重估算，不计消息封装。"""
+    try:
+        encoded = _json_bytes(value)
+    except (ValueError, TypeError, RecursionError):
+        return None
+    return (_flash_size(encoded) if model == FLASH else len(encoded)) - 2
+
+
+def sections_match(messages, prompt_sections):
+    return bool(messages and messages[0].get("role") == "system"
+                and messages[0].get("content") == "\n\n".join(text for _, text in prompt_sections))
+
+
 def prompt_breakdown(messages, tools, prompt_sections, input_estimate, *, summary="", branch_suffix="", calibrated=False):
     """按实际发送视图计算各类占比，分配同一个输入估算值。"""
     def size_of(value):
@@ -142,14 +180,14 @@ def prompt_breakdown(messages, tools, prompt_sections, input_estimate, *, summar
     counts["tools"] = size_of(tools or []) - 2
     counts["images"] = image_token_estimate(messages)
     counts["overhead"] = (_flash_estimate if calibrated else estimate_prompt_tokens)([]) + max(0, len(messages) - 1)
-    system_prompt = "\n\n".join(text for _, text in prompt_sections)
+    matched = sections_match(messages, prompt_sections)
     first_user = True
     summary_text = SUMMARY_INTRO + summary if summary else None
     for index, message in enumerate(strip_image_payloads(messages)):
         role = message.get("role")
         content = message.get("content")
         size = size_of(message) + 16
-        if index == 0 and role == "system" and content == system_prompt:
+        if index == 0 and matched:
             for position, (category, section) in enumerate(prompt_sections):
                 counts[category] += size_of(section if position == 0 else "\n\n" + section) - 2
             counts["overhead"] += size - (size_of(content) - 2)
@@ -425,26 +463,40 @@ def compact(
     if estimate <= policy.input_token_budget:
         return list(messages)
 
-    # 本地估算可按完整组扣减，每移除一组还减少一个组间逗号。
-    # 原始历史中可能重新出现上次裁剪掉的消息，因此每个候选都要重新核对前缀。
-    local = replace(policy, sample=None)
-    total = local.estimate(messages, tools) if source == "prefix_usage" else estimate
-    empty = local.estimate([], None)
     removable = [i for i in range(len(groups)) if i not in protected]
     # 合成摘要紧跟初始任务。先移除旧原文，只有预算仍然不足时才移除摘要。
     if has_summary and first_user + 1 in removable:
         removable.remove(first_user + 1)
         removable.append(first_user + 1)
-    for index in removable:
-        group = groups[index]
-        groups[index] = []
-        total -= local.estimate(group, None) - empty + 1
-        if total > policy.input_token_budget and policy.sample is None:
-            continue
-        remaining = [m for g in groups for m in g]
-        prefix = policy.prefix_estimate(remaining, tools)
-        if (total if prefix is None else prefix) <= policy.input_token_budget:
-            return remaining
+    if policy.counter is not None and policy.calibrated:
+        # 模板会合并连续用户消息。按实际候选视图二分，不能按 JSON 逗号扣减。
+        low, high = 1, len(removable)
+        while low < high:
+            mid = (low + high) // 2
+            removed = set(removable[:mid])
+            view = [m for i, group in enumerate(groups) if i not in removed for m in group]
+            if should_compact(view, policy, tools=tools):
+                low = mid + 1
+            else:
+                high = mid
+        for index in removable[:high]:
+            groups[index] = []
+    else:
+        # 本地估算可按完整组扣减，每移除一组还减少一个组间逗号。
+        # 原始历史中可能重新出现上次裁剪掉的消息，因此每个候选都要重新核对前缀。
+        local = replace(policy, sample=None)
+        total = local.estimate(messages, tools) if source == "prefix_usage" else estimate
+        empty = local.estimate([], None)
+        for index in removable:
+            group = groups[index]
+            groups[index] = []
+            total -= local.estimate(group, None) - empty + 1
+            if total > policy.input_token_budget and policy.sample is None:
+                continue
+            remaining = [m for g in groups for m in g]
+            prefix = policy.prefix_estimate(remaining, tools)
+            if (total if prefix is None else prefix) <= policy.input_token_budget:
+                return remaining
 
     remaining = [m for g in groups for m in g]
     if should_compact(remaining, policy, tools=tools):
@@ -520,7 +572,7 @@ async def summarize(
     group_messages(messages)
 
     request = prepared_request or _archive_request(messages, focus)
-    estimate = policy.estimate(request, None)
+    estimate = await policy.calculate(policy.estimate, request, None)
     if on_estimate is not None:
         on_estimate(estimate)
     if estimate > policy.input_token_budget:
@@ -600,7 +652,8 @@ class SummaryContext:
         sample = None
         if type(prompt_tokens) is int and prompt_tokens > 0:
             sample = PromptSample(len(messages), _prompt_digest(messages, tools), prompt_tokens,
-                                  self.policy.model, self.policy.endpoint_digest)
+                                  self.policy.model, self.policy.endpoint_digest,
+                                  self.policy.counter.effort if self.policy.counter else None)
         self.main_policy = replace(self.policy, sample=sample)
         self._sample_changed = True
 
@@ -609,7 +662,7 @@ class SummaryContext:
         policy = self.policy
         return sha256(_json_bytes([
             "v1", policy.model, policy.endpoint_digest.hex(),
-            None, count, tokens, digest,
+            policy.counter.effort if policy.counter else None, count, tokens, digest,
         ])).hexdigest()
 
     def _restore_sample(self, data):
@@ -621,7 +674,8 @@ class SummaryContext:
                 or data.get("scope") != self._sample_scope(count, tokens, digest)):
             return None
         policy = self.policy
-        return PromptSample(count, bytes.fromhex(digest), tokens, policy.model, policy.endpoint_digest)
+        return PromptSample(count, bytes.fromhex(digest), tokens, policy.model, policy.endpoint_digest,
+                            policy.counter.effort if policy.counter else None)
 
     @staticmethod
     def _insert(messages: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
@@ -653,7 +707,7 @@ class SummaryContext:
         raw = _tool_view(source_view)
         self.overflow_reason = ""
         base = self._insert(raw, self.summary)
-        estimate, source = self.main_policy.estimate_with_source(base, tools)
+        estimate, source = await self.main_policy.calculate(self.main_policy.estimate_with_source, base, tools)
         over = estimate > self.main_policy.input_token_budget
         self.trace = {
             "before": len(base), "estimate": estimate, "source": source,
@@ -693,8 +747,10 @@ class SummaryContext:
         base = self._insert(raw, self.summary)
         approvals = {m["tool_call_id"] for m in groups[-1][1:] if m.get("approval_required")}
         try:
-            fallback = compact(base, self.main_policy, tools=tools, protected_results=approvals,
-                               has_summary=bool(self.summary))
+            fallback = await self.main_policy.calculate(
+                compact, base, self.main_policy, tools=tools, protected_results=approvals,
+                has_summary=bool(self.summary),
+            )
         except OverflowError as exc:
             self.overflow_reason = str(exc)
             raise
@@ -707,7 +763,7 @@ class SummaryContext:
         reserve = min(4000, self.policy.input_token_budget // 4)
         reduced = replace(self.policy, input_token_budget=self.policy.input_token_budget - reserve)
         try:
-            kept = compact(raw, reduced, tools=tools)
+            kept = await reduced.calculate(compact, raw, reduced, tools=tools)
         except OverflowError:
             self.trace["summary"] = "no_room"
             if not self.pending_until:
@@ -822,7 +878,9 @@ class SummaryContext:
         offset = 0
         while offset < len(pending):
             try:
-                stop, request, size = plan_batch(first, self.summary, pending, offset, self.policy, focus)
+                stop, request, size = await self.policy.calculate(
+                    plan_batch, first, self.summary, pending, offset, self.policy, focus,
+                )
             except (ValueError, KeyError, TypeError, RecursionError) as exc:
                 await self._fail("prepare_error", f"summary_error:{type(exc).__name__}")
                 return
@@ -839,7 +897,7 @@ class SummaryContext:
             if text is None:
                 return
             candidate = self._insert(kept, text)
-            if should_compact(candidate, self.policy, tools=tools):
+            if await self.policy.calculate(should_compact, candidate, self.policy, tools=tools):
                 await self._fail("candidate_overflow", "summary_too_large")
                 return
             self.summary = text

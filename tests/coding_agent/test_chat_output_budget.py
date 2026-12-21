@@ -202,10 +202,27 @@ def test_million_run_and_resume_wire_budgets(environment, monkeypatch):
         first = runner.invoke(cli.app, ["run", "task", "--no-skills", "--no-stream"])
         assert first.exit_code == 1 and "model_length" in first.output
         [sid] = store.list_sessions()
-        assert store.last_request(sid)["input_budget"] == 992_000
+        assert store.last_request(sid)["input_budget"] == 964_000
+        assert store.last_request(sid)["max_output_tokens"] is None
         resumed = runner.invoke(cli.app, ["resume", sid, "--no-skills", "--no-stream"])
         assert resumed.exit_code == 0, resumed.output
     before, after = [r["body"] for r in server.requests]
-    assert before["max_tokens"] == 4_000 and "max_tokens" not in after
+    assert "max_tokens" not in before and "max_tokens" not in after
     request = store.last_request(sid)
     assert request["input_budget"] == 964_000 and request["output_token_reserve"] == 32_000
+
+
+@pytest.mark.parametrize("total,reserve,available", [(40_000, 4_000, 32_000), (100_000, 32_000, 64_000)])
+def test_default_run_omits_cap_and_records_local_reserve(environment, monkeypatch, total, reserve, available):
+    monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", str(total))
+    with LoopbackModel([text_response("done")]) as server:
+        monkeypatch.setenv("AGENT_BASE_URL", server.base_url)
+        result = CliRunner().invoke(cli.app, ["run", "task", "--no-skills", "--no-stream"])
+        assert result.exit_code == 0, result.output
+        assert "max_tokens" not in server.requests[0]["body"]
+    store = SessionStore(environment / "saved sessions")
+    [sid] = store.list_sessions()
+    request = store.last_request(sid)
+    assert request["max_output_tokens"] is None
+    assert request["budget_sources"]["max_output_tokens"] == "服务端决定"
+    assert (request["output_token_reserve"], request["input_budget"]) == (reserve, available)

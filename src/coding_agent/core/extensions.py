@@ -253,7 +253,7 @@ class ExtensionRuntime:
                 if not candidate:
                     raise ValueError("变换结果不能为空")
                 group_messages(candidate)
-                if should_compact(candidate, policy, tools=tools):
+                if await policy.calculate(should_compact, candidate, policy, tools=tools):
                     raise ValueError("变换结果超过输入预算")
             except (Exception, SystemExit) as exc:
                 self.diagnostics.append(

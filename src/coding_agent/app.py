@@ -10,12 +10,14 @@ from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
 import logging
+import os
 from inspect import isawaitable
 from time import monotonic
 from uuid import uuid4
 import json
 from copy import deepcopy
 
+from agent_ai.tokenization import FLASH, FlashCounter
 from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
@@ -30,7 +32,7 @@ from .plugin_runtime.hooks import filter_result
 from .core.convergence import Convergence
 from .core.approval import StaleApprovalError
 from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
-                           shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown)
+                           shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown, sections_match)
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.extensions import WorkspaceExtensions, can_borrow_extensions, format_extension_diagnostic
@@ -73,7 +75,9 @@ async def switch_model(session_id: str, model: str, config: Config, *, store: Se
 ChildApproval = Callable[[str, dict], Awaitable[str | None]]
 DELEGATION_TIMEOUT = 180
 def _context_policy(config: Config) -> CompactPolicy:
-    return CompactPolicy(config.input_token_budget, model=config.model,
+    directory = os.getenv("AGENT_DEEPSEEK_TOKENIZER_DIR", "").strip()
+    counter = FlashCounter(Path(directory), config.reasoning_effort) if directory and config.model == FLASH else None
+    return CompactPolicy(config.input_token_budget, model=config.model, counter=counter,
                          endpoint_digest=sha256(repr((config.base_url, config.reasoning_effort)).encode()).digest())
 
 
@@ -182,18 +186,23 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
         if not extensions.active or await _disk(can_borrow_extensions, extensions, config):
             view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas,
                                               policy=context.main_policy)
-        input_estimate, estimate_source = context.main_policy.estimate_with_source(view, schemas)
+        input_estimate, estimate_source = await context.main_policy.calculate(
+            context.main_policy.estimate_with_source, view, schemas,
+        )
         if input_estimate > config.input_token_budget:
             raise OverflowError("扩展变换后的发送视图超出输入预算。")
         hint = convergence.update(messages) if convergence else None
         if hint and view and view[-1]["role"] == "tool":
             candidate = [*view[:-1], {**view[-1], "content": view[-1]["content"] + "\n\n" + hint}]
-            estimate, source = context.main_policy.estimate_with_source(candidate, schemas)
+            estimate, source = await context.main_policy.calculate(
+                context.main_policy.estimate_with_source, candidate, schemas,
+            )
             if estimate <= config.input_token_budget:
                 view, input_estimate, estimate_source = candidate, estimate, source
         request_details = {
             "model": redact(config.model, (config.api_key,)), "message_count": len(view),
-            "context_trace": {**context.trace, "sent_source": estimate_source, "recovered": bool(recovered_results)},
+            "context_trace": {**context.trace, "sent_source": estimate_source,
+                              "sections_matched": sections_match(view, prompt_sections), "recovered": bool(recovered_results)},
             "input_estimate": input_estimate, "input_budget": config.input_token_budget,
             "max_output_tokens": config.max_output_tokens, "max_steps": config.max_steps,
             "budget_sources": {field: redact(source, (config.api_key,))
@@ -554,7 +563,8 @@ async def _expand_user_input(raw, runtime, history=(), *, workspace_references=F
         fixed.append({"role": "user", "content": with_files})
         branches = (await _disk(branch_info))["summaries"] if (workspace_files or template) and branch_info is not None else ()
         view = request_view(fixed, system_prompt=system, branch_summaries=branches)
-        if should_compact(view, _context_policy(config), tools=tools.schemas()):
+        policy = _context_policy(config)
+        if await policy.calculate(should_compact, view, policy, tools=tools.schemas()):
             if workspace_files:
                 raise FileReferenceError("含文件引用的输入超过上下文预算；原始输入未提交，请减少引用内容。")
             if template:

@@ -7,14 +7,15 @@ import re
 def check_context_trace(trace):
     counts = {"before", "after", "estimate", "covered_before", "covered_after"}
     optional_counts = {"summary_input", "target"}
-    sources = ("local", "calibrated", "prefix_usage")
+    sources = ("local", "calibrated", "prefix_usage", "tokenizer", "prefix_tokenizer")
     enums = {
         "source": sources, "sent_source": sources, "trigger": ("input_budget", "none"),
         "summary": ("disabled", "not_needed", "no_room", "already_attempted", "prepare_error",
                     "local_overflow", "stream_error", "response_error", "candidate_overflow", "applied"),
     }
     if (not isinstance(trace, dict)
-            or set(trace) != counts | optional_counts | set(enums) | {"recovered", "kept", "removed"}
+            or type(trace.get("sections_matched", False)) is not bool
+            or set(trace) - {"sections_matched"} != counts | optional_counts | set(enums) | {"recovered", "kept", "removed"}
             or type(trace["recovered"]) is not bool
             or any(trace[k] not in values for k, values in enums.items())
             or any(type(trace[k]) is not int or trace[k] < 0 for k in counts | optional_counts

@@ -388,7 +388,7 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         if length:
-            self.rfile.read(length)
+            self.server.bodies.append(json.loads(self.rfile.read(length)))
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Cache-Control", "no-cache")
@@ -401,6 +401,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 def _start_model_server():
     server = HTTPServer(("127.0.0.1", 0), _Handler)
+    server.bodies = []
     server.model = _FakeModel()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -720,7 +721,8 @@ async def test_tcp_cancels_run_before_start_on_disconnect(env, monkeypatch, disc
             await writer.wait_closed()
 
 
-def test_real_process_loopback_with_fake_model(tmp_path):
+def test_real_process_loopback_with_fake_model(tmp_path, monkeypatch):
+    monkeypatch.delenv("AGENT_MAX_OUTPUT_TOKENS", raising=False)
     (tmp_path / "note.txt").write_text("workspace note", encoding="utf-8")
     server, _ = _start_model_server()
     port = server.server_address[1]
@@ -754,6 +756,9 @@ def test_real_process_loopback_with_fake_model(tmp_path):
         assert all(e["session_id"] == session_id for e in event_only)
         assert [e["sequence"] for e in event_only] == list(range(1, len(event_only) + 1))
         assert event_only[-1]["data"]["stop_reason"] == "done"
+
+        assert len(server.bodies) == 2
+        assert all("max_tokens" not in body for body in server.bodies)
 
         # 工具调用与结果按 tool_call_id 配对。
         tool_events = [e for e in event_only if e["kind"] in {"tool_start", "tool_end"}]
@@ -823,6 +828,7 @@ class _SlowModel:
 
 def _start_slow_server():
     server = HTTPServer(("127.0.0.1", 0), _Handler)
+    server.bodies = []
     server.model = _SlowModel()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
