@@ -1,7 +1,9 @@
 import asyncio
 import signal
+import sys
 from dataclasses import replace
 from io import StringIO
+from pathlib import Path
 from uuid import uuid4
 
 from prompt_toolkit.application import create_app_session
@@ -223,7 +225,21 @@ async def test_ctrl_c_waits_for_turn_cleanup_and_restores_signal_handler():
 
 
 async def test_live_chat_interrupts_model_and_bash_then_returns_to_input(api_config, tmp_path, monkeypatch, capsys):
-    config = replace(api_config, workspace=str(tmp_path), max_steps=5, use_summary=False)
+    # Direct .venv/bin/python invocations need not have python on Bash's PATH.
+    import os
+    from coding_agent.core.tools.bash_options import BashOptions
+
+    def fixture_context(context):
+        if context["command"] != "python job.py":
+            raise ValueError("Only the interrupt fixture may run.")
+        env = {k: v for k, v in context["env"].items() if k in {
+            "HOME", "PATH", "LANG", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "SystemRoot", "PATHEXT"}}
+        env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+        return {**context, "env": env}
+
+    config = replace(api_config, workspace=str(tmp_path), max_steps=5, use_summary=False,
+                     allowed_tools=("bash",), bash_options=BashOptions(
+                         spawn_hook=fixture_context, spawn_hook_is_pure=True))
     store = SessionStore(config.session_dir)
     marker = tmp_path / "started"
     late = tmp_path / "late"

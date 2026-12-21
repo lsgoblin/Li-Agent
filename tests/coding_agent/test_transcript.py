@@ -142,7 +142,8 @@ def test_committed_tool_block_is_not_toggled_in_layout():
     assert view.visible_blocks()==[]
 
 
-async def test_ctrl_o_toggles_tool_block_before_commit():
+async def test_ctrl_o_toggles_tool_block_before_commit(monkeypatch):
+    monkeypatch.setenv("TERM", "xterm-256color")
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         prompt=new_prompt()
         view=prompt._transcript

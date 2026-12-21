@@ -121,7 +121,10 @@ async def test_deny_and_legacy_unmarked_requests_cannot_be_approved(tmp_path, co
     assert result.meta.get("requires_approval")
 
 
-async def test_cancel_running_approved_process_remains_uncertain(tmp_path):
+async def test_cancel_running_approved_process_remains_uncertain(tmp_path, monkeypatch):
+    import os
+    import sys
+    monkeypatch.setenv("PATH", os.path.dirname(sys.executable), prepend=os.pathsep)
     (tmp_path / "job.py").write_text("from pathlib import Path\nimport time\nPath('started').touch()\ntime.sleep(10)\nPath('late').touch()\n", encoding="utf-8")
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path, "python job.py # rm")

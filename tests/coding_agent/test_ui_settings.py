@@ -319,8 +319,9 @@ def _tool_block(prompt):
     return prompt._transcript.blocks[-1]
 
 
-async def test_real_prompt_key_dispatch_default_and_after_override():
+async def test_real_prompt_key_dispatch_default_and_after_override(monkeypatch):
     """真实 PromptSession + 输入管道：默认键、覆盖后新键与旧键的实际派发。"""
+    monkeypatch.setenv("TERM", "xterm-256color")
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
