@@ -86,4 +86,4 @@ macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件
 
 ## 安全规则
 
-执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。默认 ASK 返回 `requires_approval`，命令不会启动；DENY 始终拒绝。文件工具的路径检查与 Bash 的命令规则**不构成文件系统沙箱**：命令仍可能访问工作区之外的路径。审批流程见 [审批契约](approval.md)。
+执行前检查命令规则，按 DENY、ASK、ALLOW 的优先级处理。直接使用 `npm i` 和 `npm install` 都归入 ASK。默认 ASK 返回 `requires_approval`，命令不会启动；DENY 始终拒绝。文件工具的路径检查与 Bash 的命令规则**不构成文件系统沙箱**：命令仍可能访问工作区之外的路径。审批流程见 [审批契约](approval.md)。

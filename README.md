@@ -23,7 +23,7 @@ $ uv run li-agent run "修复 tests 里的失败用例" --workspace D:/work/demo
 
 - **持续对话**从 `chat` 的欢迎页选择工作区和模型后开始。`chat` 与一次性 `run` 共用同一运行时和会话。
 - **真实工具**：`read` / `edit` / `write` / `bash`，可选 `grep` / `find` / `ls`。
-- **[本地 MCP](docs/product/manual.md#mcp-plugin)** 可连接指定的 stdio 服务。用 `/mcp` 核对授权，用 `/mcp tools` 查看实际发现的工具。
+- **[本地 MCP](docs/product/manual.md#mcp-plugin)** 可连接指定的 stdio 服务。用 `/mcp` 核对授权，用 `/mcp tools` 查看实际发现的工具。每次调用需单独审批，暂停后可继续。
 - **[网页工具](docs/product/manual.md#web-plugins)** 支持抓取、搜索和隔离 Chromium，按项目分别授权，默认关闭。
 - **上下文管理**：按预算截断、自动摘要、手动 compact，完整历史不丢。
 - **会话能力**：自动保存、恢复、命名、分支、导出与导入。
