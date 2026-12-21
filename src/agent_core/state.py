@@ -52,6 +52,20 @@ class AgentState:
         # 旧会话保留原始签名，避免改变既有审批记录绑定的状态。
         return len(window) == limit and all(item in (digest, signature) for item in window)
 
+    def repeated_failure_batch(self, size: int, limit: int) -> bool:
+        """按消息边界核对最近几批调用，避免把不同轮次的零散失败拼成一次重试。"""
+        width = size + 1  # assistant 及其配对工具结果
+        if len(self.recent_actions) < size * limit or len(self.messages) < width * limit:
+            return False
+        batch = self.recent_actions[-size:]
+        for offset in range(1, limit):
+            head = self.messages[-width * (offset + 1)]
+            if head.get("role") != "assistant" or len(head.get("tool_calls") or ()) != size:
+                return False
+            if self.recent_actions[-size * (offset + 1):-size * offset] != batch:
+                return False
+        return True
+
     def steer(self, prompt: str) -> AgentState:
         """从安全方向调整边界追加用户要求，沿用本轮预算。"""
         if not isinstance(prompt, str) or not prompt.strip():

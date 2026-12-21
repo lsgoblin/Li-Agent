@@ -244,3 +244,52 @@ async def test_interrupted_parallel_batch_requires_manual_reopen(tmp_path, monke
     with pytest.raises(UncertainSessionError):
         await app.resume_task(sid, config, store=reopened)
     assert len(started) == 3
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("values", [(1,), (1, 2, 3)])
+async def test_identical_failure_text_distinguishes_calls_and_stops_repeated_batch(parallel, values):
+    async def fail(value):
+        return ToolResult(False, "denied")
+
+    async def stream(messages, schemas):
+        for value in values:
+            yield StreamEvent("tool_call", tool_call_id=str(value), tool_name="probe",
+                              tool_args_raw=json.dumps({"value": value}))
+        yield StreamEvent("done", finish_reason="tool_calls")
+
+    state = await run("task", stream=stream, max_steps=4, no_progress_limit=3,
+                      tools=registry(probe("probe", fail, parallel_safe=parallel)))
+    assert state.stop_reason == "no_progress" and state.step == 3
+    assert len(state.recent_actions) == 3 * len(values)
+    assert len(set(state.recent_actions)) == len(values)
+
+
+async def test_failure_batch_does_not_merge_separate_requests():
+    async def fail(value):
+        return ToolResult(False, "same message")
+
+    # The same four calls as two identical pairs, but the first pair spans two responses.
+    batches = iter([(1,), (2,), (1, 2), ()])
+
+    async def stream(messages, schemas):
+        values = next(batches)
+        for value in values:
+            yield StreamEvent("tool_call", tool_call_id=str(value), tool_name="read",
+                              tool_args_raw=json.dumps({"value": value}))
+        if not values:
+            yield StreamEvent("text_delta", text="done")
+        yield StreamEvent("done", finish_reason="tool_calls" if values else "stop")
+
+    state = await run("task", stream=stream, tools=registry(probe("read", fail)), no_progress_limit=2)
+    assert state.finished and state.step == 4
+
+
+async def test_failure_signature_includes_tool_name():
+    async def fail(value):
+        return ToolResult(False, "denied")
+
+    calls = [("1", "first", {"value": 1}), ("2", "second", {"value": 1})]
+    state = await run("task", stream=batch_stream(calls), no_progress_limit=2,
+                      tools=registry(probe("first", fail), probe("second", fail)))
+    assert state.finished and len(set(state.recent_actions)) == 2

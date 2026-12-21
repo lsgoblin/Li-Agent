@@ -178,14 +178,17 @@ async def run(
         return execute_tool
 
     def append_tool_result(call: StreamEvent, arguments, result: ToolResult, *, skipped: bool = False) -> None:
+        nonlocal failures
         if not skipped:
             if result.meta.get("requires_approval"):
                 state.stop_reason = "requires_approval"
             else:
-                signature = (
-                    json.dumps([call.tool_name, arguments], ensure_ascii=False, sort_keys=True)
-                    if result.ok else f"error:{result.meta.get('error_signature', result.content)}"
-                )
+                action = [call.tool_name, arguments]
+                if not result.ok:
+                    # 同一错误可能来自不同文件。保留工具提供的稳定错误标识，忽略动态日志路径。
+                    failures += 1
+                    action.append(str(result.meta.get("error_signature", result.content)))
+                signature = json.dumps(action, ensure_ascii=False, sort_keys=True)
                 if state.record_action(signature, no_progress_limit) and not state.stop_reason:
                     state.stop_reason = "no_progress"
         state.messages.append({
@@ -379,6 +382,7 @@ async def run(
                 if isawaitable(result):
                     await result
 
+            failures = 0
             index = 0
             while index < len(calls):
                 call = calls[index]
@@ -399,6 +403,10 @@ async def run(
                 append_tool_result(call, arguments, result, skipped=skipped)
                 await end_tool(call, result, elapsed, skipped=skipped)
 
+            # 不同参数交替失败时，仍需拦截整批原样循环。
+            if (not state.stop_reason and failures == len(calls) and failures > 1
+                    and state.repeated_failure_batch(failures, no_progress_limit)):
+                state.stop_reason = "no_progress"
             stable = True
             try:
                 await checkpoint()

@@ -260,3 +260,61 @@ async def test_chat_inspection_matches_request(vision, preset, monkeypatch, caps
         assert f"{name} · builtin." in output and f"tool:{name} ·" in output
     assert ("read_image" in names) == (preset == "coding")
     assert "本会话未调用" in output
+
+
+async def test_denied_screenshot_batch_can_recover(vision, monkeypatch):
+    root = Path(vision.workspace)
+    folder = root / ".li-checks"
+    folder.mkdir()
+    png = (root / "shot.png").read_bytes()
+    paths = [root.parent / f"crop-{n}.png" for n in range(3)]
+    for path in paths:
+        path.write_bytes(png)
+    (folder / "retry.png").write_bytes(png)
+    requests = []
+
+    async def stream(messages, tools, **kwargs):
+        requests.append(messages)
+        if len(requests) == 1:
+            for i, path in enumerate(paths):
+                yield StreamEvent("tool_call", tool_call_id=str(i), tool_name="read_image",
+                                  tool_args_raw=json.dumps({"path": str(path)}))
+        elif len(requests) == 2:
+            yield StreamEvent("tool_call", tool_call_id="retry", tool_name="read_image",
+                              tool_args_raw='{"path":".li-checks/retry.png"}')
+        else:
+            yield StreamEvent("text_delta", text="ok")
+            yield StreamEvent("done", finish_reason="stop")
+            return
+        yield StreamEvent("done", finish_reason="tool_calls")
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    state = await app.run_task("inspect", vision)
+    assert state.finished and len(requests) == 3
+    assert ".li-checks/" in requests[0][0]["content"]
+    denied = requests[1][-3:]
+    assert [m["tool_call_id"] for m in denied] == ["0", "1", "2"]
+    assert all("授权范围" in m["content"] and ".li-checks/" in m["content"] for m in denied)
+    assert "image_url" not in str(denied)
+    assert requests[2][-1]["content"][-1]["type"] == "image_url"
+    assert len(set(state.recent_actions[:3])) == 3
+
+
+async def test_repeated_denied_batch_across_resume(vision, monkeypatch):
+    requests = []
+
+    async def stream(messages, tools, **kwargs):
+        requests.append(messages)
+        for name in ("a", "b", "c"):
+            yield StreamEvent("tool_call", tool_call_id=f"{len(requests)}-{name}",
+                              tool_name="read_image", tool_args_raw=json.dumps({"path": f"../{name}.png"}))
+        yield StreamEvent("done", finish_reason="tool_calls")
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    state = await app.run_task("inspect", replace(vision, max_steps=2))
+    assert state.stop_reason == "max_steps"
+    resumed = await app.resume_task(state.session_id, replace(vision, max_steps=4))
+    assert resumed.stop_reason == "no_progress" and resumed.step == 3
+    with pytest.raises(ValueError, match="no_progress"):
+        await app.resume_task(state.session_id, vision)
+    assert len(requests) == 3

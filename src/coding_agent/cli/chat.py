@@ -1317,7 +1317,9 @@ async def _chat(
             finish_response(renderer, state)
             if not state.finished:
                 offer_approval = state.stop_reason == "requires_approval"
-                if not offer_approval and state.stop_reason != "model_length":
+                if state.stop_reason == "no_progress":
+                    feedback("检测到重复调用，已停止。请核对工具结果，用 /new 开始新任务并说明已有进展。")
+                elif not offer_approval and state.stop_reason != "model_length":
                     feedback("本轮未完成。可用 /new 开始新任务，或退出后用 resume 恢复适用的会话。")
                 if inputs.steering or inputs.followups:
                     inputs.pending()
