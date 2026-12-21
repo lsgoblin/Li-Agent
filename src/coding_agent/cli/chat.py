@@ -480,20 +480,20 @@ async def _chat(
     await restore_history()
     attach_completions()
 
-    def commit_pending(*, keep_tools: bool = False) -> None:
+    def commit_pending() -> None:
         """把未提交的记录一次性写入终端滚动区。"""
         view = getattr(status, "transcript", None)
         if view is None or full_screen:
             return
         if view.committed < len(view.blocks):
             console.print(view.renderable(console.width, interactive_cards=False))
-        view.commit(keep_tools=keep_tools)
+        view.commit()
 
     def finish_response(renderer: StreamRenderer, state: AgentState) -> None:
         if full_screen:
             status.transcript.freeze_history()
         elif state.finished:
-            commit_pending(keep_tools=True)
+            commit_pending()
         renderer.finish(state)
         if state.stop_reason == "model_length":
             feedback(model_length_notice(status.request, state.session_id,

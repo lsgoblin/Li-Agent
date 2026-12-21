@@ -106,14 +106,17 @@ async def test_chat_prints_a_finished_long_reply_before_next_input(monkeypatch, 
             before = scrollback.getvalue()
             assert [line.strip() for line in before.splitlines() if "回复第" in line] == lines
             assert before.index(lines[-1]) < before.index("运行结束")
-            assert "文件第 033 行" not in before
+            assert "文件第 010 行" not in before
             assert "上方还有" not in before
-            pipe.send_text("\x0f")
             async with asyncio.timeout(4):
-                while "文件第 033 行" not in frame():
+                while not frame():
                     await asyncio.sleep(0.01)
-            assert "回复第" not in frame()
-            pipe.send_text("/exit\r")
+            assert not prompt._transcript.has_visible_content()
+            pipe.send_text("\x1b[18~\x0f")  # F7 打开历史，Ctrl+O 展开最近工具
+            async with asyncio.timeout(4):
+                while "文件第 010 行" not in frame():
+                    await asyncio.sleep(0.01)
+            pipe.send_text("\x1b[18~/exit\r")
             await asyncio.wait_for(task, 4)
         finally:
             if not task.done():
@@ -121,7 +124,7 @@ async def test_chat_prints_a_finished_long_reply_before_next_input(monkeypatch, 
             await asyncio.gather(task, return_exceptions=True)
 
     assert all(scrollback.getvalue().count(line) == 1 for line in lines)
-    assert "文件第 033 行" not in scrollback.getvalue()
+    assert "文件第 010 行" not in scrollback.getvalue()
 
 
 async def test_model_catalog_lists_and_switches_configured_models_offline(monkeypatch, tmp_path, capsys):

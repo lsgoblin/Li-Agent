@@ -40,7 +40,6 @@ class Transcript:
         self._stable_end = 0
         self._stable_cache = None
         self.review_index: int | None = None
-        self._recent_tools = []
         self.version = 0
         self._cache = None
 
@@ -50,25 +49,22 @@ class Transcript:
 
     def has_visible_content(self):
         return (self.review_index is not None or self.show_history or
-                self.committed < len(self.blocks) or bool(self._recent_tools))
+                self.committed < len(self.blocks))
 
     def has_live_tools(self):
-        return bool(self._recent_tools) or self._latest_pending_tool() is not None
+        return self._latest_pending_tool() is not None
 
     def _latest_pending_tool(self):
         return next((block for block in reversed(self.visible_blocks()) if block["kind"] == "tool"), None)
 
-    def commit(self, *, keep_tools=False):
+    def commit(self):
         """把当前全部块标记为已提交；调用方负责先打印它们。"""
-        if self.committed == len(self.blocks) and (keep_tools or not self._recent_tools):
+        if self.committed == len(self.blocks):
             return
-        self._recent_tools = [b for b in self.visible_blocks() if b["kind"] == "tool"] if keep_tools else []
         self.committed = len(self.blocks)
         self.version += 1
         if not self.show_history:
-            self.top = 0 if self._recent_tools else None
-            if not keep_tools:
-                self._tool_anchor = None
+            self.top = self._tool_anchor = None
         self.freeze_history()
 
     def toggle_history(self):
@@ -173,8 +169,8 @@ class Transcript:
 
     def toggle_tool(self):
         block = self._latest_pending_tool()
-        if block is None and self._recent_tools:
-            block = self._recent_tools[-1]
+        if block is None and self.show_history:
+            block = next((b for b in reversed(self.blocks) if b["kind"] == "tool"), None)
         if block is None:
             return
         if diff := block.get("diff"):
@@ -182,7 +178,7 @@ class Transcript:
         else:
             block["expanded"] = not block["expanded"]
         self.top = None
-        self._tool_anchor = None
+        self._tool_anchor = block if self.show_history else None
         self._tool_changed()
 
     def tool_at_title(self, row):
@@ -229,7 +225,7 @@ class Transcript:
     def renderable(self, width, *, interactive_cards=None):
         return Group(*(part for part, _, _ in self._render_blocks(width, interactive_cards=interactive_cards)))
 
-    def _render_blocks(self, width, *, review_height=None, include_recent_tools=False,
+    def _render_blocks(self, width, *, review_height=None,
                        start=None, stop=None, interactive_cards=None, preview_chars=None):
         if interactive_cards is None:
             interactive_cards = self.interactive
@@ -237,8 +233,6 @@ class Transcript:
         if start is None:
             start = self.committed if focused_index is None else focused_index
         blocks = self.blocks[start:stop]
-        if include_recent_tools:
-            blocks = self._recent_tools + blocks
         for index, block in enumerate(blocks, start):
             if review_height is not None and index - start >= review_height:
                 break
@@ -332,8 +326,7 @@ class Transcript:
             else:
                 lines, titles = self._render_lines(
                     width, review_height=review_height,
-                    start=0 if (self.full_screen or self.show_history) and review_height is None else None,
-                    include_recent_tools=not self.show_history and review_height is None)
+                    start=0 if (self.full_screen or self.show_history) and review_height is None else None)
             self._cache = key, (lines, titles)
         return self._cache[1]
 

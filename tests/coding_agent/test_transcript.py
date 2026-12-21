@@ -166,7 +166,7 @@ async def test_double_click_toggles_only_the_target_tool(monkeypatch, full_scree
 
     class Terminal(DummyOutput):
         def get_size(self):
-            return Size(rows=37, columns=100)
+            return Size(rows=52, columns=102)
 
         def get_rows_below_cursor_position(self):
             return self.get_size().rows
@@ -225,12 +225,23 @@ async def test_double_click_toggles_only_the_target_tool(monkeypatch, full_scree
             assert not seen("second-line-10")
             await stop_prompt()
 
+            view.delta("text_delta", "最终答复" + "正文" * 325, 3)
             if full_screen:
                 view.freeze_history()
             else:
-                view.commit(keep_tools=True)
+                output = StringIO()
+                Console(file=output, width=102).print(view.renderable(102, interactive_cards=False))
+                history = output.getvalue()
+                assert history.count("first.txt") == history.count("second.txt") == 1
+                assert history.index("second.txt") < history.index("最终答复")
+                view.commit()
+                assert not view.has_visible_content() and not view.has_live_tools()
             task = asyncio.create_task(prompt.prompt_async(default="保留草稿"))
-            await wait_for(lambda: seen("second.txt"))
+            if not full_screen:
+                await wait_for(lambda: seen("保留草稿"))
+                assert not seen("first.txt") and not seen("second.txt")
+                pipe.send_text("\x1b[18~\x1b[5~")  # F7，再向上翻页
+            await wait_for(lambda: seen("first.txt") and seen("second.txt"))
             click("first.txt", 2)
             await wait_for(lambda: not one["expanded"] and not seen("first-line-10"))
             click("second.txt", 2)
@@ -238,6 +249,9 @@ async def test_double_click_toggles_only_the_target_tool(monkeypatch, full_scree
             assert not one["expanded"]
             click("second.txt", 2)
             await wait_for(lambda: not two["expanded"] and not seen("second-line-10"))
+            if not full_screen:
+                pipe.send_text("\x1b[18~")
+                await wait_for(lambda: not view.show_history and not seen("second.txt"))
             await stop_prompt()
         finally:
             if not task.done():
