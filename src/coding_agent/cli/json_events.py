@@ -17,7 +17,7 @@ from coding_agent.core.export import redact
 
 _FIXED_STOP_REASONS = frozenset({
     "approved", "cancelled", "context_overflow", "done", "interrupted_tools", "invalid_response",
-    "max_steps", "model_content_filter", "model_function_call", "model_length", "no_progress",
+    "max_steps", "model_empty_answer", "model_content_filter", "model_function_call", "model_length", "no_progress",
     "requires_approval", "steered",
 })
 _FIXED_RETRY_OUTCOMES = frozenset({"请求已恢复", "重试失败", "重试已取消"})

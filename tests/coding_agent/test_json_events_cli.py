@@ -24,6 +24,7 @@ key = "synthetic-only-credential"
 @pytest.fixture
 def workspace(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("AGENT_WORKSPACE", str(tmp_path))
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "empty-home")
     monkeypatch.setenv("AGENT_API_KEY", key)
     monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")

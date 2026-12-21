@@ -90,7 +90,7 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 | `kind` | `data` 及触发位置 |
 | --- | --- |
 | `run_start` | `turn_start_step`；运行前校验通过后、准备上下文前 |
-| `turn_start` | `message_index`；准备上下文及请求前 checkpoint 完成，累计步数增加后、请求模型前 |
+| `turn_start` | `message_index`、`answer_only`（是否为禁用工具的补答）；准备上下文及请求前 checkpoint 完成，累计步数增加后、请求模型前 |
 | `text_delta` / `reasoning_delta` | `text`、`message_index`；在模型响应完成前逐片通知，两者分开 |
 | `message_end` | `message`、`message_index`；完整响应通过协议校验后、追加到内存历史前；只通知 assistant 消息 |
 | `tool_start` | `tool_call_id`、`tool_name`、原始 JSON 字符串 `arguments`、`skipped`；应用执行前日志成功后、参数校验与工具调用前 |
@@ -100,6 +100,8 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 | `turn_end` | `stop_reason`、`persisted`；工具批次保存后，或终止时在最终保存尝试后 |
 | `error` | `stop_reason`；模型/协议/上下文错误、运行异常、保存失败或取消。不包含异常正文；正常审批与预算停止由结束原因表达，单个工具错误由 `tool_end.result` 表达 |
 | `run_end` | `stop_reason`、`finished`、`persisted`、累计 `tokens_in/out`、`interrupted_tools`；最终保存尝试和模型流关闭后，作为最后通知 |
+
+主模型以 `stop` 结束但正文为空或仅含空白时，不发出 `message_end`。步数允许时，保存本步并发出 `turn_end`，随后以相同的 `message_index` 请求一次补答。补答不执行工具。无剩余步数、补答仍为空或补答请求工具时，以 `model_empty_answer` 发出 `error` 和未完成的 `run_end`。请求异常保留原错误原因。
 
 `skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从开始通知到工具返回或中断的耗时，可包含开始回调及调度时间。
 

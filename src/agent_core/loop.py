@@ -233,15 +233,24 @@ async def run(
             state.stop_reason = "plugin_denied"
             return state
         step_limit = state.turn_start_step + max_steps if max_steps is not None else None
+        answering = False
         while step_limit is None or state.step < step_limit:
             if has_steering is not None and has_steering():
                 state.stop_reason = "steered"
                 return state
+            request_messages = state.messages
+            request_tools = schemas
+            if answering:
+                # 仅用于本次发送，参与预算计算，不向会话追加虚构的用户消息。
+                request_messages = [*state.messages, {
+                    "role": "user", "content": "请根据已有信息直接给出最终答复，不要调用工具。",
+                }]
+                request_tools = []
             try:
                 model_messages = (
-                    prepare_messages(state.messages, schemas)
+                    prepare_messages(request_messages, request_tools)
                     if prepare_messages is not None
-                    else state.messages
+                    else request_messages
                 )
                 if isawaitable(model_messages):
                     model_messages = await model_messages
@@ -252,7 +261,7 @@ async def run(
             await checkpoint(before_request=True)
             state.step += 1
             turn_active = True
-            await emit("turn_start", message_index=len(state.messages))
+            await emit("turn_start", message_index=len(state.messages), answer_only=answering)
             text: list[str] = []
             reasoning: list[str] = []
             calls: list[StreamEvent] = []
@@ -270,7 +279,7 @@ async def run(
                             await emit("retry_end", outcome="重试失败", attempt=attempt)
                         state.stop_reason = "plugin_denied"
                         return state
-                    response = stream(model_messages, schemas)
+                    response = stream(model_messages, request_tools)
                     async for event in response:
                         received = True
                         if saw_done:
@@ -299,7 +308,7 @@ async def run(
                     raise
                 except Exception as exc:
                     delay = retry_delay(exc, attempt + 1, retry_base_delay)
-                    if received or delay is None or attempt >= max_retries:
+                    if answering or received or delay is None or attempt >= max_retries:
                         if attempt:
                             await emit("retry_end", outcome="重试失败", attempt=attempt)
                         state.stop_reason = f"model_error:{type(exc).__name__}"
@@ -348,9 +357,26 @@ async def run(
 
             if attempt:
                 await emit("retry_end", outcome="请求已恢复", attempt=attempt)
+            content = "".join(text)
+            if answering and calls:
+                state.stop_reason = "model_empty_answer"
+                return state
+            if finish_reason == "stop" and not content.strip():
+                if has_steering is not None and has_steering():
+                    state.stop_reason = "steered"
+                    return state
+                if answering or (step_limit is not None and state.step >= step_limit):
+                    state.stop_reason = "model_empty_answer"
+                    return state
+                answering = True
+                await checkpoint()
+                turn_active = False
+                await emit("turn_end", stop_reason="", persisted=on_checkpoint is not None)
+                continue
+
             assistant: dict[str, Any] = {
                 "role": "assistant",
-                "content": "".join(text) or None,
+                "content": content or None,
                 "reasoning_content": "".join(reasoning),
             }
             if calls:

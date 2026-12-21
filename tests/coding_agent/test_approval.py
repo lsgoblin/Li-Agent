@@ -353,3 +353,28 @@ def test_ctrl_o_expands_long_tool_arguments_fully():
     view.toggle_tool()
     expanded = "\n".join(view.ansi_lines(80))
     assert "arg20" in expanded and "省略" not in expanded
+
+
+async def test_empty_stop_after_approval_does_not_repeat_command(tmp_path, monkeypatch):
+    from agent_ai.types import StreamEvent
+
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path, "printf once >> approved.txt # rm")
+    config = Config(base_url="http://127.0.0.1:1", model="test", api_key="unused",
+                    workspace=str(tmp_path), use_summary=False)
+    requests = []
+
+    async def stream(messages, schemas, **kwargs):
+        requests.append(bool(schemas))
+        if not schemas:
+            yield StreamEvent("text_delta", text="命令执行完毕")
+        yield StreamEvent("done", finish_reason="stop")
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    details = await app.approval_details(sid, config, store=store)
+    state = await app.decide_approval(sid, details["token"], "approve", config, store=store)
+    assert requests == [True, False]
+    assert (tmp_path / "approved.txt").read_text() == "once"
+    assert not (tmp_path / "should-not-exist").exists()
+    assert state.finished and store.load(sid).messages[-1]["content"] == "命令执行完毕"
+    assert store.pending(sid) is None

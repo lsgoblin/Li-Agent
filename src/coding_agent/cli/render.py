@@ -281,6 +281,7 @@ def render_diagnostics(
         "max_steps": "本轮达到步数上限。核对进展后可直接 resume 以不限步数继续，也可用 --max-steps 设置新的总上限。",
         "context_overflow": info.get("context_error") or "发送视图超出输入预算。",
         "model_length": "模型返回 length。",
+        "model_empty_answer": EMPTY_ANSWER_NOTICE,
         "invalid_response": "模型响应格式或结束标记无效。",
         "model_error:AuthenticationError": "当次请求的认证被接口拒绝。先用 credentials 检查来源，再核对凭据与端点。",
     }
@@ -527,10 +528,16 @@ def render_retention(plan: dict, *, action: str, dry_run: bool,
                       markup=False, highlight=False, emoji=False)
 
 
+ANSWER_ONLY_NOTICE = "模型未返回正文，正在禁用工具补答一次"
+EMPTY_ANSWER_NOTICE = "模型未给出最终答复，本轮未完成。请先核对已有工具结果。"
+
+
 def render_state(state: AgentState, *, show_content: bool = True, show_bash_results=False, expanded_tools=False) -> None:
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)
     console.print(f"stop_reason={state.stop_reason} steps={state.step}")
+    if state.stop_reason == "model_empty_answer":
+        console.print(EMPTY_ANSWER_NOTICE)
     if state.stop_reason == "context_overflow" and state.context_error:
         console.print(state.context_error, markup=False, highlight=False, emoji=False)
     if state.stop_reason == "context_overflow" and any(m.get("images") for m in state.messages):
@@ -630,13 +637,15 @@ class StreamRenderer:
         elif event.kind == "run_start":
             view.notice(f"准备上下文 · model={data.get('model', self.model)}")
         elif event.kind == "turn_start":
-            view.notice(f"等待模型 · step={event.step}")
+            label = ANSWER_ONLY_NOTICE if data.get("answer_only") else "等待模型"
+            view.notice(f"{label} · step={event.step}")
         elif event.kind == "retry_wait":
             view.notice(f"模型重试 {data['attempt']}/{data['max_retries']} · {data['delay']:.1f}s 后重试 · {data['reason']} · Ctrl+C 可取消")
         elif event.kind == "retry_end":
             view.notice("模型重试：" + data["outcome"])
         elif event.kind == "error":
-            view.notice(f"运行错误 · {data['stop_reason']}")
+            view.notice(EMPTY_ANSWER_NOTICE if data["stop_reason"] == "model_empty_answer"
+                        else f"运行错误 · {data['stop_reason']}")
             if data.get("http_status") == 401:
                 view.notice("HTTP 401 · 当次认证被拒绝，请核对凭据与端点。")
         elif event.kind == "run_end":
@@ -696,7 +705,8 @@ class StreamRenderer:
         elif event.kind == "turn_start":
             for path in data.get("rule_files", ()):
                 self.status(f"[项目规则] {path}")
-            self.status(f"[等待模型] step={event.step}")
+            label = ANSWER_ONLY_NOTICE if data.get("answer_only") else "等待模型"
+            self.status(f"[{label}] step={event.step}")
         elif event.kind in ("text_delta", "reasoning_delta"):
             self.message_index = data["message_index"]
             self.complete = False
