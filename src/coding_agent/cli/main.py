@@ -122,7 +122,7 @@ async def _continue_approvals(state, config, renderer, *, store=None):
             state = await decide_approval(sid, details["token"], choice, config,
                                           store=store, on_event=renderer or render_turn_diagnostics)
         except StaleApprovalError:
-            status_console.print("审批请求已变化，请重新核对命令与工作目录。")
+            status_console.print("审批请求已变化，请重新核对工具和工作区。")
     return state
 
 
@@ -545,7 +545,7 @@ def approval_command(
     sessions_dir: str | None = _SESSIONS_DIR,
     trust_project: bool | None = _TRUST_PROJECT,
 ) -> None:
-    """查看、明确批准或拒绝暂停的 Bash 请求；默认仅查看。"""
+    """查看、明确批准或拒绝暂停的 Bash 或 MCP 请求；默认仅查看。"""
     with _command_errors():
         if (decision is None) != (token is None) or decision not in (None, "approve", "reject", "cancel"):
             raise ValueError("决定必须为 approve/reject/cancel，并同时提供 --token。")

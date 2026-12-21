@@ -72,10 +72,10 @@ def tool_evidence(messages, approved_nodes):
             continue
         if fn["name"] in ("edit", "write") and message["content"].startswith(("已修改：", "已创建 ", "已覆盖 ")):
             last_change = node
-        if fn["name"] != "bash":
-            continue
         if message.get("approval_required"):
             approvals += 1
+            continue
+        if fn["name"] != "bash":
             continue
         match = re.match(r"(?:工具执行失败：)?exit_code=(-?\d{1,10})\n", message["content"])
         if not match:

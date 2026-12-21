@@ -33,7 +33,7 @@ class AgentRuntime:
     borrowed: WorkspaceExtensions | ExtensionRuntime | None
 
     @asynccontextmanager
-    async def turn(self, messages, *, delegation=False, delegated=False, activate=True, discover_mcp=None):
+    async def turn(self, messages, *, delegation=False, delegated=False, activate=True, discover_mcp=None, mcp_calls=None):
         config = self.config
         await run_disk(config.check_workspace_binding)
         scoped = config.effective_permissions == "workspace-write" or project_only(messages)
@@ -62,7 +62,7 @@ class AgentRuntime:
             if ((activate if discover_mcp is None else discover_mcp) and not scoped and not delegated
                     and config.effective_permissions != "read-only" and selected(config, "builtin.mcp")):
                 from ..builtin.mcp.client import discover
-                dynamic, sources, warnings = await discover(config, resources)
+                dynamic, sources, warnings = await discover(config, resources, mcp_calls)
                 diagnostics = (*diagnostics, *warnings)
             # Only host-discovered tools may use the reserved MCP prefix.
             for tool in chain((t for t in tools if not t.name.startswith("mcp__")), dynamic):

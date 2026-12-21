@@ -1,8 +1,9 @@
-"""已暂停 Bash 请求的精确绑定；模型工具 Schema 不包含审批参数。"""
+"""已暂停 Bash 或 MCP 请求的精确绑定；模型工具 Schema 不包含审批参数。"""
 
 from dataclasses import asdict
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from agent_core.state import AgentState
@@ -14,11 +15,9 @@ class StaleApprovalError(ValueError):
     """决定引用的审批绑定已经失效。"""
 
 
-def approval_request(state: AgentState, workspace: str | None, shell: str, *, check_policy: bool = True, execution_binding: dict | None = None, allow_unbound: bool = False) -> dict:
+def approval_request(state: AgentState, workspace: str | None, shell: str | None, *, check_policy: bool = True, execution_binding: dict | None = None, allow_unbound: bool = False) -> dict:
     if state.stop_reason != "requires_approval" or not workspace or (check_policy and not Path(workspace).is_dir()):
         raise ValueError("当前会话没有可审批的暂停请求或有效工作区。")
-    if not isinstance(shell, str) or not Path(shell).is_absolute():
-        raise ValueError("审批需要明确的 Bash 绝对路径。")
     assistant = next((m for m in reversed(state.messages) if m.get("tool_calls")), None)
     if assistant is None:
         raise ValueError("没有可绑定的工具请求。")
@@ -27,8 +26,25 @@ def approval_request(state: AgentState, workspace: str | None, shell: str, *, ch
     if len(results) != 1 or results[0].get("tool_call_id") not in calls:
         raise ValueError("缺少唯一的结构化审批标记；旧日志请人工核对，不能自动执行。")
     call = calls[results[0]["tool_call_id"]]
+    if results[0].get("approval_contract") == 4:
+        marker = results[0]
+        name = call["function"]["name"]
+        args = json.loads(call["function"]["arguments"])
+        if (shell is not None or execution_binding is not None or not isinstance(args, dict)
+                or marker.get("approval_permissions") not in ("default", "full-access")
+                or not isinstance(marker.get("approval_binding"), str)
+                or not re.fullmatch(r"mcp__[a-z][a-z0-9_-]*?__[a-zA-Z0-9_-]+", name)
+                or not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", marker.get("approval_binding", ""))):
+            raise ValueError("MCP 审批绑定无效。")
+        workspace = str(Path(workspace).resolve())
+        data = json.dumps([asdict(state), workspace], sort_keys=True, allow_nan=False)
+        return {"approval_contract": 4, "approval_binding": marker["approval_binding"],
+                "approval_permissions": marker["approval_permissions"], "workspace": workspace,
+                "token": hashlib.sha256(data.encode()).hexdigest(), "call": call, "arguments": args}
+    if not isinstance(shell, str) or not Path(shell).is_absolute():
+        raise ValueError("审批需要明确的 Bash 绝对路径。")
     if call["function"]["name"] != "bash":
-        raise ValueError("当前仅支持 Bash 命令审批。")
+        raise ValueError("该请求不支持 Bash 审批。")
     args = json.loads(call["function"]["arguments"])
     validate_arguments(args, allow_legacy=True)
     if "approval_contract" in results[0] and (type(results[0]["approval_contract"]) is not int
@@ -67,7 +83,7 @@ def approved_messages(request: dict, content: str) -> list[dict]:
     call = request["call"]
     new_call = {**call, "id": "approved_" + request["token"][:24]}
     return [
-        {"role": "user", "content": f"用户明确批准执行此前暂停的 bash 请求 {call['id']}，本次批准仅适用于该请求。"},
+        {"role": "user", "content": f"用户明确批准执行此前暂停的 {call['function']['name']} 请求 {call['id']}，本次批准仅适用于该请求。"},
         {"role": "assistant", "content": None, "reasoning_content": "", "tool_calls": [new_call]},
         {"role": "tool", "tool_call_id": new_call["id"], "content": content},
     ]

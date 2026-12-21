@@ -18,7 +18,7 @@ from .transcript import TERMINAL_MARKDOWN_THEME, Transcript
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
 from coding_agent.config import PRICE_BUCKETS, ApprovalConfig, Config, ModelPricing
-from coding_agent.core.export import redact
+from coding_agent.core.export import mcp_arguments, redact
 from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE
 from coding_agent.core.metrics import estimate_model_cost
 from .status import metrics_text
@@ -74,7 +74,21 @@ def _step_limit_text(max_steps: int | None) -> str:
 
 def approval_text(request: dict, config: Config | ApprovalConfig, *, interactive: bool = False) -> str:
     """展示脱敏的待审批请求。独立 CLI 同时展示完整执行绑定和标识。"""
-    safe = redact(request, (config.api_key, *Config.export_secrets_from_env()))
+    secrets = (config.api_key, *Config.export_secrets_from_env())
+    if request.get("approval_contract") == 4:
+        if isinstance(config, Config):
+            secrets += tuple(provider.key for provider in config.providers.values())
+        call = request["call"]
+        name = call["function"]["name"]
+        _, service, key = name.split("__", 2)
+        lines = ["MCP 调用（仅此一次）", "工作区  " + redact(request["workspace"], secrets),
+                 f"服务  {service} · 工具  {key}",
+                 "参数  " + mcp_arguments(call["function"]["arguments"], secrets),
+                 "服务可产生外部副作用，请核实参数后决定。"]
+        if not interactive:
+            lines.append(f"approval_token={request['token']} call_id={redact(call['id'], secrets)}")
+        return "\n".join(lines)
+    safe = redact(request, secrets)
     args = safe.get("arguments") or {}
     exec_args = safe.get("execution_arguments") or {}
     binding = safe.get("execution_binding") or {}
@@ -272,7 +286,7 @@ def render_diagnostics(
         "done": "本轮正常结束；可用 chat 打开后追问。模型结束不等于代码验证通过。",
         "ready": "任务已保存，尚未正常完成。",
         "cancelled": "任务已中止；先核对有无未决工具。",
-        "requires_approval": "命令需要审批，尚未执行。可用 chat 打开会话，或用 approval ID 查看详情。",
+        "requires_approval": "工具请求需要审批，尚未执行。可用 chat 打开会话，或用 approval ID 查看详情。",
         "no_progress": "重复动作导致停止；核对原因后另开任务，不自动重试。",
         "interrupted_tools": "工具可能已执行，结果未确认；先核对工作区，禁止自动重放。",
         "fork_draft": "分支等待编辑原文；用 chat 打开后显式提交，不能 resume。",
@@ -663,7 +677,7 @@ class StreamRenderer:
         elif event.kind == "run_end":
             if self.message_index is not None and not self.complete:
                 view.notice("未完成输出：上方分片未保存为完整消息。")
-            label = {"requires_approval": "等待审批", "approved": "已执行获批命令"}.get(data["stop_reason"], "运行结束")
+            label = {"requires_approval": "等待审批", "approved": "已处理获批请求"}.get(data["stop_reason"], "运行结束")
             view.notice(f"{label} · {data['stop_reason']} · " + ("已保存" if data['persisted'] else "未确认写入"))
         if self.live is not None:
             self._refresh()
@@ -733,6 +747,10 @@ class StreamRenderer:
         elif event.kind == "tool_start":
             label = "工具跳过" if data["skipped"] else "执行工具"
             args = data["arguments"]
+            if data["tool_name"].startswith("mcp__"):
+                args = mcp_arguments(args, Config.export_secrets_from_env())
+                if not data["skipped"]:
+                    label = "MCP 请求"
             args = terminal_text(args)
             if not self.verbose_tools:
                 args = tool_preview(args, status_console.width, lines=3)
@@ -749,6 +767,7 @@ class StreamRenderer:
                 self.status(f"[工具中断] {data['tool_name']}：结果未确认保存，请核对会话状态。")
                 return
             label = ("工具跳过" if data["skipped"] else
+                     "待审批·未执行" if result.meta.get("requires_approval") else
                      "工具超时" if result.meta.get("timed_out") else
                      "工具完成" if result.ok else "工具失败")
             content = result.to_message()

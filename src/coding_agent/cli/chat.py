@@ -743,7 +743,7 @@ async def _chat(
             if offer_approval:
                 offer_approval = False
                 if not rich_terminal or not isinstance(prompt, PromptSession):
-                    feedback("Bash 请求已暂停。当前终端无法显示审批面板。")
+                    feedback("工具请求已暂停。当前终端无法显示审批面板。")
                 elif session_id is not None:
                     try:
                         details = await approval_details(session_id, config, store=store)
@@ -760,7 +760,7 @@ async def _chat(
                             return
                         continue
                     except StaleApprovalError:
-                        feedback("审批请求已变化，请核对更新后的命令与工作目录。", error=True)
+                        feedback("审批请求已变化，请核对更新后的工具和工作区。", error=True)
                         offer_approval = True
                         continue
                     except (RuntimeError, ValueError, OSError) as exc:
@@ -823,7 +823,7 @@ async def _chat(
                         raise ValueError("用法：/permissions [模式 [ask|never]]")
                     if args:
                         if session_id and (await run_disk(store.load, session_id)).stop_reason == "requires_approval":
-                            raise ValueError("请先处理或取消待审批命令，再切换权限。")
+                            raise ValueError("请先处理或取消待审批请求，再切换权限。")
                         candidate = replace(config, permissions=args[0],
                                             approval_policy=args[1] if len(args) == 2 else config.approval_policy)
                         elevate = (PERMISSIONS.index(candidate.permissions) > PERMISSIONS.index(config.permissions)

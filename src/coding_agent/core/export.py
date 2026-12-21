@@ -21,6 +21,23 @@ def redact(value, secrets: tuple[str, ...]):
     return value
 
 
+def mcp_arguments(raw: str, secrets: tuple[str, ...]) -> str:
+    """Mask nested credential fields. Never fall back to an unparsed payload."""
+    def mask(value):
+        if isinstance(value, dict):
+            return {key: "[REDACTED]" if re.search(
+                r"password|passwd|secret|token|api[-_]?key|authorization|cookie|credential|private[-_]?key",
+                key, re.I) else mask(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [mask(item) for item in value]
+        return value
+
+    try:
+        return json.dumps(redact(mask(json.loads(raw)), secrets), ensure_ascii=False, allow_nan=False)
+    except (ValueError, RecursionError):
+        return "[无法安全显示参数]"
+
+
 def export_text(html: str) -> str:
     """提取静态 HTML 导出中可见的正文，供终端预览及复制。"""
     class VisibleText(HTMLParser):

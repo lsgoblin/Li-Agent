@@ -12,7 +12,7 @@ import typer
 
 from agent_core.events import RunEvent
 from coding_agent.config import Config
-from coding_agent.core.export import redact
+from coding_agent.core.export import mcp_arguments, redact
 
 
 _FIXED_STOP_REASONS = frozenset({
@@ -37,6 +37,8 @@ def event_record(event: RunEvent, secrets: tuple[str, ...]) -> dict:
     record["version"] = 1
     data = record["data"]
     safe = _redact_data(data, secrets)
+    if (data.get("tool_name") or "").startswith("mcp__") and isinstance(data.get("arguments"), str):
+        safe["arguments"] = mcp_arguments(data["arguments"], secrets)
     if event.kind in ("turn_end", "error", "run_end"):
         reason = data.get("stop_reason")
         if isinstance(reason, str) and reason in _FIXED_STOP_REASONS:

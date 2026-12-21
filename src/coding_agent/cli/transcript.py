@@ -9,6 +9,8 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.theme import Theme
 
+from coding_agent.config import Config
+from coding_agent.core.export import mcp_arguments
 from coding_agent.core.ui_settings import DEFAULT_UI
 from .edit_diff import EditDiff
 
@@ -19,6 +21,12 @@ TERMINAL_MARKDOWN_THEME = Theme({"markdown.code": "bold cyan"})
 def safe_text(text):
     return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160)
                    else ascii(c)[1:-1] for c in text)
+
+
+def _display_args(name, raw):
+    if name.startswith("mcp__"):
+        return mcp_arguments(raw, Config.export_secrets_from_env())
+    return raw
 
 
 class Transcript:
@@ -94,7 +102,7 @@ class Transcript:
                         self.blocks.append({"kind": kind, "text": text})
                 for call in message.get("tool_calls") or ():
                     function = call["function"]
-                    block = {"kind": "tool", "name": function["name"], "arguments": function["arguments"],
+                    block = {"kind": "tool", "name": function["name"], "arguments": _display_args(function["name"], function["arguments"]),
                              "status": "结果未确认", "text": "无已保存结果", "expanded": self.verbose}
                     pending[call["id"]] = block
                     self.blocks.append(block)
@@ -142,7 +150,7 @@ class Transcript:
         block = next((b for b in reversed(self.blocks) if b.get("id") == key), None)
         if block is None:
             block = {"kind": "tool", "id": key, "name": data["tool_name"],
-                     "arguments": data.get("arguments", ""), "expanded": self.verbose}
+                     "arguments": _display_args(data["tool_name"], data.get("arguments", "")), "expanded": self.verbose}
             self.blocks.append(block)
         block.update(status="跳过" if data.get("skipped") else "运行中")
         if data.get("result") is not None:

@@ -15,6 +15,7 @@ from .render import console
 
 
 async def choose_approval(details: str, status: Callable[[int], str], *, child: bool = False) -> str:
+    kind = "MCP" if details.startswith("MCP 调用") else "Bash"
     selected = None
     top = 0
     keys = KeyBindings()
@@ -81,12 +82,12 @@ async def choose_approval(details: str, status: Callable[[int], str], *, child: 
         else:
             text += " · Ctrl+C 暂停退出"
         if pane.render_info is not None and pane.render_info.content_height > pane.render_info.window_height:
-            text += " · PgUp/PgDn 查看命令"
+            text += " · PgUp/PgDn 查看详情"
         return text
 
     menu = Window(FormattedTextControl(options, focusable=True), height=2, always_hide_cursor=True)
     panel = HSplit([
-        Window(FormattedTextControl([("bold", "─ 等待审批 · Bash ─")]), height=1),
+        Window(FormattedTextControl([("bold", f"─ 等待审批 · {kind} ─")]), height=1),
         pane,
         menu,
         Window(FormattedTextControl(hint), height=1),

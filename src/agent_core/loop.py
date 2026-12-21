@@ -183,7 +183,7 @@ async def run(
             message["images"] = result.images
         if result.meta.get("requires_approval"):
             message["approval_required"] = True
-            for key in ("approval_permissions", "approval_contract"):
+            for key in ("approval_permissions", "approval_contract", "approval_binding"):
                 if key in result.meta:
                     message[key] = result.meta[key]
         state.messages.append(message)

@@ -137,7 +137,7 @@ class SessionStore:
                for m in state.messages):
             raise ValueError("无效的审批权限标记。")
         if any("approval_contract" in m and (m.get("approval_required") is not True
-                or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3))
+                or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3, 4))
                for m in state.messages):
             raise ValueError("无效的审批参数契约。")
         if any("workspace_files" in m and (m["role"] != "user" or m["workspace_files"] is not True)
@@ -151,6 +151,13 @@ class SessionStore:
             if results:
                 calls = {call["id"]: call.get("function", {}) for call in head["tool_calls"]}
                 for result in results:
+                    if result.get("approval_contract") == 4 or "approval_binding" in result:
+                        if (result.get("approval_contract") != 4
+                                or result.get("approval_permissions") not in ("default", "full-access")
+                                or not calls[result["tool_call_id"]]["name"].startswith("mcp__")
+                                or not isinstance(result.get("approval_binding"), str)
+                                or not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", result["approval_binding"])):
+                            raise ValueError("无效的 MCP 审批标记。")
                     if "images" in result:
                         function = calls[result["tool_call_id"]]
                         valid = function.get("name") == "read_image"
@@ -328,6 +335,7 @@ class SessionStore:
         for key in ("draft_prompt", "navigation_pending", "branch_summary_source",
                     "branch_summary_result", "request_info", "request_info_usage", "selected_model", "endpoint_id"):
             header.pop(key, None)
+        header["mcp_calls"] = {}
         for key in ("timeline", "approved_nodes", "request_metrics", "execution_metrics", "branch_summaries"):
             header[key] = []
         if (
@@ -389,7 +397,10 @@ class SessionStore:
                                "assistant": {"tool_calls": [request["call"]]}, "approval_token": item["token"],
                                "approval_request": request}
                 elif item["choice"] == "reject":
-                    state.messages.append({"role": "user", "content": f"用户拒绝执行 bash 请求 {request['call']['id']}。不要执行该命令，请采用其他方案。"})
+                    name = request["call"]["function"]["name"]
+                    action = "命令" if name == "bash" else "调用"
+                    state.messages.append({"role": "user", "content":
+                        f"用户拒绝执行 {name} 请求 {request['call']['id']}。不要执行该{action}，请采用其他方案。"})
                     state.stop_reason = ""
             elif keys == {"approval_result"}:
                 item = record["approval_result"]
@@ -398,6 +409,10 @@ class SessionStore:
                     or not isinstance(item["content"], str)):
                     raise ValueError("审批执行结果不匹配。")
                 state.messages.extend(approved_messages(pending["approval_request"], item["content"]))
+                if pending["approval_request"]["approval_contract"] == 4:
+                    server = pending["approval_request"]["call"]["function"]["name"].split("__", 2)[1]
+                    counts = header["mcp_calls"]
+                    counts[server] = counts.get(server, 0) + 1
                 header["approved_nodes"].append(len(state.messages))
                 state.stop_reason = ""
                 pending = None
@@ -452,6 +467,8 @@ class SessionStore:
                     # 审批会追加消息，不能改写旧版完整快照中的原始列表。
                     next_state.messages = next_state.messages.copy()
                 self._check_transition(state, next_state, header, pending)
+                if next_state.turn_start_step != state.turn_start_step:
+                    header["mcp_calls"] = {}
                 state, pending = next_state, None
                 header.pop("navigation_pending", None)
             elif keys == {"navigation"}:
@@ -1219,14 +1236,14 @@ class SessionStore:
             raise ValueError("模型名称无效。")
         self._append_record(session_id, end, {"model_selection": model, **({"endpoint_id": endpoint_id} if endpoint_id else {})})
 
-    def approval(self, session_id: str, shell: str, *, execution_binding=None, check_policy=True) -> dict:
+    def approval(self, session_id: str, shell: str | None, *, execution_binding=None, check_policy=True) -> dict:
         state, _, header, pending = self._read(session_id)
         if pending is not None:
             raise UncertainSessionError("工具状态未确认，禁止审批或重放。")
         return approval_request(state, header.get("workspace"), shell, execution_binding=execution_binding,
                                 check_policy=check_policy, allow_unbound=not check_policy)
 
-    def choose_approval(self, session_id: str, token: str, shell: str, choice: str, *, execution_binding=None) -> dict:
+    def choose_approval(self, session_id: str, token: str, shell: str | None, choice: str, *, execution_binding=None) -> dict:
         """调用方持有会话锁；批准日志刷盘完成后才允许执行。"""
         request = self.approval(session_id, shell, execution_binding=execution_binding)
         if choice not in ("approve", "reject", "cancel"):

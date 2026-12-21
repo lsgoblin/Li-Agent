@@ -1,6 +1,8 @@
 """One SDK client per authorized server per turn. Keep SDK cancel scopes in their owner task."""
 
 import asyncio
+from dataclasses import asdict
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ from time import monotonic
 
 from agent_core.tools import Tool, ToolResult
 
+from ...core.approval import StaleApprovalError
 from ...core.disk import run_disk
 from ...core.export import redact
 from ...core.extensions import ExtensionDiagnostic
@@ -71,6 +74,15 @@ async def _list(client, allowed):
             break
         cursors.add(cursor)
     raise ValueError("工具分页异常")
+
+
+def _digest(data):
+    return sha256(json.dumps(data, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def _target(config, server, name, arguments):
+    return _digest([str(config._bound_root), str(Path.home()), asdict(server), name, arguments,
+                    config.effective_permissions, config.approval_policy])
 
 
 class Connection:
@@ -140,32 +152,87 @@ class Connection:
                 return ToolResult(False, "MCP 参数无法校验。")
             if self.calls >= server.max_calls:
                 return ToolResult(False, "本轮 MCP 服务调用额度已用尽。")
-            self.calls += 1
-            start = monotonic()
-            try:
-                async with asyncio.timeout(server.timeout):
-                    # No implicit retries, extra inputs, sampling or automatic replay of a failed call.
-                    response = await self.client.session.call_tool(item.name, arguments)
-                if not await run_disk(authorized, config, server):
-                    return ToolResult(False, "MCP 授权已变更，结果已丢弃。操作可能已经生效。")
-                result = render(Output(_content(response, secrets), name), server.max_bytes)
-                result.ok = not response.is_error
-            except asyncio.CancelledError:
-                self.stop.set()
-                raise
-            except TimeoutError:
-                self.stop.set()
-                result = ToolResult(False, "MCP 调用超时，执行结果未知，请先核实。", {"timed_out": True})
-            except Exception:
-                self.stop.set()
-                result = ToolResult(False, "MCP 调用中断或结果无效，执行结果未知，请先核实。")
-            result.meta.update(server=server.name, calls=self.calls, elapsed_ms=round((monotonic() - start) * 1000))
-            return result
+            if config.approval_policy != "ask":
+                return ToolResult(False, "当前策略禁止需要逐次审批的 MCP 调用。")
+            target = _target(config, server, name, arguments)
+            return ToolResult(False, "MCP 调用需要人工审批，尚未执行。",
+                              {"requires_approval": True, "approval_contract": 4,
+                               "approval_permissions": config.effective_permissions,
+                               "approval_binding": target + ":" + _digest([schema, item.description])})
 
         return Tool(name, f"External MCP tool ({server.name}): {description}", schema, execute)
 
+    async def _call_approved(self, key, arguments):
+        """Only the host can dispatch a journaled decision. Never registered as a model tool."""
+        config, server = self.config, self.server
+        name = server.alias(key)
+        secrets = (config.api_key, *(provider.key for provider in config.providers.values()))
+        if (self.client is None or self.stop.is_set() or self.calls >= server.max_calls
+                or key not in server.allowed(config) or not await run_disk(authorized, config, server)):
+            return ToolResult(False, "MCP 服务已停止或授权已失效。")
+        self.calls += 1
+        start = monotonic()
+        try:
+            async with asyncio.timeout(server.timeout):
+                # No implicit retries, extra inputs, sampling or automatic replay of a failed call.
+                response = await self.client.session.call_tool(key, arguments)
+            if not await run_disk(authorized, config, server):
+                return ToolResult(False, "MCP 授权已变更，结果已丢弃。操作可能已经生效。")
+            result = render(Output(_content(response, secrets), name), server.max_bytes)
+            result.ok = not response.is_error
+        except asyncio.CancelledError:
+            self.stop.set()
+            raise
+        except TimeoutError:
+            self.stop.set()
+            result = ToolResult(False, "MCP 调用超时，执行结果未知，请先核实。", {"timed_out": True})
+        except Exception:
+            self.stop.set()
+            result = ToolResult(False, "MCP 调用中断或结果无效，执行结果未知，请先核实。")
+        result.meta.update(server=server.name, calls=self.calls, elapsed_ms=round((monotonic() - start) * 1000))
+        return result
 
-async def discover(config, stack):
+
+async def prepare_approved(config, stack, request, counts):
+    """Re-discover only the original target, before recording a decision."""
+    name = request["call"]["function"]["name"]
+    _, service, key = name.split("__", 2)
+    server = (await run_disk(servers, config))[0].get(service)
+    args = request["arguments"]
+    binding = request["approval_binding"]
+    if (not server or key not in server.allowed(config) or counts.get(service, 0) >= server.max_calls
+            or _target(config, server, name, args) != binding.split(":")[0]):
+        raise StaleApprovalError("MCP 服务、授权、额度或参数已变化，不能执行。")
+    connection = Connection(config, server)
+    connection.calls = counts.get(service, 0)
+    stack.push_async_callback(connection.close)
+    try:
+        mcp, validator = await run_disk(_sdk)
+        entries = await connection.start(mcp, asyncio.get_running_loop().time() + 30)
+        tool = connection.tool(entries[key], validator)
+        proposal = await tool.execute(**args)
+    except Exception:
+        raise StaleApprovalError("MCP 服务无法重新发现或参数无效。") from None
+    if proposal.meta.get("approval_binding") != binding:
+        raise StaleApprovalError("MCP 声明、参数或授权已变化，不能执行。")
+
+    consumed = False
+
+    async def dispatch():
+        nonlocal consumed
+        if consumed or _target(config, server, name, args) != binding.split(":")[0]:
+            raise StaleApprovalError("MCP 审批已使用或请求已变化。")
+        consumed = True
+        result = await connection._call_approved(key, args)
+        if connection.stop.is_set():
+            from ...core.session import UncertainSessionError
+            raise UncertainSessionError(result.content + " 已保留未决记录，禁止重放。")
+        return result
+
+    return dispatch
+
+
+async def discover(config, stack, counts=None):
     """Load tools into a separate namespace, never into an extension-owned registry."""
     active, issues = await run_disk(servers, config)
     tools, records = [], {}
@@ -189,6 +256,7 @@ async def discover(config, stack):
             issues.append("已达到 MCP 工具数量、声明大小或发现时间上限，跳过剩余服务。")
             break
         connection = Connection(config, server)
+        connection.calls = (counts or {}).get(server.name, 0)
         stack.push_async_callback(connection.close)
         try:
             entries = await connection.start(mcp, deadline)

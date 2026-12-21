@@ -166,7 +166,8 @@ async def _execute(
         choose_child_approval = None
     if prepared_tools is None:
         runtime = runtime or await AgentBuilder.build(config, extension_runtime)
-        turn = runtime.turn(initial.messages, delegated=delegated, delegation=choose_child_approval is not None)
+        turn = runtime.turn(initial.messages, delegated=delegated, delegation=choose_child_approval is not None,
+                            mcp_calls=header.get("mcp_calls"))
     else:
         turn = nullcontext(prepared_tools)
     async with turn as capabilities:
@@ -364,9 +365,13 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
     return state
 
 
-async def _approval_plan(store, session_id, shell, config):
-    request = await _disk(store.approval, session_id, shell, check_policy=False)
+async def _approval_plan(store, session_id, config):
     state = await _disk(store.load, session_id)
+    marker = next((m for m in reversed(state.messages) if m.get("approval_required")), {})
+    if marker.get("approval_contract") == 4:
+        return await _disk(store.approval, session_id, None), None, None
+    shell = str(await _disk(resolve_bash, _shell_path(config)))
+    request = await _disk(store.approval, session_id, shell, check_policy=False)
     mode = config.effective_permissions if isinstance(config, Config) else config.permissions
     context = resolve_context(request["arguments"]["command"], request["workspace"], config.bash_options, shell,
                               project_only=mode == "workspace-write" or project_only(state.messages))
@@ -379,9 +384,10 @@ async def _approval_plan(store, session_id, shell, config):
 async def approval_details(session_id: str, config: Config | ApprovalConfig, *, store: SessionStore | None = None) -> dict:
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        shell = str(await _disk(resolve_bash, _shell_path(config)))
-        request, context, binding = await _approval_plan(store, session_id, shell, config)
-        details = await _disk(store.approval, session_id, shell, execution_binding=binding)
+        request, context, binding = await _approval_plan(store, session_id, config)
+        if request["approval_contract"] == 4:
+            return request
+        details = await _disk(store.approval, session_id, request["shell"], execution_binding=binding)
         import os
         import re
         if request["approval_contract"] != 3:
@@ -404,8 +410,10 @@ async def decide_approval(
     store = store or SessionStore(config.session_dir)
     async with AsyncExitStack() as scope:
         scope.enter_context(store.claim(session_id))
-        shell = str(await _disk(resolve_bash, _shell_path(config)))
-        pending, context, binding = await _approval_plan(store, session_id, shell, config)
+        pending, context, binding = await _approval_plan(store, session_id, config)
+        shell = pending.get("shell")
+        name = pending["call"]["function"]["name"]
+        mcp = pending["approval_contract"] == 4
         if choice == "approve":
             if config.approval_policy != "ask" or pending["approval_permissions"] != config.effective_permissions:
                 raise StaleApprovalError("权限或审批策略已变化，请取消并重新请求。")
@@ -416,9 +424,17 @@ async def decide_approval(
             bound = await _disk(session_config, bound, store, session_id)
             runtime = await AgentBuilder.build(bound, extension_runtime)
             caps = await scope.enter_async_context(runtime.turn([], discover_mcp=False))
-            if "bash" not in caps.registry.names() or not await check_tool(
-                    bound, caps.extensions, "bash", checked["arguments"]):
-                raise ValueError("当前工具权限禁止执行审批命令")
+            if (not mcp and name not in caps.registry.names()) or not await check_tool(
+                    bound, caps.extensions, name, deepcopy(checked["arguments"])):
+                raise ValueError("当前工具权限禁止执行审批请求")
+            if mcp:
+                from .builtin.mcp.client import prepare_approved
+                snapshot = await _disk(store.snapshot, session_id)
+                if (snapshot.header.get("delegated_from") or project_only(snapshot.state.messages)
+                        or bound.effective_permissions != pending["approval_permissions"]):
+                    raise StaleApprovalError("当前会话权限禁止 MCP 调用。")
+                service_scope = await scope.enter_async_context(AsyncExitStack())
+                dispatch = await prepare_approved(bound, service_scope, checked, snapshot.header["mcp_calls"])
             extension_runtime = caps.extensions
         request = await _disk(store.choose_approval, session_id, token, shell, choice, execution_binding=binding)
         if choice == "cancel":
@@ -430,7 +446,7 @@ async def decide_approval(
             observer = on_event
             started = monotonic()
             state = await _disk(store.load, session_id, allow_pending=True)
-            common = {"tool_call_id": "approved_" + token[:24], "tool_name": "bash",
+            common = {"tool_call_id": "approved_" + token[:24], "tool_name": name,
                       "arguments": json.dumps(args, ensure_ascii=False), "skipped": False}
 
             async def notify(kind, **data):
@@ -456,6 +472,9 @@ async def decide_approval(
                 bound.check_workspace_binding()
                 if extension_runtime.active and not can_borrow_extensions(extension_runtime, bound):
                     result = ToolResult(False, "审批期间扩展授权已失效，未执行命令")
+                elif mcp:
+                    result = await dispatch()
+                    result = await filter_result(extension_runtime, name, result)
                 else:
                     result = await execute_bash(
                         **request["execution_arguments"], workspace_root=request["workspace"], shell_path=shell,
@@ -472,6 +491,9 @@ async def decide_approval(
                 await notify("run_end", stop_reason="approved" if saved else "interrupted_tools",
                              persisted=saved, finished=False, tokens_in=state.tokens_in,
                              tokens_out=state.tokens_out, interrupted_tools=not saved)
+
+            if mcp:
+                await service_scope.aclose()
 
         initial = await _disk(store.load, session_id)
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
@@ -651,6 +673,8 @@ async def resume_task(
         if offer_approval and initial.stop_reason == "requires_approval":
             # 交还 CLI 展示绑定请求，禁止直接将暂停快照送入模型循环。
             return initial
+        if initial.stop_reason in PROTECTED_STOPS:
+            raise ValueError(f"当前停止原因禁止自动恢复：{initial.stop_reason}。")
         task = next(m["content"] for m in initial.messages if m["role"] == "user")
         options = _turn_options(has_steering, choose_child_approval)
         config = await _disk(bind_workspace, config, workspace)
