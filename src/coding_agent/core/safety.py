@@ -33,6 +33,7 @@ ASK_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\brm\b"),
     re.compile(r"\bgit\s+(?:reset|checkout)\s+--hard\b"),
     re.compile(r"\b(?:pip|uv|npm|pnpm)\s+(?:install|add)\b"),
+    re.compile(r"\bnpm\s+i\b"),
     re.compile(r"\b(?:del|erase|rmdir|rd|remove-item)\b"),
 )
 
