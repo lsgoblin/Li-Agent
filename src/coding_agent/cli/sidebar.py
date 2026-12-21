@@ -291,6 +291,8 @@ class ChatSidebar:
             yield f"会话  {status.session}"
             yield f"模型  {status.model}"
             yield f"工作区  {status.workspace}"
+            if getattr(status, "config", None):
+                yield from status.config.permission_summary(status.project_only).split(" · ")
 
     def metrics_height(self):
         rows = self.app.output.get_size().rows

@@ -6,6 +6,7 @@ from ...builtin.registry import BUILTINS, TOOL_GROUPS, ToolInfo
 from ...plugin_runtime import PluginContext, register_plugins
 from ...plugin_runtime.discovery import selected
 from ...plugin_runtime.registry import Registration
+from ...plugin_runtime.permissions import permits
 
 
 class BuiltinTools(ToolRegistry):
@@ -16,7 +17,7 @@ class BuiltinTools(ToolRegistry):
 
 def build_default_registry(
     workspace_root: str = ".", *, bash_path: str | None = None, bash_fallback_encoding: str | None = None,
-    discovery_tools: bool = False, bash_options=None, skill_catalog=None, config=None, delegation=False,
+    discovery_tools: bool = False, bash_options=None, skill_catalog=None, config=None, delegation=False, scoped=False,
 ) -> ToolRegistry:
     from ...builtin import filesystem, memory, search, shell, subagent, todo
     entries = {
@@ -45,5 +46,33 @@ def build_default_registry(
                       (config is None or selected(config, d.id))), context_factory=context)
     for name in TOOL_GROUPS:
         if name in tools:
-            registry.register(tools[name])
+            tool = tools[name]
+            if name == "read_image" and config is None:
+                continue
+            if config is not None and not permits(config, name):
+                continue
+            mode = config.effective_permissions if config else "default"
+            if name == "bash":
+                tool.execute = _bind(tool, permissions=mode, project_only=scoped,
+                                     approval_policy=config.approval_policy if config else "ask")
+            elif name in {"read", "read_image", "write", "edit", "grep", "ls", "find"}:
+                tool.execute = _bind(tool, full_access=mode == "full-access" and not scoped)
+            registry.register(tool)
     return registry
+
+
+def _bind(tool, **policy):
+    """Only schema arguments may cross the model/host boundary."""
+    from agent_core.tools import ToolResult
+    execute = tool.execute
+    allowed = set(tool.parameters["properties"])
+
+    if tool.supports_updates:
+        allowed.add("on_update")
+
+    async def checked(*args, **kwargs):
+        if kwargs.keys() - allowed:
+            return ToolResult(False, "工具参数包含未授权字段。")
+        return await execute(*args, **kwargs, **policy)
+
+    return checked

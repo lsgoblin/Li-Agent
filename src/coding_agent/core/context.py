@@ -245,7 +245,7 @@ def branch_summary_suffix(branch_summaries):
 
 def request_view(messages, *, system_prompt, branch_summaries):
     """组装发送内容，附加固定的分支摘要并去掉本地消息标记。"""
-    internal = {"approval_required", "approval_contract", "workspace_files"}
+    internal = {"approval_required", "approval_contract", "approval_permissions", "workspace_files"}
     messages = [{k: v for k, v in m.items() if k not in internal}
                 if internal.intersection(m) else m for m in messages]
     if branch_summaries:

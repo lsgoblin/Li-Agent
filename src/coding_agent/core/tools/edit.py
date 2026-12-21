@@ -158,7 +158,7 @@ async def execute(
     old_string: str,
     new_string: str,
     *,
-    workspace_root: str,
+    workspace_root: str, full_access: bool = False,
 ) -> ToolResult:
     if not isinstance(path, str) or not path:
         return ToolResult(False, "path 必须是非空字符串。")
@@ -172,14 +172,11 @@ async def execute(
     if "\x00" in old_string or "\x00" in new_string:
         return ToolResult(False, "替换文本不能包含空字节。")
 
-    policy = SafetyPolicy(workspace_root=workspace_root)
-    if policy.check_path(path) is not Decision.ALLOW:
-        return ToolResult(
-            False, f"路径不在可访问的工作区内：{path}"
-        )
-
+    policy = SafetyPolicy(workspace_root, full_access)
     try:
         target = (Path(workspace_root).resolve() / path).resolve()
+        if policy.check_path(target) is not Decision.ALLOW:
+            return ToolResult(False, f"路径不在可访问的工作区内：{path}")
         return await run_disk(
             _edit_text, target, old_string, new_string, path
         )

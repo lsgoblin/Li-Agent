@@ -20,14 +20,16 @@ PATH = {"type": "string", "description": "工作区内的路径，默认当前�
 LIMIT = {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT}
 
 
-def _target(path: str, workspace_root: str, limit: int) -> Path:
+def _target(path: str, workspace_root: str, limit: int, full_access: bool) -> Path:
     if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
         raise ValueError(f"limit 必须是 1 至 {MAX_LIMIT} 的整数。")
     if not isinstance(path, str) or not path.strip():
         raise ValueError("path 必须是非空字符串。")
-    if SafetyPolicy(workspace_root).check_path(path) is not Decision.ALLOW:
+    target = (Path(workspace_root).resolve() / path).resolve()
+    if SafetyPolicy(workspace_root, full_access).check_path(target) is not Decision.ALLOW:
         raise ValueError(f"路径不在可访问的工作区内：{path}")
-    return (Path(workspace_root).resolve() / path).resolve(strict=True)
+    target.stat()
+    return target
 
 
 def _check_pattern(pattern: str) -> None:
@@ -146,13 +148,13 @@ def _glob_matches(path: str, pattern: str) -> bool:
 
 async def grep(
     pattern: str, path: str = ".", limit: int = 100, literal: bool = False,
-    ignore_case: bool = False, *, workspace_root: str,
+    ignore_case: bool = False, *, workspace_root: str, full_access: bool = False,
 ) -> ToolResult:
     try:
         _check_pattern(pattern)
         if type(literal) is not bool or type(ignore_case) is not bool:
             raise ValueError("literal 和 ignore_case 必须是布尔值。")
-        target = _target(path, workspace_root, limit)
+        target = _target(path, workspace_root, limit, full_access)
         if not target.is_dir() and not target.is_file():
             raise ValueError("grep 只接受普通文件或目录。")
         cwd, entry = (target, ".") if target.is_dir() else (target.parent, "./" + target.name)
@@ -170,10 +172,10 @@ async def grep(
         return ToolResult(False, f"grep 失败：{exc}")
 
 
-async def find(pattern: str, path: str = ".", limit: int = 1000, *, workspace_root: str) -> ToolResult:
+async def find(pattern: str, path: str = ".", limit: int = 1000, *, workspace_root: str, full_access: bool = False) -> ToolResult:
     try:
         _check_pattern(pattern)
-        target = _target(path, workspace_root, limit)
+        target = _target(path, workspace_root, limit, full_access)
         if not target.is_dir():
             raise ValueError("find 只接受目录。")
         results = _Results(limit)
@@ -198,9 +200,9 @@ def _list_directory(target: Path, limit: int) -> ToolResult:
     return results.result("目录为空。")
 
 
-async def ls(path: str = ".", limit: int = 500, *, workspace_root: str) -> ToolResult:
+async def ls(path: str = ".", limit: int = 500, *, workspace_root: str, full_access: bool = False) -> ToolResult:
     try:
-        target = _target(path, workspace_root, limit)
+        target = _target(path, workspace_root, limit, full_access)
         return await run_disk(_list_directory, target, limit)
     except (OSError, ValueError, RuntimeError) as exc:
         return ToolResult(False, f"ls 失败：{exc}")

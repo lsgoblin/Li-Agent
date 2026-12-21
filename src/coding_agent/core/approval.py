@@ -57,7 +57,8 @@ def approval_request(state: AgentState, workspace: str | None, shell: str, *, ch
     if execution_binding is not None:
         payload["execution_binding"] = execution_binding
     token = hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-    return {"approval_contract": results[0].get("approval_contract"), "token": token, "call": call, "arguments": args, "workspace": workspace, "shell": shell,
+    return {"approval_permissions": results[0].get("approval_permissions", "default"),
+            "approval_contract": results[0].get("approval_contract"), "token": token, "call": call, "arguments": args, "workspace": workspace, "shell": shell,
             "execution_arguments": execution_arguments(args, contract=results[0].get("approval_contract")),
             **({"execution_binding": execution_binding} if execution_binding is not None else {})}
 

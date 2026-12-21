@@ -3,7 +3,6 @@
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
-from functools import partial
 
 from agent_core.tools import ToolRegistry
 
@@ -34,11 +33,11 @@ class AgentRuntime:
     async def turn(self, messages, *, delegation=False, activate=True):
         config = self.config
         await run_disk(config.check_workspace_binding)
-        scoped = project_only(messages)
+        scoped = config.effective_permissions == "workspace-write" or project_only(messages)
         tools = build_default_registry(
             config.workspace, bash_path=shell_path(config), bash_options=config.bash_options,
             bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
-            skill_catalog=self.catalog, config=config, delegation=delegation and not scoped)
+            skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegation and not scoped)
         builtin_names = set(tools.names())
         extensions = self.borrowed
         owned = extensions is None or not await run_disk(can_borrow_extensions, extensions, config)
@@ -55,15 +54,13 @@ class AgentRuntime:
             records = {}
             for tool in tools:
                 name = tool.name
-                if not permits(config, name) or ((config.read_only or config.plan_mode) and name not in builtin_names):
+                if not permits(config, name) or (config.effective_permissions == "read-only" and name not in builtin_names):
                     continue
                 if name == "delegate_task" and name not in builtin_names:
                     continue
                 if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
-                if scoped and name == "bash":
-                    bound.execute = partial(bound.execute, project_only=True)
                 if bound.execute is not None:
                     bound.execute = scope.bind(bound.execute, name)
                 registry.register(bound)

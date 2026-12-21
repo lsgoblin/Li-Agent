@@ -278,8 +278,22 @@ def load_model_prices() -> dict[str, ModelPricing]:
     return prices
 
 
+PERMISSIONS = ("read-only", "workspace-write", "default", "full-access")
+APPROVAL_POLICIES = ("ask", "never")
+
+
+@dataclass(frozen=True, kw_only=True)
+class PermissionOptions:
+    permissions: str = "default"
+    approval_policy: str = "ask"
+
+    def __post_init__(self):
+        if self.permissions not in PERMISSIONS or self.approval_policy not in APPROVAL_POLICIES:
+            raise ValueError("权限或审批策略无效，请检查 --permissions 和 --approval-policy。")
+
+
 @dataclass(frozen=True)
-class ApprovalConfig:
+class ApprovalConfig(PermissionOptions):
     """离线查看或取消审批所需的启动配置。"""
 
     api_key: str = field(repr=False)
@@ -289,7 +303,30 @@ class ApprovalConfig:
 
 
 @dataclass(frozen=True)
-class Config:
+class Config(PermissionOptions):
+    permission_limit: str = field(default="full-access", kw_only=True)
+
+    @property
+    def effective_permissions(self):
+        if self.read_only or self.plan_mode:
+            return "read-only"
+        return min(self.permissions, self.permission_limit, key=PERMISSIONS.index)
+
+    def permission_summary(self, scoped=False):
+        limits = [f"宿主上限 {self.permission_limit}"]
+        if self.plan_mode:
+            limits.append("Plan")
+        if self.read_only:
+            limits.append(self.preset or "宿主只读")
+        if self.allowed_tools is not None:
+            limits.append("工具白名单")
+        mode = self.effective_permissions
+        if scoped:
+            limits.append("用户限定项目")
+            if mode != "read-only":
+                mode = "workspace-write"
+        return f"权限 {mode} · 审批 {self.approval_policy} · " + " · ".join(limits)
+
     api_key: str = field(repr=False)
     base_url: str
     model: str
@@ -404,6 +441,9 @@ class Config:
                        **{key: value for key, (value, _) in values.items()})
 
     def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.permission_limit not in PERMISSIONS:
+            raise ValueError("宿主权限上限无效")
         if type(self.plan_mode) is not bool or type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
             raise ValueError("无效的只读或插件授权配置")
         for name in ("preset_plugin_config", "plugin_config"):

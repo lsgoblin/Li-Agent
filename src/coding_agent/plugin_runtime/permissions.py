@@ -29,7 +29,7 @@ def permits(config, name):
     from .discovery import selected
     if name in TOOL_GROUPS and not selected(config, TOOL_GROUPS[name]):
         return False
-    return (not (config.read_only or config.plan_mode) or name in READ_ONLY) and (
+    return (config.effective_permissions != "read-only" or name in READ_ONLY) and (
         config.allowed_tools is None or name in config.allowed_tools)
 
 
@@ -79,13 +79,17 @@ class ToolScope:
         if not await check_tool(self.config, self.extensions, name, arguments):
             return None
 
+        def still_allowed():
+            return (self._available() and permits(self.config, name)
+                    and (not self.extensions.active or can_borrow_extensions(self.extensions, self.config)))
+
         async def checked(*, on_update=None):
             self.config.check_workspace_binding()
-            if not self._available() or (self.extensions.active and not can_borrow_extensions(self.extensions, self.config)):
+            if not still_allowed():
                 return ToolResult(False, "轮次已结束或授权已失效")
             updates = {"on_update": on_update} if on_update is not None else {}
             result = await execute(**arguments, **updates)
-            if not self._available() or (self.extensions.active and not can_borrow_extensions(self.extensions, self.config)):
+            if not still_allowed():
                 return ToolResult(result.ok, "轮次已结束或授权已失效", result.meta)
             return await filter_result(self.extensions, name, result)
 

@@ -192,6 +192,8 @@ async def run(
             "tool_call_id": call.tool_call_id,
             "content": result.to_message(),
             **({"approval_required": True,
+                **({"approval_permissions": result.meta["approval_permissions"]}
+                   if "approval_permissions" in result.meta else {}),
                 **({"approval_contract": result.meta["approval_contract"]}
                    if "approval_contract" in result.meta else {})}
                if result.meta.get("requires_approval") else {}),

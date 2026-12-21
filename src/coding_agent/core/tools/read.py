@@ -68,7 +68,7 @@ def _read_text(target: Path, offset: int, limit: int, *, skill_catalog=None, req
     )
 
 
-async def execute(path: str,offset: int = 1,limit: int = 400,*,workspace_root: str, skill_catalog=None) -> ToolResult:
+async def execute(path: str,offset: int = 1,limit: int = 400,*,workspace_root: str, full_access: bool = False, skill_catalog=None) -> ToolResult:
     if not isinstance(path, str) or not path:
         return ToolResult(False, "path 必须是非空字符串。")
 
@@ -80,11 +80,12 @@ async def execute(path: str,offset: int = 1,limit: int = 400,*,workspace_root: s
     ):
         return ToolResult(False, "offset 和 limit 必须是正整数。")
 
-    policy = SafetyPolicy(workspace_root=workspace_root)
+    policy = SafetyPolicy(workspace_root, full_access)
     try:
         requested = Path(workspace_root).resolve() / path
-        external = policy.check_path(path) is not Decision.ALLOW
-        target = skill_catalog.resolve_read(requested) if external and skill_catalog is not None else requested.resolve()
+        target = requested.resolve()
+        external = policy.check_path(target) is not Decision.ALLOW
+        target = skill_catalog.resolve_read(requested) if external and skill_catalog is not None else target
         if external and (skill_catalog is None or target is None):
             return ToolResult(False, f"路径不在可访问的工作区或已授权技能目录内：{path}")
         return await run_disk(

@@ -9,9 +9,9 @@ from coding_agent.core.disk import run_disk, staged_write
 from coding_agent.core.safety import Decision, SafetyPolicy
 
 
-def _write_text(path: str, content: str, workspace_root: str) -> ToolResult:
+def _write_text(path: str, content: str, workspace_root: str, full_access: bool = False) -> ToolResult:
     target = (Path(workspace_root).resolve() / path).resolve()
-    if SafetyPolicy(workspace_root).check_path(target) is not Decision.ALLOW:
+    if SafetyPolicy(workspace_root, full_access).check_path(target) is not Decision.ALLOW:
         return ToolResult(False, "路径不在可访问的工作区内。")
 
     exists = target.exists()
@@ -30,14 +30,14 @@ def _write_text(path: str, content: str, workspace_root: str) -> ToolResult:
                       meta={"bytes_written": len(data)})
 
 
-async def execute(path: str, content: str, *, workspace_root: str) -> ToolResult:
+async def execute(path: str, content: str, *, workspace_root: str, full_access: bool = False) -> ToolResult:
     if not isinstance(path, str) or not path.strip():
         return ToolResult(False, "path 必须是非空字符串。")
     if not isinstance(content, str) or "\x00" in content:
         return ToolResult(False, "content 必须是不含空字节的文本。")
 
     try:
-        return await run_disk(_write_text, path, content, workspace_root)
+        return await run_disk(_write_text, path, content, workspace_root, full_access)
     except (OSError, RuntimeError, ValueError) as exc:
         return ToolResult(False, f"写入失败：{path}，原因：{exc}")
 

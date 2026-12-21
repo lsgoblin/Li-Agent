@@ -7,6 +7,7 @@
 from ..builtin.registry import PLUGIN_COMMANDS
 
 COMMANDS = {
+    "/permissions": "查看或切换权限 /permissions [模式 [ask|never]]",
     "/help": "显示帮助",
     "/plugins": "插件列表，info/enable/disable <ID>、reload、doctor",
     "/tools": "查看生效工具与来源",

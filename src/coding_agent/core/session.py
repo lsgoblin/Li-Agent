@@ -105,6 +105,10 @@ class SessionStore:
         if any("approval_required" in m and (m["role"] != "tool" or m["approval_required"] is not True)
                for m in state.messages):
             raise ValueError("审批标记只能位于工具结果中且必须为 true。")
+        if any("approval_permissions" in m and (m.get("approval_required") is not True
+                or m["approval_permissions"] not in ("default", "workspace-write", "full-access"))
+               for m in state.messages):
+            raise ValueError("无效的审批权限标记。")
         if any("approval_contract" in m and (m.get("approval_required") is not True
                 or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3))
                for m in state.messages):

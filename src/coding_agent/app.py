@@ -327,9 +327,12 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
 async def _approval_plan(store, session_id, shell, config):
     request = await _disk(store.approval, session_id, shell, check_policy=False)
     state = await _disk(store.load, session_id)
+    mode = config.effective_permissions if isinstance(config, Config) else config.permissions
     context = resolve_context(request["arguments"]["command"], request["workspace"], config.bash_options, shell,
-                              project_only=project_only(state.messages))
+                              project_only=mode == "workspace-write" or project_only(state.messages))
     binding = context_binding(context, config.bash_options)
+    if (mode, config.approval_policy) != ("default", "ask"):
+        binding["operations"] += f"/{mode}/{config.approval_policy}"
     return request, context, binding
 
 
@@ -364,6 +367,8 @@ async def decide_approval(
         shell = str(await _disk(resolve_bash, _shell_path(config)))
         pending, context, binding = await _approval_plan(store, session_id, shell, config)
         if choice == "approve":
+            if config.approval_policy != "ask" or pending["approval_permissions"] != config.effective_permissions:
+                raise StaleApprovalError("权限或审批策略已变化，请取消并重新请求。")
             checked = await _disk(store.approval, session_id, shell, execution_binding=binding)
             if token != checked["token"]:
                 raise StaleApprovalError("审批标识已变化，请重新查看请求。")
@@ -416,7 +421,8 @@ async def decide_approval(
                         **request["execution_arguments"], workspace_root=request["workspace"], shell_path=shell,
                         fallback_encoding=config.bash_fallback_encoding, on_update=update,
                         approved_command=(context["command"], context["cwd"]),
-                        options=config.bash_options, _context=context, project_only=project_only(state.messages))
+                        options=config.bash_options, _context=context, permissions=bound.effective_permissions,
+                        project_only=project_only(state.messages))
                     result = await filter_result(extension_runtime, "bash", result)
                 await _disk(store.finish_approval, session_id, token, result.to_message())
                 saved = True

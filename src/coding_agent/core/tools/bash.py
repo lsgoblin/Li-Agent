@@ -38,8 +38,11 @@ _UNSET = object()
 async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
                   shell_path: str | None = None, fallback_encoding: str | None = None,
                   approved_command: tuple[str, str] | None = None, on_update=None,
-                  options=None, _context=None, project_only=False,
+                  options=None, _context=None, project_only=False, permissions="default", approval_policy="ask",
                   **unknown) -> ToolResult:
+    if permissions == "read-only":
+        return ToolResult(False, "只读模式禁止 Bash。")
+    project_only = project_only or permissions == "workspace-write"
     arguments = {"command": command, **unknown}
     if timeout is not _UNSET:
         arguments["timeout"] = timeout
@@ -60,9 +63,14 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
         return ToolResult(False, "实际命令被安全策略拒绝。", meta={"decision": "deny"})
     approved = approved_command in ((context["command"], context["cwd"]),
                                     (command, str(Path(workspace_root).resolve())))
+    if approval_policy == "never" and Decision.ASK in (decision, actual_decision):
+        if permissions != "full-access" or project_only:
+            return ToolResult(False, "当前策略拒绝需要审批的命令。", meta={"decision": "deny"})
+        approved = True
     if (decision is Decision.ASK or actual_decision is Decision.ASK) and not approved:
         return ToolResult(False, "该命令需要人工审批，尚未执行。",
-                          meta={"decision": "ask", "requires_approval": True, "approval_contract": 3})
+                          meta={"decision": "ask", "requires_approval": True, "approval_contract": 3,
+                                **({"approval_permissions": permissions} if permissions != "default" else {})})
 
     root = None
     if project_only:

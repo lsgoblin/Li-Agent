@@ -40,6 +40,7 @@ ASK_PATTERNS: tuple[re.Pattern[str], ...] = (
 @dataclass
 class SafetyPolicy:
     workspace_root: str
+    full_access: bool = False
 
     def check_path(self, target) :
         """解析真实路径，判断目标是否位于工作区内。"""
@@ -53,7 +54,7 @@ class SafetyPolicy:
                 target_path = root / target_path
 
             resolved = target_path.resolve()
-            if resolved.is_relative_to(root):
+            if self.full_access or resolved.is_relative_to(root):
                 return Decision.ALLOW
 
             return Decision.DENY

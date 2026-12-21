@@ -28,6 +28,7 @@ class ChatStatus:
         self.config = config
         self.model = config.model
         self.workspace = config.workspace
+        self.project_only = False
         self.session = "new"
         self.phase = "空闲"
         self.active_tools = {}
@@ -97,6 +98,7 @@ class ChatStatus:
             metrics = f"↑{number(usage['prompt_tokens'])} ↓{number(usage['completion_tokens'])} | CH见 /session"
         lines = [f"{self.phase} | {self.model} | {self.session} | {self.workspace}",
                  f"{budgets} | 摘要 {auto}" if width >= 60 else budgets, metrics]
+        lines.append(self.config.permission_summary(self.project_only))
         if getattr(self, "plugin_ui", None):
             lines.extend(self.plugin_ui.lines())
         def fit(line):

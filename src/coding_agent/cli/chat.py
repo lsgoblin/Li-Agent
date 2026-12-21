@@ -28,7 +28,8 @@ from . import plugin_view
 
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
-from coding_agent.config import Config, project_root
+from coding_agent.config import Config, PERMISSIONS, project_root
+from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
@@ -324,6 +325,7 @@ async def _chat(
         raise ValueError("全屏 chat 需要支持终端交互的 TTY。")
     # 欢迎页和会话回调可以重建工作区配置，但不能解除入口宿主施加的限制。
     initial_host_plan = config.host_plan_mode
+    initial_host = config
     startup_workspace = None
     default_model = config.model
     if session_id is None and rich_terminal and configure_workspace is not None:
@@ -337,6 +339,12 @@ async def _chat(
     base_config = config
 
     def resolve_preset(current, selected):
+        current = replace(current, read_only=current.read_only or initial_host.read_only,
+                          permission_limit=min(current.permission_limit, initial_host.permission_limit,
+                                               key=PERMISSIONS.index))
+        if initial_host.allowed_tools is not None:
+            current = replace(current, allowed_tools=tuple(n for n in initial_host.allowed_tools
+                              if current.allowed_tools is None or n in current.allowed_tools))
         if initial_host_plan or base_config.host_plan_mode:
             current = replace(current, plan_mode=True, _host_plan_mode=True)
         if selected is None:
@@ -412,7 +420,11 @@ async def _chat(
             updated = await run_disk(configure, selected, store)
         else:
             updated = base_config
-        updated = replace(updated, model=config.model, fallback_models=config.fallback_models)
+        # Reopening a session must neither restore an earlier grant nor carry a
+        # chat-only elevation beyond the new host configuration.
+        updated = replace(updated, model=config.model, fallback_models=config.fallback_models,
+                          permissions=min(updated.permissions, config.permissions, key=PERMISSIONS.index),
+                          approval_policy="never" if updated.approval_policy == config.approval_policy == "never" else "ask")
         if selected is not None and session_id is None and disabled_here:
             updated = replace(updated, disabled_plugins=(*updated.disabled_plugins, *sorted(disabled_here)))
         return await run_disk(resolve_preset, updated, selected)
@@ -602,6 +614,8 @@ async def _chat(
             shell = str(await run_disk(resolve_bash, shell_path()))
             result = await execute_bash(
                 command, workspace_root=bound_workspace(), shell_path=shell,
+                permissions=bound.effective_permissions, approval_policy=bound.approval_policy,
+                project_only=status.project_only,
                 fallback_encoding=config.bash_fallback_encoding, options=config.bash_options,
             )
         except (OSError, ValueError, RuntimeError) as exc:
@@ -642,6 +656,7 @@ async def _chat(
     while True:
         try:
             status.config = config
+            status.project_only = bool(session_id and project_only((await run_disk(store.load, session_id, allow_pending=True)).messages))
             status.model = store.selected_model(session_id) or config.model if session_id else config.model
             status.session = session_id[:8] if session_id else "new"
             status.workspace = store.workspace(session_id) if session_id else config.workspace
@@ -653,6 +668,9 @@ async def _chat(
                 elif session_id is not None:
                     try:
                         details = await approval_details(session_id, config, store=store)
+                        if (details.get("approval_permissions", "default") != config.effective_permissions
+                                or config.approval_policy != "ask"):
+                            raise ValueError("权限策略已变化，旧请求不能执行。请使用 approval 取消或拒绝。")
                         commit_pending()
                         status.phase = "等待审批"
                         choice = await choose_approval(terminal_text(approval_text(details, config, interactive=True)),
@@ -720,6 +738,33 @@ async def _chat(
                 refresh_extensions()
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
+                if command == "/permissions":
+                    if len(args) > 2:
+                        raise ValueError("用法：/permissions [模式 [ask|never]]")
+                    if args:
+                        if session_id and (await run_disk(store.load, session_id)).stop_reason == "requires_approval":
+                            raise ValueError("请先处理或取消待审批命令，再切换权限。")
+                        candidate = replace(config, permissions=args[0],
+                                            approval_policy=args[1] if len(args) == 2 else config.approval_policy)
+                        elevate = (PERMISSIONS.index(candidate.permissions) > PERMISSIONS.index(config.permissions)
+                                   or candidate.approval_policy != config.approval_policy)
+                        if elevate:
+                            if not rich_terminal or not sys.stdin.isatty():
+                                raise ValueError("提权或更改审批需要交互终端，请使用启动参数。")
+                            feedback(f"请求 {candidate.permissions} / {candidate.approval_policy}。"
+                                     "full-access 可读写区外，配合 never 自动执行 ASK。输入 YES 确认，其他输入取消。")
+                            try:
+                                confirmed = await prompt.prompt_async()
+                            except (KeyboardInterrupt, EOFError):
+                                confirmed = ""
+                            if confirmed != "YES":
+                                feedback("已取消，权限未变。")
+                                continue
+                        config = candidate
+                        skills = SkillCache(config)
+                        refresh_extensions(reload=True)
+                    feedback(config.permission_summary(status.project_only))
+                    continue
                 if command not in COMMANDS:
                     custom = extension_runtime.commands.get(command[1:]) if command.startswith("/") else None
                     if custom is None:
