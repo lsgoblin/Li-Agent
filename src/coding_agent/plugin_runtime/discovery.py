@@ -24,6 +24,9 @@ def selected(config, plugin_id):
         ids is not None and plugin_id not in ids for ids in (config.preset_plugins, config.enabled_plugins)
     ):
         return False
+    if plugin_id in ("builtin.web_fetch", "builtin.web_search"):
+        from .network import enabled
+        return enabled(config, plugin_id)
     if plugin_id in ("builtin.todo", "builtin.memory") and config.preset_plugins is None and config.enabled_plugins is None:
         return False
     if plugin_id == "builtin.memory":

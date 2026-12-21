@@ -14,6 +14,7 @@ BUILTINS = tuple(
         ("review", "commands", "prompts"), ("memory", "tools", "storage", "prompts"),
         ("subagent", "tools"), ("skills", "resources"), ("templates", "resources"),
         ("usage_monitor", "commands"),
+        ("web_fetch", "tools", "network"), ("web_search", "tools", "network"),
     )
 )
 
@@ -29,6 +30,7 @@ TOOL_GROUPS = {
     "read": "builtin.filesystem", "read_image": "builtin.filesystem", "edit": "builtin.filesystem", "bash": "builtin.shell",
     "write": "builtin.filesystem", "grep": "builtin.search", "find": "builtin.search",
     "todo": "builtin.todo", "memory": "builtin.memory",
+    "web_fetch": "builtin.web_fetch", "web_search": "builtin.web_search",
     "ls": "builtin.search", "delegate_task": "builtin.subagent",
 }
 

@@ -16,6 +16,7 @@ from ..core.extensions import ExtensionRuntime, WorkspaceExtensions, can_borrow_
 from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from ..core.tools import build_default_registry
+from ..plugin_runtime.network import WEB_TOOLS
 from ..plugin_runtime.permissions import ToolScope, permits
 from ..plugin_runtime.storage import turn_state
 from .preset import check_required
@@ -56,7 +57,7 @@ class AgentRuntime:
                 name = tool.name
                 if not permits(config, name) or (config.effective_permissions == "read-only" and name not in builtin_names):
                     continue
-                if name in {"delegate_task", "read_image"} and name not in builtin_names:
+                if name in {"delegate_task", "read_image", *WEB_TOOLS} and name not in builtin_names:
                     continue
                 if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue

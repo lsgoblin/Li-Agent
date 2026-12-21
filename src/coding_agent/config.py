@@ -664,7 +664,7 @@ class Config(PermissionOptions):
 
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
-        names = {"AGENT_API_KEY"}
+        names = {"AGENT_API_KEY", "LI_AGENT_TAVILY_SEARCH_KEY", "LI_AGENT_DEEPSEEK_SEARCH_KEY"}
         try:
             providers = read_settings(Path.home() / ".coding-agent/settings.json").get("providers")
             if isinstance(providers, dict):

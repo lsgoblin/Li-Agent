@@ -25,6 +25,10 @@ def build_default_registry(
         "builtin.shell": lambda ctx: shell.register(ctx, workspace_root, bash_options, bash_path, bash_fallback_encoding),
     }
     if config is not None:
+        from ...builtin import web
+        from ...plugin_runtime.network import WEB_PLUGINS
+        for plugin in WEB_PLUGINS:
+            entries[plugin] = lambda ctx: web.register(ctx, config)
         entries["builtin.todo"] = lambda ctx: todo.register(ctx, config)
         entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
     if discovery_tools:
