@@ -28,6 +28,10 @@ web = [
     "markdownify>=1.2",
     "beautifulsoup4>=4.12",
 ]
+browser = [
+    "playwright>=1.60",
+    "aiohttp>=3.12",
+]
 pdf = [
     "pypdf>=6",
 ]

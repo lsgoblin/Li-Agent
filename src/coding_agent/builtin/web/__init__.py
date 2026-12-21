@@ -44,15 +44,19 @@ def render(output, limit):
                        "payload_bytes": len(body.encode()), "max_tokens": limit}, images=output.images or [])
 
 
-def register(ctx, config):
+def register(ctx, config, close_callbacks):
     net = Network(config, ctx.descriptor.id)
     name = net.plugin.removeprefix("builtin.")
     if name == "web_fetch":
         from .fetch import Fetch
         tool = Fetch(net)
-    else:
+    elif name == "web_search":
         from .search import Search
         tool = Search(net)
+    else:
+        from .browser import Browser
+        tool = Browser(net)
+        close_callbacks.append(tool.close)
     calls = 0
     schema = {"type": "object", "required": tool.required, "additionalProperties": False,
               "properties": {**tool.properties, "max_tokens": {"type": "integer", "minimum": 1}}}
@@ -66,9 +70,11 @@ def register(ctx, config):
                 raise WebError("工具参数缺失或包含未授权字段。")
             maximum = net.limit("max_tokens", 8192, 65536)
             limit = min(maximum, number(kwargs.pop("max_tokens", maximum), 1, 65536, "max_tokens"))
-            if calls >= net.limit("max_calls", 40, 200):
-                raise WebError("本轮工具调用预算已用尽。")
-            calls += 1
+            # Releasing a context must remain possible after consuming the last call.
+            if not (name == "browser" and kwargs.get("action") == "stop"):
+                if calls >= net.limit("max_calls", 40, 200):
+                    raise WebError("本轮工具调用预算已用尽。")
+                calls += 1
             async with asyncio.timeout(net.limit("call_timeout", 40, 180)):
                 output = await tool.run(**kwargs)
                 net.check()

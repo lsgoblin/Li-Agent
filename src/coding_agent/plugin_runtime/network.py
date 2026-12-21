@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from ..config import read_settings
 from .context import same_config
 
-WEB_TOOLS = ("web_fetch", "web_search")
+WEB_TOOLS = ("web_fetch", "web_search", "browser")
 WEB_PLUGINS = tuple("builtin." + name for name in WEB_TOOLS)
 LOCAL_RANGES = tuple(map(ipaddress.ip_network, (
     "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",

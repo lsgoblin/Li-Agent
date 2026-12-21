@@ -93,7 +93,9 @@ class ToolScope:
             result = await execute(**arguments, **updates)
             if not still_allowed():
                 return ToolResult(result.ok, "轮次已结束或授权已失效", result.meta)
-            if result.images and name != "read_image":
+            if result.images and name != "read_image" and not (
+                name == "browser" and arguments.get("action") == "screenshot" and self.config.image_input_supported
+            ):
                 return ToolResult(False, "该工具无权返回图片。")
             return await filter_result(self.extensions, name, result)
 

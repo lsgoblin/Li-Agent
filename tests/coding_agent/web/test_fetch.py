@@ -189,3 +189,13 @@ def test_nested_hidden_content(fmt):
     page = """<article><div style="display:none"><p style="color:blue">hidden</p></div>
               <div style="color:green">visible</div></article>"""
     assert html(page, "https://example.org", fmt) == "visible"
+
+
+async def test_head_counts_only_received_body(host, sites):
+    url, _, _ = sites
+    agent = await build(host, "browser", local_origins=[url], max_bytes=1)
+    net = Network(agent.config, "builtin.browser")
+    result = await net.request(url + "/large", method="HEAD")
+    assert result.status == 200 and result.data == b"" and net.bytes == 0
+    with pytest.raises(WebError, match="字节预算"):
+        await net.request(url + "/large")

@@ -23,6 +23,12 @@ async def test_default_disabled_and_independent(host, name):
 
 
 async def test_missing_packages_and_invalid_provider(host, monkeypatch):
+    from coding_agent.builtin.web import browser
+    monkeypatch.setattr(browser, "find_spec", lambda _: None)
+    agent = await build(host, "browser")
+    async with agent.turn([]) as caps:
+        result = await caps.registry.get("browser").execute(action="status")
+        assert not result.ok and "playwright install" in result.content
     monkeypatch.setitem(sys.modules, "aiohttp", None)
     agent = await build(host, "web_fetch", domains=["example.org"])
     async with agent.turn([]) as caps:

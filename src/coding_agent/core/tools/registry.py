@@ -13,6 +13,11 @@ class BuiltinTools(ToolRegistry):
     def __init__(self):
         super().__init__()
         self.records = {}
+        self.close_callbacks = []
+
+    async def aclose(self):
+        while self.close_callbacks:
+            await self.close_callbacks.pop()()
 
 
 def build_default_registry(
@@ -28,7 +33,7 @@ def build_default_registry(
         from ...builtin import web
         from ...plugin_runtime.network import WEB_PLUGINS
         for plugin in WEB_PLUGINS:
-            entries[plugin] = lambda ctx: web.register(ctx, config)
+            entries[plugin] = lambda ctx: web.register(ctx, config, registry.close_callbacks)
         entries["builtin.todo"] = lambda ctx: todo.register(ctx, config)
         entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
     if discovery_tools:

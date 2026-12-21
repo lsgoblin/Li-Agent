@@ -76,5 +76,9 @@ class AgentRuntime:
                 yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records, delegated)
         finally:
             scope.close()
-            if owned:
-                extensions.cleanup()
+            try:
+                if cleanup := getattr(tools, "aclose", None):
+                    await cleanup()
+            finally:
+                if owned:
+                    extensions.cleanup()

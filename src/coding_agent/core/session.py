@@ -122,10 +122,15 @@ class SessionStore:
                     raise ValueError("图片记录只能位于用户消息或图片工具结果中。")
                 validate_image_records(head["images"])
             if results:
-                names = {call["id"]: call.get("function", {}).get("name") for call in head["tool_calls"]}
+                calls = {call["id"]: call.get("function", {}) for call in head["tool_calls"]}
                 for result in results:
                     if "images" in result:
-                        if names[result["tool_call_id"]] != "read_image" or result.get("approval_required"):
+                        function = calls[result["tool_call_id"]]
+                        valid = function.get("name") == "read_image"
+                        if function.get("name") == "browser":
+                            arguments = json.loads(function.get("arguments", "{}"))
+                            valid = isinstance(arguments, dict) and arguments.get("action") == "screenshot"
+                        if not valid or result.get("approval_required"):
                             raise ValueError("图片工具结果与调用不符。")
                         validate_tool_images(result["images"])
         initial_task = next(
