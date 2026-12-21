@@ -23,6 +23,7 @@ $ uv run li-agent run "修复 tests 里的失败用例" --workspace D:/work/demo
 
 - **持续对话**从 `chat` 的欢迎页选择工作区和模型后开始。`chat` 与一次性 `run` 共用同一运行时和会话。
 - **真实工具**：`read` / `edit` / `write` / `bash`，可选 `grep` / `find` / `ls`。
+- **[网页工具](docs/product/manual.md#web-plugins)** 支持抓取、搜索和隔离 Chromium，按项目分别授权，默认关闭。
 - **上下文管理**：按预算截断、自动摘要、手动 compact，完整历史不丢。
 - **会话能力**：自动保存、恢复、命名、分支、导出与导入。
 - **安全边界**：[四档权限与独立审批](docs/product/manual.md#permissions)、真实路径检查、危险命令规则和 Bash 审批绑定。

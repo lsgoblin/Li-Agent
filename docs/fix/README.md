@@ -45,6 +45,17 @@
 | [FIX-030](#fix-030) | 缺陷 | 同批不同参数的工具失败触发无进展停止 | 2026-12-21 | 已修 |
 | [FIX-031](#fix-031) | 缺陷 | 最终正文为空仍标记成功 | 2026-12-21 | 已修 |
 | [FIX-032](#fix-032) | 缺陷 | 普通 Chat 重复显示工具卡片，最终答复滚出可视区 | 2026-12-21 | 已修 |
+| [FIX-033](#fix-033) | 缺陷 | 隔离浏览器合法 302 导航失败 | 2026-12-21 | 已修 |
+| [FIX-034](#fix-034) | 缺陷 | 轮次结束时替代注册表缺少清理方法 | 2026-12-21 | 已修 |
+| [FIX-035](#fix-035) | 缺陷 | 搜索旧凭据复用和转义回显 | 2026-12-21 | 已修 |
+| [FIX-036](#fix-036) | 缺陷 | 搜索引用在链接中间截断 | 2026-12-21 | 已修 |
+| [FIX-037](#fix-037) | 缺陷 | 抓取遗漏重复响应头中的禁止缓存指令 | 2026-12-21 | 已修 |
+| [FIX-038](#fix-038) | 缺陷 | 调用预算用尽后不能主动关闭浏览器 | 2026-12-21 | 已修 |
+| [FIX-039](#fix-039) | 缺陷 | 无效 Attach 丢失当前浏览器上下文 | 2026-12-21 | 已修 |
+| [FIX-040](#fix-040) | 缺陷 | 拒绝表单导航后下一次打开合法页面失败 | 2026-12-21 | 已修 |
+| [FIX-041](#fix-041) | 缺陷 | 隐藏容器中的嵌套样式使正文提取异常 | 2026-12-21 | 已修 |
+| [FIX-042](#fix-042) | 缺陷 | HEAD 请求按实体长度误报超限 | 2026-12-21 | 已修 |
+| [FIX-043](#fix-043) | 缺陷 | 浏览器导航超时仍有在途请求 | 2026-12-21 | 已修 |
 
 ---
 
@@ -381,3 +392,70 @@
 
 - 2026-12-21。普通 Chat 将完整记录写入终端历史后，又在输入框上方显示相同工具卡片。见 [Chat 收尾](../../src/coding_agent/cli/chat.py#L496)和[历史提交逻辑](../../src/coding_agent/cli/transcript.py#L60)。 [复现记录](../tasks/20261221-tasks.md#20261221-11)。状态为已修。
 - 普通模式提交后移除输入区的卡片副本，F7 仍可查看和展开历史工具。见[102×52 双卡片回归](../../tests/coding_agent/test_transcript.py)和[长答复回归](../../tests/coding_agent/test_chat.py)。
+
+
+<a id="fix-033"></a>
+
+## FIX-033 隔离浏览器合法 302 导航失败
+
+- 2026-12-21，builtin/web/browser.py。Chromium 访问已授权的本地 /go 收到 302 后未请求同源 /article，导航失败。多跳的第二个目标被拒绝后，错误页面曾返回成功状态。见 [test_browser_redirect_and_stop](../../tests/coding_agent/web/test_browser.py)。状态为已修。
+
+<a id="fix-034"></a>
+
+## FIX-034 轮次结束时替代注册表缺少清理方法
+
+- 2026-12-21，harness/runtime.py。普通 ToolRegistry 缺少 aclose，轮次退出抛出 AttributeError，遮盖取消和检查点错误。见 [中断回归](../../tests/coding_agent/test_parallel_tools.py) 的 cancel 和 checkpoint 两例。状态为已修。
+
+<a id="fix-035"></a>
+
+## FIX-035 搜索旧凭据复用和转义回显
+
+- 2026-12-21，builtin/web/search.py。当前模型切换后，搜索凭据与环境内旧模型密钥相同时仍发起模拟 POST。服务端以 JSON 转义回显合成密钥时，结果出现明文。见 [test_search_rejects_other_model_key_and_redacts_decoded_payload](../../tests/coding_agent/web/test_search.py)。状态为已修。
+
+<a id="fix-036"></a>
+
+## FIX-036 搜索引用在链接中间截断
+
+- 2026-12-21，builtin/web/search.py。60 字节预算下第二个编号的来源网址只保留前半段，指向错误路径。见 [test_search_citation_is_never_a_partial_url](../../tests/coding_agent/web/test_search.py)。状态为已修。
+
+<a id="fix-037"></a>
+
+## FIX-037 抓取遗漏重复响应头中的禁止缓存指令
+
+- 2026-12-21，builtin/web/fetch.py。同一响应先后声明 no-store 和 max-age，第二次读取命中缓存。涉及 plugin_runtime/network.py。见 [test_no_store_is_preserved_across_repeated_headers](../../tests/coding_agent/web/test_fetch.py)。状态为已修。
+
+<a id="fix-038"></a>
+
+## FIX-038 调用预算用尽后不能主动关闭浏览器
+
+- 2026-12-21，builtin/web/browser.py。max_calls 为 1 时，启动后 stop 返回预算错误，浏览器需等到退出轮次才关闭。涉及 builtin/web/__init__.py。见 [test_stop_after_call_budget](../../tests/coding_agent/web/test_browser.py)。状态为已修。
+
+<a id="fix-039"></a>
+
+## FIX-039 无效 Attach 丢失当前浏览器上下文
+
+- 2026-12-21，builtin/web/browser.py。配置越界端口和非法 UUID 时，Attach 失败后标签页不可访问。见 [test_invalid_attach_does_not_discard_active_context](../../tests/coding_agent/web/test_browser.py)。状态为已修。
+
+<a id="fix-040"></a>
+
+## FIX-040 拒绝表单导航后下一次打开合法页面失败
+
+- 2026-12-21，builtin/web/browser.py。POST 被拦截后，Chromium 内部错误页打断随后的合法导航。POST 目标未收到请求。见 [test_navigation_invalidates_refs_and_unapproved_forms](../../tests/coding_agent/web/test_browser.py)。状态为已修。
+
+<a id="fix-041"></a>
+
+## FIX-041 隐藏容器中的嵌套样式使正文提取异常
+
+- 2026-12-21，builtin/web/fetch.py。父节点设为 display:none、子节点也有 style 时，读取已移除的后代抛出 AttributeError，页面其余正文不可用。见 [test_nested_hidden_content](../../tests/coding_agent/web/test_fetch.py)。状态为已修。
+
+<a id="fix-042"></a>
+
+## FIX-042 HEAD 请求按实体长度误报超限
+
+- 2026-12-21，plugin_runtime/network.py。HEAD 的正文为空，但对应 GET 的实体长度超过单次预算时被拒绝。见 [test_head_counts_only_received_body](../../tests/coding_agent/web/test_fetch.py)。已修。
+
+<a id="fix-043"></a>
+
+## FIX-043 浏览器导航超时仍有在途请求
+
+- 2026-12-21，builtin/web/browser.py。打开慢页面触发 Playwright 导航超时后，仍有未结束的路由任务和活动上下文。见 [test_navigation_timeout_releases_routes](../../tests/coding_agent/web/test_browser.py)。已修。

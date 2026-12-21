@@ -2,6 +2,8 @@
 
 本文定义编程工具的参数、输出、截断、日志、超时与进程清理。用户操作方式见 [产品说明书](../product/manual.md)，事件字段见 [运行事件协议](runtime-events.md)。
 
+可选的网页抓取、搜索与隔离浏览器使用[网页工具契约](web.md)。
+
 ## 默认工具集
 
 coding 默认注册 read、edit、write、bash，当前模型已声明图片能力时增加 read_image并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。

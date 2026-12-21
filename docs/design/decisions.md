@@ -188,3 +188,9 @@ D15 实施补充：使用 Rich 渲染 Markdown 与工具块，在 PromptSession 
 ## 2026-12-21 无进展检测区分失败目标
 
 取代前文“无进展与审批”中仅以错误内容识别重复失败的部分。不同目标可同时被同一权限规则拒绝，需要让模型收到成组反馈并有机会调整路径。失败也按工具名和参数区分，同时识别原样重复的整批失败，避免多个失败目标交替调用而一直不停止。沿用原消息边界与动作摘要，不新增会话字段。详见[运行事件协议](../spec/runtime-events.md)。
+
+## D24 网页工具使用宿主传输与临时浏览器上下文（2026-12-21）
+
+延续 D22。网络授权按项目、插件和目标范围保存在用户侧或由 SDK 传入。把传输放进宿主，可在 DNS 解析、跳转和浏览器子请求时执行相同的检查。aiohttp 提供异步分块读取与可注入的解析器。DuckDuckGo 直接请求指定 HTML 端点，避免自动选择未知引擎。Beautiful Soup 和 markdownify 分别负责正文选择和结构转换。pypdf 单独安装，在有时限的子进程中解析。
+
+Playwright 负责 Chromium 导航、可访问性引用和截图。最低版本 1.60 覆盖 [Page 快照](https://playwright.dev/python/docs/api/class-page#page-aria-snapshot)和[显式 CDP 连接的 no_defaults](https://playwright.dev/python/docs/api/class-browsertype#browser-type-connect-over-cdp)。轮次退出即释放上下文，追问需重开网页，减少跨会话复用身份的风险。浏览器截图复用原有图片附件协议。

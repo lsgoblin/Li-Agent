@@ -63,6 +63,19 @@
 | TOOL-05 | **TOOL-05.1**：可选 grep / find / ls 及结果边界；[Day 6](../history/archive/day06-log.md)，`12b4ccb` | — |
 | TOOL-06 | [长日志与重复读取](../history/log-20261216-p1.md)。**TOOL-06.1**：有界头尾输出、UTF-8 优先与回退、超时/取消清理；[Day 1](../history/archive/day01-log.md)、[Day 6](../history/archive/day06-log.md) | **TOOL-06.2** 已实现并获审核（本机范围）：执行中持续输出、有界展示及取消收尾；依赖 RUN-03.2 |
 
+<a id="web-tasks"></a>
+
+#### 可选网页工具
+
+沿用现有 Plugin Runtime，独立注册和授权。任务顺序及[本地联验记录](../history/log-20261221-web-plugins.md)如下。
+
+| 任务编号 | 交付与证据 | 待核验 |
+| --- | --- | --- |
+| WEB-01～04 | 01 宿主网络权限，02 外部内容边界，03 预算与展示，04 [运行时回归](../../tests/coding_agent/web/test_runtime.py)、端到端与[配置说明](manual.md#web-plugins) | 真实模型工具选择与注入抵抗效果 |
+| WF-01～08 | 01 启停，02 HTTP(S)，03 正文，04 Markdown，05 截断，06 超时与重试，07 缓存，08 PDF。[抓取测试](../../tests/coding_agent/web/test_fetch.py) | 公网站点与复杂文档兼容性 |
+| WS-01～08 | 01 启停，02 Provider，03 DuckDuckGo，04 结果规范化，05 并发，06 去重排序，07 引用，08 Tavily 与 DeepSeek。[搜索测试](../../tests/coding_agent/web/test_search.py) | 实际搜索服务、限流与凭据有效性 |
+| BR-01～12 | 01 依赖，02 启停，03 会话资源，04 导航，05 快照，06 引用，07 操作，08 截图，09 标签页，10 诊断，11 启动模式，12 显式 Attach。[浏览器测试](../../tests/coding_agent/web/test_browser.py)、[BR-08 真实模型截图读数](../reports/20261221-vision/README.md) | 有头真实窗口、Windows |
+
 ### 4.4 项目上下文与配置
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |

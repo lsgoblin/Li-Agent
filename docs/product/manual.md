@@ -189,6 +189,52 @@ read_only = true
 - `/plan on` 进入只读规划，`/plan off` 恢复预设限制，宿主强制规划仍有效。在新 Coding 会话输入 `/review 范围`，核对草稿后发送。按需在允许列表包含 `builtin.todo`，模型可维护当前会话清单，`/todo` 查看进度。
 - 记忆默认关闭。显式选择 `builtin.memory` 后，还需在用户 `~/.coding-agent/settings.json` 中配置 `{"memoryProjects":{"/项目绝对根路径":true}}` 或由宿主授权。每项目最多 32 条，每条最多 500 字，最近 5 条可进入模型提示。只保存允许发给模型的内容，勿记录凭据。撤权停止访问，删除笔记需在授权有效时执行。
 
+<a id="web-plugins"></a>
+
+### 网页抓取、搜索与浏览器
+
+三个插件默认关闭，按需选用。已知网址用 `web_fetch`，找资料用 `web_search`，需要点击或检查渲染效果时用 `browser`。只用浏览器可仅装 `browser`，抓取和搜索共用 `web`，提取 PDF 文字另加 `pdf`。同时使用的安装命令如下。
+
+```sh
+uv sync --extra web --extra browser --extra pdf
+uv run --no-sync python -m playwright install chromium
+```
+
+将以下配置合入用户目录的 `~/.coding-agent/settings.json`，把项目路径替换为实际绝对根路径。Windows 路径按 JSON 规则转义反斜线。仅保留要启用的条目。项目内的同名设置不会授权联网。
+
+```json
+{
+  "webProjects": {
+    "/work/demo": {
+      "builtin.web_fetch": {
+        "enabled": true,
+        "domains": ["docs.python.org"],
+        "local_origins": ["http://127.0.0.1:5173"]
+      },
+      "builtin.web_search": {
+        "enabled": true,
+        "provider": "duckduckgo",
+        "domains": ["html.duckduckgo.com"]
+      },
+      "builtin.browser": {
+        "enabled": true,
+        "headless": true,
+        "local_origins": ["http://127.0.0.1:5173"]
+      }
+    }
+  }
+}
+```
+
+1. 在项目内用 `uv run --no-sync li-agent chat` 新建会话。用 `/plugins info builtin.browser` 和 `/tools` 检查开放项。临时停用用 `/plugins disable builtin.browser`，恢复用 `/plugins enable builtin.browser`。永久关闭可删掉对应条目或改为 `"enabled": false`。组合变更请先 `/new`。
+2. 抓取示例为“读取 http://127.0.0.1:5173/ ，列出一级标题和链接”。搜索示例为“搜索 Python asyncio timeout 和 TaskGroup，列出来源网址”。搜索结果中的网站需要单独授予抓取或浏览器访问权。
+3. 本地站点运行后，可输入“打开 http://127.0.0.1:5173/ ，读取可访问性快照，点击帮助，核对标题并截图”。图片模型能接收截图，文本模型可改看快照。建议把交互步骤放在同一次请求中。追问会开启新轮次，需重开页面并获取新引用。
+4. 子请求也要授权。页面异常时先让助手查看 `network` 和 `console`，只补充需要的来源。不要授权保存个人数据、管理服务或密钥的端口。GET 也可能触发站点操作。输入、页面结果和截图可能写入会话并发送给模型。
+5. DuckDuckGo 无需用户密钥，遇到限流或验证请稍后重试。使用 Tavily 或 DeepSeek 时，将 provider 分别设为 `tavily` 或 `deepseek`，域名改为 `api.tavily.com` 或 `api.deepseek.com`，在进程环境中设置独立的 `LI_AGENT_TAVILY_SEARCH_KEY` 或 `LI_AGENT_DEEPSEEK_SEARCH_KEY`。请求可能计费，缺失凭据时不发送，不自动使用模型密钥。
+6. 仅对自建的临时 Chromium 测试实例使用 Attach。将其完整回环 CDP WebSocket 地址写入该项目的 `builtin.browser.attach_ws`，再显式调用 `attach`。它只操作新建的隔离上下文，不接管已有标签。不要使用个人浏览器或对外公开调试端口。
+
+SDK 可直接传 `Config(..., plugin_config={"builtin.web_fetch": {"enabled": True, "domains": ["docs.python.org"]}})`。完整参数、预算、权限范围与限制见[网页工具契约](../spec/web.md)。
+
 ### 可执行项目扩展
 
 项目根内 `.coding-agent/extensions/extension.py` 可提供同步 `register(registry)` 函数，用既有工具注册表注册自定义工具，也可注册事件 hook、chat 命令和主任务请求视图变换。默认不加载，也不受项目运行设置、Skills、静态资源包或项目自身配置授权；扩展是用户显式授信的本地 Python 代码，在宿主进程内运行，不提供沙箱。
