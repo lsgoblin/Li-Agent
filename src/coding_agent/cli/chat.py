@@ -38,6 +38,7 @@ from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import export_text, redact
 from coding_agent.harness.preset import apply_preset, check_required
+from coding_agent.harness.workspace import shell_path
 from coding_agent.core.extensions import (
     ExtensionCommandContext, WorkspaceExtensions, format_extension_diagnostic, refresh_chat_extension,
 )
@@ -110,6 +111,12 @@ class CommandCompleter(Completer):
                 continue
             if name.startswith(text) and name != text:
                 yield Completion(name, start_position=-len(text), display_meta=description)
+
+
+def _skill_changes(previous, catalog) -> str:
+    labels = ("新增 ", "移除 ", "正文变化 ")
+    return "；".join(label + "、".join(names)
+                    for label, names in zip(labels, catalog_diff(previous, catalog)) if names)
 
 
 def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
@@ -404,10 +411,6 @@ async def _chat(
     def image_supported() -> bool:
         return replace(config, model=current_model()).image_input_supported
 
-    def shell_path() -> str | None:
-        options = config.bash_options
-        return (options.shell_path if options is not None else None) or config.bash_path
-
     def clear_pending() -> None:
         nonlocal shell_pending, images_pending
         pending_images.clear()
@@ -431,18 +434,15 @@ async def _chat(
             updated = replace(updated, disabled_plugins=(*updated.disabled_plugins, *sorted(disabled_here)))
         return await run_disk(resolve_preset, updated, selected)
 
-    def skill_workspace() -> str:
-        return bound_workspace()
-
     def completion_rows():
         try:
-            return skills.rows(skill_workspace())
+            return skills.rows(bound_workspace())
         except (OSError, ValueError, RuntimeError):
             # 补全不能把磁盘错误抛进输入循环；错误在 /skills 中如实展示。
             return ()
 
     def template_catalog():
-        return discover_prompt_templates(replace(config, workspace=skill_workspace()))
+        return discover_prompt_templates(replace(config, workspace=bound_workspace()))
 
     def template_names():
         try:
@@ -450,15 +450,10 @@ async def _chat(
         except (OSError, RuntimeError, ValueError):
             return ()
 
-    def attach_completions() -> None:
-        completer = getattr(prompt, "completer", None)
-        if isinstance(completer, CommandCompleter):
-            completer.skills = completion_rows
-            completer.templates = template_names
-            completer.workspace = lambda: status.workspace or config.workspace
-            completer.commands = lambda: extension_runtime.commands
-
-    def bind_status():
+    async def reset_prompt(*, initial=False):
+        nonlocal prompt
+        if not initial:
+            prompt = make_prompt()
         if isinstance(prompt, PromptSession):
             if rich_terminal:
                 status.transcript = prompt._transcript
@@ -469,7 +464,8 @@ async def _chat(
                 prompt._sidebar.chat_width if full_screen else get_app().output.get_size().columns)
             prompt.refresh_interval = 0.3
 
-    async def restore_history():
+        if not initial:
+            refresh_extensions(reload=True)
         status.request = status.request_usage = None
         view = getattr(status, "transcript", None)
         if session_id is not None and view is not None:
@@ -478,9 +474,14 @@ async def _chat(
             if not full_screen:
                 view.commit()
 
-    bind_status()
-    await restore_history()
-    attach_completions()
+        completer = getattr(prompt, "completer", None)
+        if isinstance(completer, CommandCompleter):
+            completer.skills = completion_rows
+            completer.templates = template_names
+            completer.workspace = lambda: status.workspace or config.workspace
+            completer.commands = lambda: extension_runtime.commands
+
+    await reset_prompt(initial=True)
 
     def commit_pending() -> None:
         """把未提交的记录一次性写入终端滚动区。"""
@@ -592,6 +593,79 @@ async def _chat(
         for diagnostic in diagnostics:
             feedback(format_extension_diagnostic(diagnostic))
 
+    async def resources(command, args):
+        nonlocal ui, config
+        reload_all = command == "/reload"
+        if command == "/skills":
+            if args and args != ["refresh"]:
+                raise ValueError("用法：/skills [refresh]")
+        elif args:
+            raise ValueError(f"用法：{command}")
+
+        if command != "/prompts":
+            workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
+            if not workspace:
+                raise ValueError("会话缺少有效工作区绑定。")
+            if reload_all:
+                if session_id is None:
+                    config = await run_disk(apply_preset, replace(config, preset_digest=None))
+                    skills.config = config
+                fresh = resolve_ui_settings(config, workspace)
+                if fresh.load_failed:
+                    feedback("UI 设置读取失败，保留上一份可用配置：" + "；".join(fresh.diagnostics))
+                elif fresh.fingerprint() == ui.fingerprint():
+                    feedback("UI 设置无变化。")
+                else:
+                    ui = fresh
+                    for diagnostic in apply_ui(prompt, ui):
+                        feedback(diagnostic)
+                    feedback("已应用 UI 设置。")
+                if not fresh.load_failed:
+                    for diagnostic in fresh.diagnostics:
+                        feedback(diagnostic)
+            scan = skills.reload if reload_all else skills.refresh if args else skills.catalog_for
+            try:
+                catalog = await run_disk(scan, workspace)
+            except (OSError, ValueError, RuntimeError) as exc:
+                if not reload_all:
+                    raise ValueError(f"技能列表读取失败：{exc}") from exc
+                feedback(f"技能重载失败，保留上一份快照：{exc}")
+            else:
+                changes = None
+                if (reload_all or args) and skills.previous is not None and skills.previous_workspace == str(Path(workspace).resolve()):
+                    changes = _skill_changes(skills.previous, catalog)
+                if reload_all:
+                    if changes is None:
+                        changes = f"{len(catalog.skills)} 个。"
+                    feedback("技能已重载：" + changes if changes else "技能无变化。")
+                else:
+                    for line in format_skill_list(catalog, console.width, workspace=workspace):
+                        print_chat(line, markup=False, highlight=False, emoji=False)
+                    if changes is not None:
+                        text = "与上次快照相比：" + changes if changes else "与上次快照一致。"
+                        print_chat(text, markup=False, highlight=False, emoji=False)
+                    print_chat("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
+                    return
+        try:
+            templates, diagnostics = await run_disk(template_catalog)
+        except (OSError, ValueError, RuntimeError) as exc:
+            if not reload_all:
+                raise
+            feedback(f"模板刷新失败，保留上一份可用模板：{exc}")
+        else:
+            if reload_all:
+                feedback(f"提示模板 {len(templates)} 个。")
+            elif not templates:
+                feedback("暂无可用提示模板。")
+            else:
+                for name, path in sorted(templates.items()):
+                    feedback(f"{PROMPT_PREFIX}{name} · {path}")
+            for diagnostic in diagnostics:
+                feedback(diagnostic)
+        if reload_all:
+            refresh_extensions(reload=True)
+            print_chat("重载在空闲时生效，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
+
     def shutdown_extensions() -> None:
         for diagnostic in extension_runtime.cleanup():
             feedback(format_extension_diagnostic(diagnostic))
@@ -613,7 +687,7 @@ async def _chat(
             feedback("当前工具权限禁止执行命令", error=True)
             return
         try:
-            shell = str(await run_disk(resolve_bash, shell_path()))
+            shell = str(await run_disk(resolve_bash, shell_path(config)))
             result = await execute_bash(
                 command, workspace_root=bound_workspace(), shell_path=shell,
                 permissions=bound.effective_permissions, approval_policy=bound.approval_policy,
@@ -659,10 +733,13 @@ async def _chat(
         try:
             status.config = config
             status.project_only = bool(session_id and project_only((await run_disk(store.load, session_id, allow_pending=True)).messages))
-            status.model = store.selected_model(session_id) or config.model if session_id else config.model
             status.session = session_id[:8] if session_id else "new"
-            status.workspace = store.workspace(session_id) if session_id else config.workspace
-            status.metrics = await run_disk(store.metrics, session_id) if session_id else []
+            if session_id:
+                model, status.workspace, status.metrics, draft_prompt = await run_disk(store.chat_status, session_id)
+                status.model = model or config.model
+            else:
+                status.model, status.workspace, status.metrics = config.model, config.workspace, []
+                draft_prompt = None
             if offer_approval:
                 offer_approval = False
                 if not rich_terminal or not isinstance(prompt, PromptSession):
@@ -689,7 +766,7 @@ async def _chat(
                     except (RuntimeError, ValueError, OSError) as exc:
                         feedback(str(exc), error=True)
             if session_id is not None and not inputs.draft:
-                inputs.draft = await run_disk(store.draft_prompt, session_id) or ""
+                inputs.draft = draft_prompt or ""
             if inputs.draft:
                 draft, inputs.draft = inputs.draft, ""
                 message = await prompt.prompt_async(default=draft)
@@ -740,6 +817,7 @@ async def _chat(
                 refresh_extensions()
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
+                raw_arg = stripped[len(command):].lstrip()
                 if command == "/permissions":
                     if len(args) > 2:
                         raise ValueError("用法：/permissions [模式 [ask|never]]")
@@ -768,10 +846,9 @@ async def _chat(
                     feedback(config.permission_summary(status.project_only))
                     continue
                 if command not in COMMANDS:
-                    custom = extension_runtime.commands.get(command[1:]) if command.startswith("/") else None
+                    custom = extension_runtime.commands.get(command[1:])
                     if custom is None:
                         raise ValueError("未知命令，输入 /help 查看可用命令。")
-                    raw_arg = stripped.split(maxsplit=1)[1] if args else ""
                     try:
                         result = custom.handler(ExtensionCommandContext(
                             args=raw_arg, workspace=bound_workspace(), session_id=session_id))
@@ -874,108 +951,12 @@ async def _chat(
                         status.model = config.model
                         feedback(f"已选择 {args[0]}。")
                     continue
-                if command == "/prompts":
-                    if args:
-                        raise ValueError("用法：/prompts")
-                    templates, diagnostics = await run_disk(template_catalog)
-                    if not templates:
-                        feedback("暂无可用提示模板。")
-                    for name, path in sorted(templates.items()):
-                        feedback(f"{PROMPT_PREFIX}{name} · {path}")
-                    for diagnostic in diagnostics:
-                        feedback(diagnostic)
-                    continue
-                if command == "/reload":
-                    if args:
-                        raise ValueError("用法：/reload")
-                    workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
-                    if not workspace:
-                        raise ValueError("会话缺少有效工作区绑定。")
-                    if session_id is None:
-                        config = await run_disk(apply_preset, replace(config, preset_digest=None))
-                        skills.config = config
-                    # UI 设置：设置文件读取失败时保留上一份可用配置；内容未变则不重复应用。
-                    fresh = resolve_ui_settings(config, workspace)
-                    if fresh.load_failed:
-                        feedback("UI 设置读取失败，保留上一份可用配置：" + "；".join(fresh.diagnostics))
-                    elif fresh.fingerprint() == ui.fingerprint():
-                        feedback("UI 设置无变化。")
-                    else:
-                        ui = fresh
-                        for diagnostic in apply_ui(prompt, ui):
-                            feedback(diagnostic)
-                        feedback("已应用 UI 设置。")
-                    if not fresh.load_failed:
-                        for diagnostic in fresh.diagnostics:
-                            feedback(diagnostic)
-                    # 技能：重扫磁盘；未变化时沿用同一快照，不重复注册。
-                    try:
-                        catalog = await run_disk(skills.reload, workspace)
-                    except (OSError, ValueError, RuntimeError) as exc:
-                        feedback(f"技能重载失败，保留上一份快照：{exc}")
-                    else:
-                        previous, previous_workspace = skills.previous, skills.previous_workspace
-                        if previous is not None and previous_workspace == str(Path(workspace).resolve()):
-                            added, removed, changed = catalog_diff(previous, catalog)
-                            if added or removed or changed:
-                                parts = []
-                                if added:
-                                    parts.append("新增 " + "、".join(added))
-                                if removed:
-                                    parts.append("移除 " + "、".join(removed))
-                                if changed:
-                                    parts.append("正文变化 " + "、".join(changed))
-                                feedback("技能已重载：" + "；".join(parts))
-                            else:
-                                feedback("技能无变化。")
-                        else:
-                            feedback(f"技能已重载：{len(catalog.skills)} 个。")
-                    # 提示模板：每次现扫，不保留持久注册。
-                    try:
-                        templates, diagnostics = await run_disk(template_catalog)
-                    except (OSError, ValueError, RuntimeError) as exc:
-                        feedback(f"模板刷新失败，保留上一份可用模板：{exc}")
-                    else:
-                        feedback(f"提示模板 {len(templates)} 个。")
-                        for diagnostic in diagnostics:
-                            feedback(diagnostic)
-                    refresh_extensions(reload=True)
-                    print_chat("重载在空闲时生效，不请求模型；运行中的轮次不受影响。", markup=False, highlight=False, emoji=False)
-                    continue
-                if command == "/skills":
-                    if len(args) > 1 or (args and args[0] != "refresh"):
-                        raise ValueError("用法：/skills [refresh]")
-                    workspace = await run_disk(store.workspace, session_id) if session_id is not None else config.workspace
-                    if not workspace:
-                        raise ValueError("会话缺少有效工作区绑定。")
-                    previous, previous_workspace = None, None
-                    try:
-                        catalog = await run_disk(skills.refresh if args else skills.catalog_for, workspace)
-                    except (OSError, ValueError, RuntimeError) as exc:
-                        raise ValueError(f"技能列表读取失败：{exc}") from exc
-                    if args:
-                        previous, previous_workspace = skills.previous, skills.previous_workspace
-                    for line in format_skill_list(catalog, console.width, workspace=workspace):
-                        print_chat(line, markup=False, highlight=False, emoji=False)
-                    if args and previous is not None and previous_workspace == str(Path(workspace).resolve()):
-                        added, removed, changed = catalog_diff(previous, catalog)
-                        if added or removed or changed:
-                            parts = []
-                            if added:
-                                parts.append("新增 " + "、".join(added))
-                            if removed:
-                                parts.append("移除 " + "、".join(removed))
-                            if changed:
-                                parts.append("正文变化 " + "、".join(changed))
-                            print_chat("与上次快照相比：" + "；".join(parts), markup=False, highlight=False, emoji=False)
-                        else:
-                            print_chat("与上次快照一致。", markup=False, highlight=False, emoji=False)
-                    print_chat("查看与刷新只读磁盘，不请求模型、不执行技能；技能修改在下一轮或 refresh 后生效。", markup=False, highlight=False, emoji=False)
+                if command in ("/prompts", "/skills", "/reload"):
+                    await resources(command, args)
                     continue
                 if command in ("/image", "/paste-image"):
                     if command == "/paste-image" and args:
                         raise ValueError("用法：/paste-image")
-                    raw_arg = stripped.split(maxsplit=1)[1].strip() if args else ""
                     if command == "/image" and not raw_arg:
                         if not pending_images:
                             feedback("暂无待发送图片。用 /image <路径> 或 /paste-image 附加。")
@@ -1010,11 +991,8 @@ async def _chat(
                     feedback(f"已附加图片 {attachment.name}（{attachment.mime}，{attachment.size}B）；"
                              f"共 {len(pending_images)} 张，随下一次普通消息发送。")
                     continue
-                if command in ("/steer", "/follow"):
+                if command in ("/steer", "/follow", "/pending"):
                     inputs.accept(stripped)
-                    continue
-                if command == "/pending":
-                    inputs.pending()
                     continue
                 if command == "/take":
                     if len(args) > 1:
@@ -1031,11 +1009,10 @@ async def _chat(
                     if command != "/exit":
                         raise ValueError("请先用 /take 取回排队输入，或 /clear-queue 清空。")
                 if command == "/import":
-                    source = stripped.split(maxsplit=1)[1] if args else ""
-                    if not source:
+                    if not raw_arg:
                         raise ValueError("用法：/import <文件路径.jsonl>")
                     secrets = (config.api_key, *Config.export_secrets_from_env())
-                    imported = await run_disk(store.import_session, source, secrets=secrets)
+                    imported = await run_disk(store.import_session, raw_arg, secrets=secrets)
                     print_chat(f"已导入会话 {imported}，使用 /open {imported} 打开已完成会话。", markup=False)
                     display(render_sessions, [store.describe(imported)])
                     continue
@@ -1058,22 +1035,18 @@ async def _chat(
                     else:
                         raise ValueError("用法：/share 或 /share copy")
                     continue
+                if command in ("/export", "/compact", "/name") and session_id is None:
+                    raise ValueError("尚未提交任务，请先创建会话。")
                 if command == "/export":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
-                    output = stripped.split(maxsplit=1)[1] if args else ""
-                    if not output:
+                    if not raw_arg:
                         raise ValueError("用法：/export <路径.html 或 路径.jsonl>")
                     secrets = (config.api_key, *Config.export_secrets_from_env())
-                    path = await run_disk(store.export, session_id, output, secrets=secrets)
+                    path = await run_disk(store.export, session_id, raw_arg, secrets=secrets)
                     print_chat(f"已导出 {path}", markup=False)
                     continue
                 if command == "/compact":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
-                    focus = stripped.split(maxsplit=1)[1] if args else ""
                     print_chat("正在压缩上下文，Ctrl+C 可中止。")
-                    state = await run_interruptibly(compact_session(session_id, config, focus=focus, store=store,
+                    state = await run_interruptibly(compact_session(session_id, config, focus=raw_arg, store=store,
                         extension_runtime=extension_runtime, delegation=True))
                     if state is None:
                         print_chat("已中止压缩。")
@@ -1083,11 +1056,8 @@ async def _chat(
                         print_chat(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
                     continue
                 if command == "/name":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
-                    name = stripped.split(maxsplit=1)[1] if args else ""
-                    await run_disk(store.set_name, session_id, name)
-                    print_chat(f"会话名称已更新为 {name}", markup=False, highlight=False, emoji=False)
+                    await run_disk(store.set_name, session_id, raw_arg)
+                    print_chat(f"会话名称已更新为 {raw_arg}", markup=False, highlight=False, emoji=False)
                     continue
                 expected = 1 if command == "/open" else 0
                 with_summary = False
@@ -1123,9 +1093,9 @@ async def _chat(
                     entries = await run_disk(store.summaries, workspace)
                     display(render_tree, entries, current_session_id=session_id)
                     print_chat("使用 /open <ID> 切换，/history 查看轮次，/fork <轮次> 创建分支。", markup=False)
+                elif command in ("/history", "/resume", "/fork") and session_id is None:
+                    raise ValueError("尚未提交任务，请先创建会话。")
                 elif command == "/history":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
                     messages = args == ["--messages"]
                     all_nodes = args == ["--all"]
                     read = store.message_nodes if all_nodes else store.user_history if messages else store.history
@@ -1145,19 +1115,11 @@ async def _chat(
                     disabled_here.clear()
                     skills = SkillCache(config)
                     session_id = None
-                    prompt = make_prompt()
-                    bind_status()
-                    refresh_extensions(reload=True)
-                    await restore_history()
-                    attach_completions()
+                    await reset_prompt()
                     print_chat("已切换到新会话。")
                 elif command == "/resume":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
                     resume_current = True
                 elif command == "/fork":
-                    if session_id is None:
-                        raise ValueError("尚未提交任务，请先创建会话。")
                     parent_id = session_id
                     try:
                         selected_message = int(args[1]) if len(args) == 2 and args[0] == "--message" else None
@@ -1171,11 +1133,7 @@ async def _chat(
                     session_id = child_id
                     skills = SkillCache(config)
                     clear_pending()
-                    prompt = make_prompt()
-                    bind_status()
-                    refresh_extensions(reload=True)
-                    await restore_history()
-                    attach_completions()
+                    await reset_prompt()
                     print_chat(f"已分叉并切换到会话 {session_id}，来源 {parent_id}", markup=False)
                     if selected_message is not None:
                         print_chat("原文已放回输入区，修改并提交后才运行。分叉不会恢复工作区文件。")
@@ -1218,11 +1176,7 @@ async def _chat(
                     session_id = selected
                     offer_approval = opened.stop_reason == "requires_approval"
                     clear_pending()
-                    prompt = make_prompt()
-                    bind_status()
-                    refresh_extensions(reload=True)
-                    await restore_history()
-                    attach_completions()
+                    await reset_prompt()
                     print_chat(f"已打开会话 {session_id}", markup=False)
                 if not resume_current:
                     continue
@@ -1265,27 +1219,21 @@ async def _chat(
                         if not inputs.draft:
                             inputs.draft = message
                         raise ValueError("分支原文待编辑时暂不支持附带图片；请先提交原文或 /image clear。")
+                    options = dict(store=store, on_event=observe, has_steering=inputs.has_steering,
+                                   extension_runtime=extension_runtime, choose_child_approval=child_approval)
                     if resume_current:
                         resume_current = False
-                        turn = resume_task(session_id, config, store=store, on_event=observe,
-                                           has_steering=inputs.has_steering, extension_runtime=extension_runtime,
-                                           choose_child_approval=child_approval)
-                    elif session_id is None:
-                        options = {}
-                        if startup_workspace is not None and config.model != default_model:
-                            options["initial_model"] = config.model
-                        turn = run_task(payload, config, store=store, on_event=observe,
-                                        has_steering=inputs.has_steering, workspace_references=True,
-                                        images=images, extension_runtime=extension_runtime,
-                                        choose_child_approval=child_approval, **options)
+                        turn = resume_task(session_id, config, **options)
                     else:
-                        options = {}
-                        if queue is not None:
-                            options = {"steering": steering, "on_user_saved": queue.popleft}
-                        turn = submit_turn(session_id, payload, config, store=store, on_event=observe,
-                                           has_steering=inputs.has_steering, workspace_references=True,
-                                           images=images, extension_runtime=extension_runtime,
-                                           choose_child_approval=child_approval, **options)
+                        options.update(workspace_references=True, images=images)
+                        if session_id is None:
+                            if startup_workspace is not None and config.model != default_model:
+                                options["initial_model"] = config.model
+                            turn = run_task(payload, config, **options)
+                        else:
+                            if queue is not None:
+                                options.update(steering=steering, on_user_saved=queue.popleft)
+                            turn = submit_turn(session_id, payload, config, **options)
                     try:
                         state = await inputs.run(turn, prompt)
                     except FileReferenceError:
@@ -1298,20 +1246,15 @@ async def _chat(
                     session_id = state.session_id
                     skills.invalidate()
                     status.metrics = await run_disk(store.metrics, session_id)
-                    if state.stop_reason == "steered" or state.finished:
-                        if inputs.steering:
-                            queue = inputs.steering
-                            steering = state.stop_reason == "steered"
-                        elif state.finished and inputs.followups:
-                            queue = inputs.followups
-                            steering = False
-                        else:
-                            return state
-                        finish_response(renderer, state)
-                        renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
-                        message = queue[0]
-                    else:
+                    steering = state.stop_reason == "steered"
+                    if not steering and not state.finished:
                         return state
+                    queue = inputs.steering or (inputs.followups if state.finished else None)
+                    if not queue:
+                        return state
+                    finish_response(renderer, state)
+                    renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
+                    message = queue[0]
 
             state = await run_interruptibly(execute_messages())
             if state is None:

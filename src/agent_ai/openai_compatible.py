@@ -10,7 +10,7 @@ from openai import DefaultAsyncHttpxClient, NOT_GIVEN, AsyncOpenAI, AsyncStream
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionChunk
 
-from .types import REASONING_EFFORTS, StreamEvent, Usage
+from .types import REASONING_EFFORTS, StreamEvent, Usage, tool_call_error
 
 
 # 仅在消费当前流时安装，观察 SDK 分片，不转发工具参数或正文。
@@ -144,19 +144,8 @@ async def stream_chat(
         raise RuntimeError("响应流结束但缺少结束原因。")
 
     calls = [tool_calls[index] for index in sorted(tool_calls)]
-    if finish_reason == "tool_calls":
-        if not calls:
-            raise RuntimeError("结束原因为 tool_calls，但没有工具调用。")
-
-        seen_ids: set[str] = set()
-        for call in calls:
-            if not call.tool_call_id or not call.tool_name:
-                raise RuntimeError("工具调用缺少 id 或函数名。")
-            if call.tool_call_id in seen_ids:
-                raise RuntimeError("多个工具调用使用了相同的 id。")
-            seen_ids.add(call.tool_call_id)
-    elif calls and finish_reason == "stop":
-        raise RuntimeError("工具调用与结束原因 stop 不一致。")
+    if error := tool_call_error(finish_reason, calls):
+        raise RuntimeError(error)
 
     if usage is not None:
         yield StreamEvent(kind="usage", usage=usage)

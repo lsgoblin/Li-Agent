@@ -234,32 +234,29 @@ class RpcServer:
         self._respond(request_id, command, success=True,
                       data={"run_id": started["run_id"], "session_id": self.session_id})
 
-    async def _stop(self, request_id) -> None:
+    async def _cancel_run(self) -> bool:
         run = self._run
         if run is None or run.task is None or run.task.done():
-            self._respond(request_id, "stop", success=True,
-                          data={"stopped": False, "reason": "idle"})
-            return
+            return False
         run.task.cancel()
         try:
             await run.task
         except (asyncio.CancelledError, Exception):
             pass
+        return True
+
+    async def _stop(self, request_id) -> None:
+        if not await self._cancel_run():
+            self._respond(request_id, "stop", success=True,
+                          data={"stopped": False, "reason": "idle"})
+            return
         self._respond(request_id, "stop", success=True, data={
             "stopped": True,
             "stop_reason": (self._last_end or {}).get("stop_reason"),
         })
 
     async def _shutdown(self, request_id, *, command: str, respond: bool) -> None:
-        run = self._run
-        stopped = False
-        if run is not None and run.task is not None and not run.task.done():
-            run.task.cancel()
-            try:
-                await run.task
-            except (asyncio.CancelledError, Exception):
-                pass
-            stopped = True
+        stopped = await self._cancel_run()
         if respond and not self._output_failed:
             self._respond(request_id, command, success=True, data={"stopped": stopped})
 

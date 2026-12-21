@@ -107,14 +107,18 @@ def read_settings(path: Path, *, parse_float=float) -> dict:
 PROJECT_RESOURCE_TRUST = "trustedProjectResources"
 
 
-def project_resource_decisions(settings: dict) -> dict[str, bool]:
-    decisions = settings.get(PROJECT_RESOURCE_TRUST, {})
+def _project_decisions(settings: dict, key: str) -> dict[str, bool]:
+    decisions = settings.get(key, {})
     if not isinstance(decisions, dict) or any(
         not isinstance(path, str) or not Path(path).is_absolute() or type(allowed) is not bool
         for path, allowed in decisions.items()
     ):
-        raise ValueError(f"用户设置 [{PROJECT_RESOURCE_TRUST}] 必须是绝对项目根到布尔值的映射。")
+        raise ValueError(f"用户设置 [{key}] 必须是绝对项目根到布尔值的映射。")
     return decisions
+
+
+def project_resource_decisions(settings: dict) -> dict[str, bool]:
+    return _project_decisions(settings, PROJECT_RESOURCE_TRUST)
 
 
 def project_resource_trust(root: Path, settings: dict, override: bool | None) -> bool | None:
@@ -131,13 +135,7 @@ PROJECT_EXTENSION_TRUST = "trustedProjectExtensions"
 
 
 def project_extension_decisions(settings: dict) -> dict[str, bool]:
-    decisions = settings.get(PROJECT_EXTENSION_TRUST, {})
-    if not isinstance(decisions, dict) or any(
-        not isinstance(path, str) or not Path(path).is_absolute() or type(allowed) is not bool
-        for path, allowed in decisions.items()
-    ):
-        raise ValueError(f"用户设置 [{PROJECT_EXTENSION_TRUST}] 必须是绝对项目根到布尔值的映射。")
-    return decisions
+    return _project_decisions(settings, PROJECT_EXTENSION_TRUST)
 
 
 def project_extension_trust(root: Path, settings: dict, override: bool | None) -> bool:
@@ -545,22 +543,18 @@ class Config(PermissionOptions):
             value = getattr(self, name)
             if not isinstance(value, str) or not value.strip():
                 raise _ConfigError(f"{name} 必须是非空字符串。", name)
-        if (not isinstance(self.fallback_models, tuple)
-            or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
-                   for m in self.fallback_models)):
-            raise _ConfigError("fallback_models 必须是非空模型名称的元组。", "fallback_models")
-        if (not isinstance(self.image_models, tuple)
-            or any(not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
-                   for m in self.image_models)):
-            raise _ConfigError("image_models 必须是非空模型名称的元组。", "image_models")
+        for name in ("fallback_models", "image_models"):
+            models = getattr(self, name)
+            if not isinstance(models, tuple) or any(
+                not isinstance(m, str) or not m.strip() or any(c.isspace() for c in m)
+                for m in models
+            ):
+                raise _ConfigError(f"{name} 必须是非空模型名称的元组。", name)
         if not isinstance(self.session_dir, str) or not self.session_dir.strip():
             raise _ConfigError("session_dir 必须是非空路径。", "session_dir")
-        if type(self.convergence_hints) is not bool:
-            raise _ConfigError("convergence_hints 必须是布尔值。", "convergence_hints")
-        if type(self.use_summary) is not bool:
-            raise _ConfigError("use_summary 必须是布尔值。", "use_summary")
-        if type(self.discovery_tools) is not bool:
-            raise _ConfigError("discovery_tools 必须是布尔值。", "discovery_tools")
+        for name in ("convergence_hints", "use_summary", "discovery_tools"):
+            if type(getattr(self, name)) is not bool:
+                raise _ConfigError(f"{name} 必须是布尔值。", name)
         if self.bash_fallback_encoding is not None:
             try:
                 b"\x00".decode(self.bash_fallback_encoding, errors="replace")

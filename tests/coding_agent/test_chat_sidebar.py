@@ -133,3 +133,18 @@ def test_request_breakdown_uses_actual_view_and_pairs_cache_with_attempt(tmp_pat
         assert store.chat_snapshot(session)[1:] == (request, None)
         store.record_metrics(session, {**metric, "outcome": "http_429", "usage": None})
         assert store.chat_snapshot(session)[1:] == (request, None)
+
+
+def test_idle_status_replays_one_log_version(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path / "sessions")
+    sid = store.new_session("任务", workspace=tmp_path, initial_model="alternate")
+    reads = []
+    read = store._read
+
+    def count_read(session_id):
+        reads.append(session_id)
+        return read(session_id)
+
+    monkeypatch.setattr(store, "_read", count_read)
+    assert store.chat_status(sid) == ("alternate", str(tmp_path.resolve()), [], None)
+    assert reads == [sid]

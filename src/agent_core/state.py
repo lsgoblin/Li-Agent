@@ -8,6 +8,9 @@ from hashlib import sha256
 from typing import Any
 
 
+PROTECTED_STOPS = frozenset({"requires_approval", "no_progress", "interrupted_tools"})
+
+
 @dataclass
 class AgentState:
     messages: list[dict[str, Any]] = field(default_factory=list)
@@ -32,16 +35,27 @@ class AgentState:
 
     def next_turn(self, prompt: str) -> AgentState:
         """仅在正常完成后追加要求；累计历史与用量保持不变。"""
+        return self._append_prompt(prompt, steering=False)
+
+    def steer(self, prompt: str) -> AgentState:
+        """从安全方向调整边界追加用户要求，沿用本轮预算。"""
+        return self._append_prompt(prompt, steering=True)
+
+    def _append_prompt(self, prompt: str, *, steering: bool) -> AgentState:
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError("prompt 必须是非空字符串。")
-        if not self.finished or self.stop_reason != "done":
+        if steering:
+            if self.finished or self.stop_reason != "steered":
+                raise ValueError("仅安全暂停的 steered 状态可追加方向调整。")
+        elif not self.finished or self.stop_reason != "done":
             raise ValueError(f"仅正常完成的会话可提交新一轮：{self.stop_reason}。")
         state = deepcopy(self)
         state.messages.append({"role": "user", "content": prompt})
         state.finished = False
         state.stop_reason = ""
         state.recent_actions = []
-        state.turn_start_step = state.step
+        if not steering:
+            state.turn_start_step = state.step
         return state
 
     def record_action(self, signature: str, limit: int) -> bool:
@@ -65,15 +79,3 @@ class AgentState:
             if self.recent_actions[-size * (offset + 1):-size * offset] != batch:
                 return False
         return True
-
-    def steer(self, prompt: str) -> AgentState:
-        """从安全方向调整边界追加用户要求，沿用本轮预算。"""
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise ValueError("prompt 必须是非空字符串。")
-        if self.finished or self.stop_reason != "steered":
-            raise ValueError("仅安全暂停的 steered 状态可追加方向调整。")
-        state = deepcopy(self)
-        state.messages.append({"role": "user", "content": prompt})
-        state.stop_reason = ""
-        state.recent_actions = []
-        return state

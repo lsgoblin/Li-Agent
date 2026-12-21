@@ -590,6 +590,18 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
                       markup=False, highlight=False, emoji=False)
 
 
+def render_turn_diagnostics(event: RunEvent, status=None) -> None:
+    if event.kind != "turn_start":
+        return
+    for key, label in (("skill_diagnostics", "技能"), ("extension_diagnostics", "扩展")):
+        for diagnostic in event.data.get(key, ()):
+            line = f"[{label}] {diagnostic}"
+            if status is None:
+                console.print(line, markup=False, highlight=False)
+            else:
+                status(line)
+
+
 class StreamRenderer:
     """仅消费事件；不修改运行状态或执行存储操作。"""
 
@@ -686,11 +698,7 @@ class StreamRenderer:
         status_console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
 
     def __call__(self, event: RunEvent) -> None:
-        if event.kind == "turn_start":
-            for diagnostic in event.data.get("skill_diagnostics", ()):
-                self.status(f"[技能] {diagnostic}")
-            for diagnostic in event.data.get("extension_diagnostics", ()):
-                self.status(f"[扩展] {diagnostic}")
+        render_turn_diagnostics(event, self.status)
         if self.chat_status is not None:
             self.chat_status.observe(event)
             if event.kind == "tool_end" and getattr(self.chat_status, "plugin_ui", None):

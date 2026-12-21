@@ -157,3 +157,21 @@ def test_ignore_read_error_is_diagnosed(environment):
     assert names(catalog) == ["keep"]
     assert any(diagnostic.kind == "warning" and ".gitignore" in str(diagnostic.path)
                for diagnostic in catalog.diagnostics)
+
+
+@pytest.mark.parametrize(("pattern", "matches", "visible"), [
+    ("**/[!a]?/file", "root/bc/file", "ac/file"),
+    (r"\!literal", "!literal", "literal"),
+    ("name\\   ", "name ", "name"),
+    ("broken[", "broken[", "broken"),
+    ("[]a]", "]", "b"),
+    (r"dir/\*.md", "dir/*.md", "dir/test.md"),
+])
+def test_ignore_token_boundaries(tmp_path, pattern, matches, visible):
+    from coding_agent.core.ignore import IgnoreMatcher
+
+    (tmp_path / ".gitignore").write_text(pattern + "\n", encoding="utf-8")
+    matcher, warnings = IgnoreMatcher().extend(tmp_path)
+    assert not warnings
+    assert matcher.ignores(tmp_path / matches, is_dir=False)
+    assert not matcher.ignores(tmp_path / visible, is_dir=False)

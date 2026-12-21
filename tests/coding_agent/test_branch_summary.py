@@ -225,3 +225,20 @@ async def test_live_branch_summary_retains_abandoned_knowledge(api_config, tmp_p
         reopened = await app.submit_turn(child, "Do not use tools. Repeat that code only.", config, store=store)
         assert reopened.finished and "CEDAR-936" in reopened.messages[-1]["content"]
         assert store.load(source.session_id) == source
+
+
+@pytest.mark.parametrize("store_type", [SessionStore, MemorySessionStore])
+def test_branch_save_validates_new_record_without_reloading_history(tmp_path, monkeypatch, store_type):
+    store = store_type(tmp_path / "sessions")
+    parent, _, _ = history(store, tmp_path)
+    child = store.fork(parent, message=4, summary=True)
+    item = summary_item(store, child)
+    before = store.load(child)
+    monkeypatch.setattr(store, "_read_records", lambda *args: pytest.fail("重复读取完整日志"))
+    with store.claim(child):
+        with pytest.raises(ValueError, match="分支摘要内容无效"):
+            store.save_branch_summary(child, {**item, "tokens_in": -1})
+        assert store.load(child) == before
+        store.save_branch_summary(child, item)
+    assert store.branch_info(child)["result"] == item
+    assert store.load(child).tokens_in == before.tokens_in + item["tokens_in"]
