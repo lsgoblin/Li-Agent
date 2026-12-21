@@ -24,6 +24,9 @@ def selected(config, plugin_id):
         ids is not None and plugin_id not in ids for ids in (config.preset_plugins, config.enabled_plugins)
     ):
         return False
+    if plugin_id == "builtin.mcp":
+        from ..builtin.mcp import enabled
+        return enabled(config)
     if plugin_id in ("builtin.web_fetch", "builtin.web_search", "builtin.browser"):
         from .network import enabled
         return enabled(config, plugin_id)

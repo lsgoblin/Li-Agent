@@ -35,6 +35,10 @@ browser = [
 pdf = [
     "pypdf>=6",
 ]
+mcp = [
+    "jsonschema>=4.23,<5",
+    "mcp>=2,<3",
+]
 
 [project.scripts]
 li-agent = "coding_agent.cli.main:main"

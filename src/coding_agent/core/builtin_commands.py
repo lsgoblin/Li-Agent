@@ -10,6 +10,7 @@ COMMANDS = {
     "/permissions": "查看或切换权限 /permissions [模式 [ask|never]]",
     "/help": "显示帮助",
     "/plugins": "插件列表，info/enable/disable <ID>、reload、doctor",
+    "/mcp": "查看本地 MCP 授权，/mcp tools 启动已授权服务并检查工具",
     "/tools": "查看生效工具与来源",
     "/prompt": "查看提示段、估算和预览：/prompt [sections|stats|show [raw]]",
     "/presets": "列出可用预设和当前选择",

@@ -1,8 +1,9 @@
 """每轮独立绑定工具。借入的聊天或父轮扩展由其宿主清理。"""
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from itertools import chain
 
 from agent_core.tools import ToolRegistry
 
@@ -17,6 +18,7 @@ from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from ..core.tools import build_default_registry
 from ..plugin_runtime.network import WEB_TOOLS
+from ..plugin_runtime.discovery import selected
 from ..plugin_runtime.permissions import ToolScope, permits
 from ..plugin_runtime.storage import turn_state
 from .preset import check_required
@@ -31,7 +33,7 @@ class AgentRuntime:
     borrowed: WorkspaceExtensions | ExtensionRuntime | None
 
     @asynccontextmanager
-    async def turn(self, messages, *, delegation=False, delegated=False, activate=True):
+    async def turn(self, messages, *, delegation=False, delegated=False, activate=True, discover_mcp=None):
         config = self.config
         await run_disk(config.check_workspace_binding)
         scoped = config.effective_permissions == "workspace-write" or project_only(messages)
@@ -48,12 +50,22 @@ class AgentRuntime:
         else:
             diagnostics = extensions.add_tools(tools)
         scope = ToolScope(config, extensions, activate=activate)
+        resources = AsyncExitStack()
+        if cleanup := getattr(tools, "aclose", None):
+            resources.push_async_callback(cleanup)
         try:
             check_required(config, extensions)
             # 扩展可能跨轮复用工具对象，仅复制声明，保留原回调及其资源。
             registry = ToolRegistry()
             records = {}
-            for tool in tools:
+            dynamic, sources = (), {}
+            if ((activate if discover_mcp is None else discover_mcp) and not scoped and not delegated
+                    and config.effective_permissions != "read-only" and selected(config, "builtin.mcp")):
+                from ..builtin.mcp.client import discover
+                dynamic, sources, warnings = await discover(config, resources)
+                diagnostics = (*diagnostics, *warnings)
+            # Only host-discovered tools may use the reserved MCP prefix.
+            for tool in chain((t for t in tools if not t.name.startswith("mcp__")), dynamic):
                 name = tool.name
                 if not permits(config, name) or (config.effective_permissions == "read-only" and name not in builtin_names):
                     continue
@@ -65,7 +77,7 @@ class AgentRuntime:
                 if bound.execute is not None:
                     bound.execute = scope.bind(bound.execute, name)
                 registry.register(bound)
-                info = getattr(tools, "records", {}).get(name)
+                info = sources.get(name) or getattr(tools, "records", {}).get(name)
                 if info is None:
                     owner = next((r for r in extensions._runtimes() if name in r.tools.names()), None)
                     source = (owner.descriptor.id if owner and owner.descriptor else
@@ -77,8 +89,7 @@ class AgentRuntime:
         finally:
             scope.close()
             try:
-                if cleanup := getattr(tools, "aclose", None):
-                    await cleanup()
+                await resources.aclose()
             finally:
                 if owned:
                     extensions.cleanup()

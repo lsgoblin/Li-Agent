@@ -16,6 +16,7 @@ BUILTINS = tuple(
         ("usage_monitor", "commands"),
         ("web_fetch", "tools", "network"), ("web_search", "tools", "network"),
         ("browser", "tools", "network"),
+        ("mcp", "tools", "subprocess"),
     )
 )
 

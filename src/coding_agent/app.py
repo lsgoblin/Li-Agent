@@ -408,7 +408,7 @@ async def decide_approval(
             bound = await _disk(bind_workspace, config, pending["workspace"])
             bound = await _disk(session_config, bound, store, session_id)
             runtime = await AgentBuilder.build(bound, extension_runtime)
-            caps = await scope.enter_async_context(runtime.turn([]))
+            caps = await scope.enter_async_context(runtime.turn([], discover_mcp=False))
             if "bash" not in caps.registry.names() or not await check_tool(
                     bound, caps.extensions, "bash", checked["arguments"]):
                 raise ValueError("当前工具权限禁止执行审批命令")
@@ -723,7 +723,7 @@ async def submit_turn(
 async def _summary_turn(config, state, store, extensions, delegation):
     runtime = await AgentBuilder.build(config, extensions)
     delegated = bool(await _disk(store.delegated_from, state.session_id))
-    async with runtime.turn(state.messages, delegation=delegation, delegated=delegated) as caps:
+    async with runtime.turn(state.messages, delegation=delegation, delegated=delegated, discover_mcp=False) as caps:
         yield caps, PluginEvents(caps.extensions, caps.config, state, protected=caps.protected)
 
 

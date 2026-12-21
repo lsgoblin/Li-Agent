@@ -169,7 +169,18 @@ async def inspect_turn(command, config, group, store, session_id, *, terminal=No
     messages = (await run_disk(store.load, session_id)).messages if session_id else []
     delegated = bool(session_id and await run_disk(store.delegated_from, session_id))
     agent = await AgentBuilder.build(config, group)
-    async with agent.turn(messages, delegation=not delegated, delegated=delegated, activate=False) as caps:
+    if command.startswith("/mcp"):
+        from ..builtin.mcp import status
+        if delegated or project_only(messages):
+            return "当前任务禁止启动 MCP 服务。"
+        if command == "/mcp":
+            return await run_disk(status, agent.config)
+    async with agent.turn(messages, delegation=not delegated, delegated=delegated, activate=False,
+                          discover_mcp=command == "/mcp tools") as caps:
+        if command == "/mcp tools":
+            lines = [name for name, info in caps.tool_info.items() if info.source == "builtin.mcp"]
+            lines.extend(d.message for d in caps.diagnostics if d.path == Path("builtin.mcp"))
+            return "\n".join(lines) or "当前没有可用的 MCP 工具，请用 /mcp 核对授权和权限。"
         if command == "/tools":
             requested = {call.get("function", {}).get("name") for message in messages
                          for call in message.get("tool_calls") or ()}
@@ -178,6 +189,8 @@ async def inspect_turn(command, config, group, store, session_id, *, terminal=No
                      for name, info in caps.tool_info.items()]
             if not lines:
                 lines.append("当前无可用工具")
+            if selected(caps.config, "builtin.mcp"):
+                lines.append("MCP 工具按轮次发现，使用 /mcp tools 单独检查。")
             filtered = [name for name, owner in TOOL_GROUPS.items()
                         if selected(caps.config, owner) and name not in caps.tool_info]
             if filtered:

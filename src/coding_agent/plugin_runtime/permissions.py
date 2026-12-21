@@ -27,6 +27,9 @@ def authorized(descriptor, config, root):
 def permits(config, name):
     from ..builtin.registry import TOOL_GROUPS
     from .discovery import selected
+    if name.startswith("mcp__") and (config.effective_permissions not in ("default", "full-access")
+                                    or not selected(config, "builtin.mcp")):
+        return False
     if name == "read_image" and not config.image_input_supported:
         return False
     if name in TOOL_GROUPS and not selected(config, TOOL_GROUPS[name]):

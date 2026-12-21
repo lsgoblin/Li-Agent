@@ -813,8 +813,13 @@ async def _chat(
                     else:
                         raise ValueError("用法：/plugins [info|enable|disable <ID> | reload | doctor]")
                     continue
-                if command in ("/plugins", "/tools", "/prompt", "/presets", "/capabilities"):
-                    if command == "/prompt":
+                if command in ("/plugins", "/tools", "/prompt", "/presets", "/capabilities", "/mcp"):
+                    if command == "/mcp":
+                        if args not in ([], ["tools"]):
+                            raise ValueError("用法：/mcp [tools]")
+                        if args:
+                            command = "/mcp tools"
+                    elif command == "/prompt":
                         if args not in ([], ["sections"], ["stats"], ["show"], ["show", "raw"]):
                             raise ValueError("用法：/prompt [sections|stats|show [raw]]")
                         if args and args != ["sections"]:
