@@ -291,6 +291,7 @@ class SessionStore:
         header.pop("request_info", None)
         header.pop("request_info_usage", None)
         header.pop("selected_model", None)
+        header.pop("endpoint_id", None)
         header["timeline"] = []
         header["approved_nodes"] = []
         header["request_metrics"] = []
@@ -377,7 +378,11 @@ class SessionStore:
                     timeline.append({"after_step": state.step, **item})
                 if item["purpose"] == "main" and "request_info" in header:
                     header["request_info_usage"] = item["usage"]
-            elif set(record) == {"model_selection"}:
+            elif set(record) - {"endpoint_id"} == {"model_selection"}:
+                endpoint = record.get("endpoint_id")
+                if endpoint is not None and (not isinstance(endpoint, str) or not re.fullmatch("[0-9a-f]{64}", endpoint)):
+                    raise ValueError("服务商端点记录无效。")
+                header["endpoint_id"] = endpoint
                 model = record["model_selection"]
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
                     or pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}):
@@ -487,10 +492,10 @@ class SessionStore:
     def new_session(
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
-        initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False,
+        initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False, endpoint_id=None,
     ) -> str:
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset, plan_mode)
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset, plan_mode, endpoint_id)
         if initial_model is not None or delegated_from is not None:
             self._publish(session_id, data)
             return session_id
@@ -507,7 +512,7 @@ class SessionStore:
             raise ValueError("委派来源会话 ID 无效。")
 
     @staticmethod
-    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset=None, plan_mode=False) -> bytes:
+    def _initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset=None, plan_mode=False, endpoint_id=None) -> bytes:
         if not isinstance(task, str) or not task.strip():
             raise ValueError("task 必须是非空字符串。")
         header = {"version": 2, "session_id": session_id, "task": task}
@@ -531,7 +536,7 @@ class SessionStore:
         if initial_model is not None:
             if not isinstance(initial_model, str) or not initial_model or any(c.isspace() for c in initial_model):
                 raise ValueError("模型名称无效。")
-            records.append({"model_selection": initial_model})
+            records.append({"model_selection": initial_model, **({"endpoint_id": endpoint_id} if endpoint_id else {})})
         return "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records).encode("utf-8")
 
     def append_step(self, session_id: str, state: AgentState) -> None:
@@ -745,6 +750,8 @@ class SessionStore:
             raise ValueError("切换摘要不能引用自身。")
         destination = self.workspace(target_id)
         with self.claim(source_id):
+            if self.selection(source_id)[1] != self.selection(target_id)[1]:
+                raise ValueError("跨端点分支摘要已阻止，请先在源会话和目标会话确认相同服务商。")
             state = self.load(source_id)
             origin = self.workspace(source_id)
             if not origin or not destination or Path(origin).resolve() != Path(destination).resolve():
@@ -771,6 +778,8 @@ class SessionStore:
         if plan["session_id"] == session_id:
             raise ValueError("分支摘要不能引用自身。")
         with self.claim(plan["session_id"]):
+            if self.selection(plan["session_id"])[1] != self.selection(session_id)[1]:
+                raise ValueError("跨端点分支摘要已阻止，请先在源会话和目标会话确认相同服务商。")
             state = self.load(plan["session_id"])
             messages = state.messages[:plan["end"]]
             if len(messages) != plan["end"] or self._messages_hash(messages) != plan["sha256"]:
@@ -1108,6 +1117,10 @@ class SessionStore:
     def preset(self, session_id: str) -> dict | None:
         return self._read(session_id)[2].get("preset")
 
+    def selection(self, session_id):
+        header = self._read(session_id)[2]
+        return header.get("selected_model"), header.get("endpoint_id")
+
     def selected_model(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("selected_model")
 
@@ -1169,13 +1182,13 @@ class SessionStore:
         state, _, header, _ = self._read(session_id)
         return state, header.get("request_info"), header.get("request_info_usage")
 
-    def select_model(self, session_id: str, model: str) -> None:
+    def select_model(self, session_id: str, model: str, endpoint_id=None) -> None:
         state, end, _, pending = self._read(session_id)
         if pending is not None or state.stop_reason in {"requires_approval", "no_progress", "interrupted_tools"}:
             raise ValueError("当前状态禁止切换模型；先处理审批或未决工具。")
         if not isinstance(model, str) or not model or any(c.isspace() for c in model):
             raise ValueError("模型名称无效。")
-        self._append_record(session_id, end, {"model_selection": model})
+        self._append_record(session_id, end, {"model_selection": model, **({"endpoint_id": endpoint_id} if endpoint_id else {})})
 
     def approval(self, session_id: str, shell: str, *, execution_binding=None, check_policy=True) -> dict:
         state, _, header, pending = self._read(session_id)

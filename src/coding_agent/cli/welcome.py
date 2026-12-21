@@ -225,6 +225,7 @@ async def choose_start(
                 if model not in selected.model_catalog:
                     models, model_index = selected.model_catalog, 0
                     raise ValueError("模型配置已更新，请重新选择模型。")
+                selected.require_credentials(model)
             except (OSError, RuntimeError, ValueError) as exc:
                 message = redact(str(exc), (config.api_key, *Config.export_secrets_from_env()))
                 error = "".join(char if char.isprintable() else " " for char in message)

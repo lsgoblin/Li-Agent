@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 from contextvars import ContextVar
 
-from openai import NOT_GIVEN, AsyncOpenAI, AsyncStream
+from openai import DefaultAsyncHttpxClient, NOT_GIVEN, AsyncOpenAI, AsyncStream
 from openai.types import CompletionUsage
 from openai.types.chat import ChatCompletionChunk
 
@@ -75,8 +75,12 @@ async def stream_chat(
     usage: Usage | None = None
     tool_calls: dict[int, StreamEvent] = {}
 
+    # Provider-specific round-trip metadata must never reach a different API.
+    messages = [dict(m, tool_calls=[{k: v for k, v in c.items() if k != "gemini"}
+                                    for c in m["tool_calls"]]) if m.get("tool_calls") else m for m in messages]
     async with (
-        AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=0) as client,
+        AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=0,
+                    http_client=DefaultAsyncHttpxClient(follow_redirects=False)) as client,
         client.chat.completions.with_streaming_response.create(
             model=model,
             messages=messages,

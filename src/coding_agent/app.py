@@ -14,10 +14,12 @@ import os
 from inspect import isawaitable
 from time import monotonic
 from uuid import uuid4
+from urllib.parse import urlsplit
 import json
 from copy import deepcopy
 
 from agent_ai.tokenization import FLASH, FlashCounter
+from agent_ai.native import history, stream_native
 from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
@@ -56,20 +58,39 @@ def session_config(config: Config, store: SessionStore, session_id: str) -> Conf
     config = bind_workspace(config, store.workspace(session_id) or config.workspace)
     config = config.with_session_plan(store.plan_mode(session_id))
     config = apply_preset(config, store.preset(session_id))
-    model = store.selected_model(session_id)
+    model, endpoint = store.selection(session_id)
+    if config.providers and not endpoint:
+        raise ValueError("旧会话未绑定端点，请用 /model 选择并确认历史传输。")
     if model is None:
         return config
     if model not in config.model_catalog:
         raise ValueError("会话所选模型不在当前配置中，请配置 AGENT_FALLBACK_MODELS 或用户设置 models，再用 /model 重新选择。")
-    return replace(config, model=model)
+    target = replace(config, model=model)
+    if endpoint and target.endpoint_id != endpoint:
+        raise ValueError("会话服务商端点或协议已变更，请用 /model 重新确认历史传输。")
+    return target
 
 
-async def switch_model(session_id: str, model: str, config: Config, *, store: SessionStore | None = None) -> None:
+async def switch_model(session_id: str, model: str, config: Config, *, store: SessionStore | None = None, confirm_history=False) -> None:
     if model not in config.model_catalog:
-        raise ValueError("模型未配置；请设置 AGENT_FALLBACK_MODELS 或用户设置 models（共用端点和凭据）。")
+        raise ValueError("模型未配置，请用 /model 查看可选名称。")
     store = store or SessionStore(config.session_dir)
     with store.claim(session_id):
-        await _disk(store.select_model, session_id, model)
+        target = replace(config, model=model)
+        _, previous = await _disk(store.selection, session_id)
+        if previous or config.providers:
+            state = await _disk(store.load, session_id)
+            _check_session_images(state, target)
+            view = model_view(state.messages, supported=target.image_input_supported)
+            try:
+                history(to_wire_messages(view), target.protocol, target.endpoint_id + "/" + target.wire_model)
+            except (ValueError, TypeError, AttributeError, KeyError):
+                raise ValueError("历史工具调用不兼容，无法切换。") from None
+            if previous != target.endpoint_id and not confirm_history:
+                destination = target.base_url if target.provider_id else urlsplit(target.base_url).hostname
+                raise ValueError(f"后续请求会将历史、工具结果及兼容图片发送给 {model}（{destination}）。"
+                                 f"确认请执行 /model {model} --confirm-history")
+        await _disk(store.select_model, session_id, model, target.endpoint_id if previous or config.providers else None)
 
 
 ChildApproval = Callable[[str, dict], Awaitable[str | None]]
@@ -87,10 +108,14 @@ def _check_session_images(state, config):
 
 
 def _configured_stream(config: Config):
+    if config.protocol != "openai":
+        return partial(stream_native, protocol=config.protocol, api_key=config.api_key,
+                       base_url=config.base_url, model=config.wire_model, max_tokens=config.max_output_tokens,
+                       scope=config.endpoint_id + "/" + config.wire_model)
     level = config.reasoning_effort
     effort = {"reasoning_effort": level} if level is not None else {}
     return partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
-                   model=config.model, max_tokens=config.max_output_tokens, **effort)
+                   model=config.wire_model, max_tokens=config.max_output_tokens, **effort)
 
 
 def _summary_stream(config, store, plugins, purpose="summary"):
@@ -469,7 +494,9 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
 
     def create_session() -> None:
         nonlocal child_id
-        child_id = store.new_session(task, workspace=config.workspace, initial_model=config.model, delegated_from=parent, preset=session_binding(config))
+        child_id = store.new_session(task, workspace=config.workspace, initial_model=config.model,
+                                     endpoint_id=config.endpoint_id if config.providers else None,
+                                     delegated_from=parent, preset=session_binding(config))
 
     async def run_child() -> AgentState:
         await _disk(create_session)
@@ -532,7 +559,9 @@ async def run_task(
         metadata = {"workspace_files": True} if workspace_files else {}
         if config.plan_mode:
             metadata["plan_mode"] = True
-        if initial_model is not None:
+        if config.providers:
+            metadata.update(initial_model=config.model, endpoint_id=config.endpoint_id)
+        elif initial_model is not None:
             metadata["initial_model"] = initial_model
         image_records = [item.to_record() for item in images] if images else None
         if image_records and not config.image_input_supported:

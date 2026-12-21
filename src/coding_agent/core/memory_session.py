@@ -29,9 +29,9 @@ class MemorySessionStore(SessionStore):
             self._times[session_id] = time_ns()
 
     def new_session(self, task, *, workspace=None, workspace_files=False, images=None, initial_model=None,
-                    delegated_from=None, preset=None, plan_mode=False):
+                    delegated_from=None, preset=None, plan_mode=False, endpoint_id=None):
         session_id = uuid4().hex
-        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset, plan_mode)
+        data = self._initial_content(session_id, task, workspace, workspace_files, images, initial_model, delegated_from, preset, plan_mode, endpoint_id)
         self._publish(session_id, data)
         return session_id
 

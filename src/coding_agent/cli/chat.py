@@ -399,6 +399,8 @@ async def _chat(
     def current_model() -> str:
         return (store.selected_model(session_id) if session_id is not None else None) or config.model
 
+    status.model = current_model()
+
     def image_supported() -> bool:
         return replace(config, model=current_model()).image_input_supported
 
@@ -839,23 +841,30 @@ async def _chat(
                                 terminal=prompt if rich_terminal else None))
                     continue
                 if command == "/model":
-                    if len(args) > 1:
-                        raise ValueError("用法：/model [已配置名称]")
+                    confirmed = len(args) == 2 and args[1] == "--confirm-history"
+                    if len(args) > 1 and not confirmed:
+                        raise ValueError("用法：/model [已配置名称 [--confirm-history]]")
                     if not args:
                         current = current_model()
                         feedback(f"当前模型：{current}")
                         for name in config.model_catalog:
+                            try:
+                                config.require_credentials(name)
+                            except ValueError as exc:
+                                feedback(f"{name} · {exc}")
+                                continue
                             selected = replace(config, model=name)
                             image = "图片已启用" if selected.image_input_supported else "图片未启用"
                             effort = selected.reasoning_effort or "沿用端点默认"
-                            feedback(f"{name} · {image} · 推理级别：{effort}")
+                            suffix = f" · {selected.protocol}" if config.providers else ""
+                            feedback(f"{name} · {image} · 推理级别：{effort}{suffix}")
                     elif session_id:
-                        await switch_model(session_id, args[0], config, store=store)
+                        await switch_model(session_id, args[0], config, store=store, confirm_history=confirmed)
                         status.model = args[0]
                         feedback(f"已选择 {args[0]}。用 /resume 继续未完成轮次。")
                     else:
                         if args[0] not in config.model_catalog:
-                            raise ValueError("模型未配置，请设置 AGENT_FALLBACK_MODELS 或用户设置 models。")
+                            raise ValueError("模型未配置，请用 /model 查看可选名称。")
                         config = replace(config, model=args[0], fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
                         status.model = config.model
                         feedback(f"已选择 {args[0]}。")

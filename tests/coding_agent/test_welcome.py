@@ -147,3 +147,33 @@ def test_new_session_publishes_workspace_and_initial_model_together(tmp_path, st
     assert store.workspace(session_id) == str(tmp_path.resolve())
     assert store.selected_model(session_id) == "alternate"
     assert store.load(session_id).messages[0]["content"] == "首条消息"
+
+
+async def test_workspace_confirmation_after_adding_unconfigured_provider(monkeypatch, tmp_path):
+    from coding_agent.config import StartupEnv
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("AGENT_MODEL", "original")
+    monkeypatch.setenv("AGENT_BASE_URL", "https://legacy.invalid/v1")
+    monkeypatch.setenv("AGENT_API_KEY", "legacy-test")
+    monkeypatch.delenv("LI_DEEPSEEK_KEY", raising=False)
+    env = StartupEnv()
+    initial = Config.from_env(env=env, workspace=str(tmp_path), for_chat=True)
+    settings = tmp_path / ".coding-agent/settings.json"
+    settings.parent.mkdir()
+    settings.write_text('{"providers":{"deepseek":{"protocol":"openai","baseUrl":"https://api.deepseek.com",'
+                        '"apiKeyEnv":"LI_DEEPSEEK_KEY","models":{"deepseek-flash":{}}}}}')
+    (tmp_path / ".env").write_text("LI_DEEPSEEK_KEY=new-test-key\n")
+
+    def configure(path):
+        return Config.from_env(env=env, workspace=path, for_chat=True)
+
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=ResizableOutput()):
+        pipe.send_text("\r")
+        selected, model = await asyncio.wait_for(welcome.choose_start(initial, configure), 3)
+    assert model == "original" and selected.api_key == "legacy-test"
+    with pytest.raises(ValueError, match="LI_DEEPSEEK_KEY"):
+        replace(selected, model="@deepseek/deepseek-flash")
+    restarted = Config.from_env(workspace=str(tmp_path), for_chat=True)
+    assert replace(restarted, model="@deepseek/deepseek-flash").api_key == "new-test-key"

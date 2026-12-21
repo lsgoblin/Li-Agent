@@ -71,7 +71,7 @@ uv run li-agent chat --session SESSION_ID
 
 ## 3. 配置参考
 
-同一设置按 **显式 CLI > 进程环境 > 启动目录 `.env` > 可信项目设置 > 用户设置 > 默认值** 取值，以每个设置实际支持的来源为准。模型连接只读取 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，三项均必填。缺失或空白时会列出配置项并停止启动。`.env` 只向进程补入尚未设置的变量，空白的进程变量也会阻止同名 `.env` 值回退。这也保留了 `NO_PROXY` 等变量的现有用法。
+同一设置按 **显式 CLI > 进程环境 > 启动目录 `.env` > 可信项目设置 > 用户设置 > 默认值** 取值，以每个设置实际支持的来源为准。旧单端点连接需要 `AGENT_API_KEY / AGENT_BASE_URL / AGENT_MODEL`，模型也可由用户设置提供。独立服务商的连接方式见[模型切换](#12-模型切换与运行指标)。缺失或空白时会列出配置项并停止启动。`.env` 只向进程补入尚未设置的变量，空白的进程变量也会阻止同名 `.env` 值回退。这也保留了 `NO_PROXY` 等变量的现有用法。
 
 | 配置项 | 默认值 | 用途 |
 | --- | --- | --- |
@@ -795,7 +795,7 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 
 ## 12. 模型切换与运行指标
 
-输入 `/model` 可查看当前模型及已配置目录，每项显示图片输入状态和推理级别。目录由当前启动模型、已有 `AGENT_FALLBACK_MODELS`／`fallbackModels`，以及用户 `~/.coding-agent/settings.json` 的顶层 `models` 组成。候选共用启动时的端点和凭据。以下用示例模型 ID 展示配置。
+输入 `/model` 可查看当前模型及已配置目录，每项显示图片输入状态和推理级别。单端点目录由当前启动模型、已有 `AGENT_FALLBACK_MODELS`／`fallbackModels`，以及用户 `~/.coding-agent/settings.json` 的顶层 `models` 组成。候选共用启动时的端点和凭据。以下用示例模型 ID 展示配置。
 
 ```json
 {
@@ -811,7 +811,7 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 
 403 后可用 `/model backup-model` 显式切换，再用 `/resume` 继续原轮。切换会保存用户选择，恢复或后续输入会触发请求。中转站整体拒绝访问时，同站模型也可能失败，请求照常计入本轮步数。
 
-模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择。启动配置必须仍包含这个模型，历史请求保留当时使用的模型。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换。模型切换后的恢复遵循[步数配置规则](#3-配置参考)，新追问使用新轮的设置。目录与切换覆盖单端点下本地配置的模型。
+模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择。启动配置必须仍包含这个模型，历史请求保留当时使用的模型。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换。模型切换后的恢复遵循[步数配置规则](#3-配置参考)，新追问使用新轮的设置。
 
 含图片的会话在发送前会按实际请求模型复查图片能力：切到不在生效的图片白名单的模型时，`resume` 和 chat 追问都会明确报错，不请求模型，也不改动已保存会话或消费待提交输入；切回已确认模型后继续沿用原轮与图片。纯查看、取消和无需模型的恢复不受影响。
 
@@ -821,7 +821,42 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 
 旧日志没有新指标，因此底栏显示未知；导入/分叉保留所选日志前缀中的指标，表示继承的历史，不代表又花费一次。新日志记录每次实际请求的模型、结果分类、用量及请求耗时，不保存接口异常正文。中途异常、断流、退出或取消时，本次请求的用量一律记为未知（即使已收到 usage 分片也不计入），不按 0 计；模型窗口以端点证据为准，底栏输入预算仅为应用配置。接口的输入或输出计数缺失或无效时，用量也显示为未知，完整回复仍按正常流程保存。接口报告的合法零值显示为零。
 
-模型请求统一由 `openai_compatible.py` 发出；正文、reasoning、完整工具调用、usage 和停止原因沿用统一事件。请在启动目录的 `.env` 中填写 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，然后重启；若已填写这三项，无需改动它们的值。其他非兼容协议、提供商特殊参数仍需单独适配和验收。
+### 多服务商配置和历史确认
+
+在用户文件 `~/.coding-agent/settings.json` 中合并以下字段。示例 ID 需要换成账号可用的模型，`imageInput` 只在确认支持后启用。项目设置不能添加服务商。原有 OpenAI 兼容配置无需迁移。
+
+```json
+{
+  "model": "@claude/your-claude-model",
+  "providers": {
+    "claude": {
+      "protocol": "anthropic",
+      "baseUrl": "https://api.anthropic.com/v1",
+      "apiKeyEnv": "LI_CLAUDE_KEY",
+      "models": {"your-claude-model": {"imageInput": true}}
+    },
+    "google": {
+      "protocol": "gemini",
+      "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
+      "apiKeyEnv": "LI_GEMINI_KEY",
+      "models": {"your-gemini-model": {}}
+    },
+    "compat": {
+      "protocol": "openai",
+      "baseUrl": "https://gateway.example/v1",
+      "apiKeyEnv": "LI_COMPAT_KEY",
+      "models": {"your-model": {"reasoningEffort": "high"}}
+    }
+  }
+}
+```
+
+每项 `apiKeyEnv` 填环境变量名，在进程环境或启动目录的 `.env` 单独赋值。只保留要用的条目，缺失、空白或重复的凭据会禁用对应服务商，其他可用模型仍可使用。`/model` 会显示原因。若默认模型不可用，请先补齐凭据或修改默认模型再启动。地址需包含版本路径，不含凭据、查询参数或请求方法。使用 HTTPS，本地回环可用 HTTP。客户端不跟随重定向。`credentials` 仍只检查旧连接。
+
+- 仅用新配置时，移除旧 `AGENT_MODEL` 行或改为完整的 `@服务商/模型`，显式空值会覆盖用户默认。保留旧三项并以普通模型名启动时，旧目录与新增的限定名同时可选。相同模型名按服务商区分。独立目录只看各自的 `models`，原生协议不接受 `reasoningEffort`。
+- 在聊天中输入 `/model` 查看目录，输入 `/model @google/your-gemini-model` 选择。已有会话跨端点时先核对提示中的目标和历史范围，愿意传送再输入 `/model @google/your-gemini-model --confirm-history`。不愿传送就保留当前选择，或用 `/new` 新建会话再选。切换操作本身不发请求，下一次追问、恢复或摘要使用新端点。运行中不能切换，不会自动重放工具。
+- 会话保存限定名和服务商、协议、地址的摘要。重开时重新匹配本地配置，缺失或地址变化会阻止发送。启用多服务商后，旧会话首次发送前也需明确绑定。跨端点分支摘要会被阻止。历史用户图片不兼容、工具参数无法转换时保留原选择，历史工具截图在纯文本模型上沿用省略规则。
+- [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) 使用 [SSE 分块](https://platform.claude.com/docs/en/build-with-claude/streaming)，未指定输出上限时请求 8192 token。[Gemini streamGenerateContent](https://ai.google.dev/api/generate-content) 使用 SSE 中完整的 `functionCall` 和对应的 `functionResponse`，同端点同模型续接时回传工具签名。未启用可选的增量参数模式，遇到不完整参数会停止。两者复用原工具权限、审批和事件循环。仅完成模拟测试，未验证真实账号、模型限制和计费。
 
 ### 用量与成本估算
 

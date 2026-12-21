@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "Li-Agent：自研终端编程助手：读文件、改代码、跑命令，直到测试变绿"
 requires-python = ">=3.12"
 dependencies = [
+    "httpx2>=2.16",
     "openai>=1.40",
     "rich>=13.7",
     "prompt_toolkit>=3.0",

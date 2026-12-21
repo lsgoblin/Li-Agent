@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import json
+import re
+from hashlib import sha256
+from urllib.parse import urlsplit
 import os
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -236,6 +239,64 @@ PRICE_BUCKETS = ("input", "output", "cacheRead", "cacheWrite")
 
 
 @dataclass(frozen=True)
+class Provider:
+    protocol: str
+    url: str
+    key: str = field(repr=False)
+    models: dict[str, ModelProfile]
+    unavailable: str = ""
+
+
+def _providers(path, settings):
+    raw = settings.get("providers", {})
+    if not isinstance(raw, dict):
+        raise ValueError("providers 必须是对象。")
+    result = {}
+    legacy_key = os.getenv("AGENT_API_KEY", "").strip()
+    owners = {}
+    for name, item in raw.items():
+        if (not re.fullmatch(r"[A-Za-z0-9_-]+", name) or not isinstance(item, dict)
+                or set(item) != {"protocol", "baseUrl", "apiKeyEnv", "models"}
+                or not all(isinstance(item[k], str) for k in ("protocol", "baseUrl", "apiKeyEnv"))):
+            raise ValueError("服务商必须配置 protocol、baseUrl、apiKeyEnv、models。")
+        protocol, url, ref = item["protocol"], item["baseUrl"].rstrip("/"), item["apiKeyEnv"]
+        if protocol not in ("openai", "anthropic", "gemini"):
+            raise ValueError("服务商协议不支持。")
+        try:
+            parts = urlsplit(url)
+            valid = (parts.hostname and parts.username is None and not parts.query and not parts.fragment
+                     and (parts.scheme == "https" or parts.scheme == "http" and parts.hostname in
+                          {"localhost", "127.0.0.1", "::1"}) and url.isprintable() and not re.search(r"[\\\s?#]", url))
+            _ = parts.port
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("服务商 baseUrl 必须是无认证、查询或片段的 HTTPS 地址，回环可用 HTTP。")
+        if not re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", ref):
+            raise ValueError(f"服务商 {name} 的 apiKeyEnv 必须是环境变量名。")
+        key = os.getenv(ref, "").strip()
+        problem = ""
+        if not key or key.startswith("REPLACE_WITH_"):
+            problem = f"请设置独立凭据 {ref} 后重启 Li-Agent"
+        elif not key.isascii() or not key.isprintable():
+            problem = f"独立凭据 {ref} 格式无效"
+        elif key == legacy_key or key in owners:
+            problem = "请使用独立凭据，当前密钥与其他端点重复"
+            if key in owners:
+                other = owners[key]
+                result[other] = replace(result[other], key="", unavailable=problem)
+        else:
+            owners[key] = name
+        models = _model_profiles(path, item)
+        if not models or any(k in (".", "..") or len(k)+len(name)>254 for k in models):
+            raise ValueError("服务商模型列表为空或名称无效。")
+        if protocol != "openai" and any(m.reasoning_effort for m in models.values()):
+            raise ValueError("原生协议暂不支持 reasoningEffort。")
+        result[name] = Provider(protocol, url, "" if problem else key, models, problem)
+    return result
+
+
+@dataclass(frozen=True)
 class ModelPricing:
     currency: str
     per_tokens: int
@@ -367,6 +428,7 @@ class Config(PermissionOptions):
     preset_plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
     plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
     plugin_grants: dict[str, tuple[str, ...]] = field(default_factory=dict, kw_only=True, repr=False)
+    providers: dict[str, Provider] = field(default_factory=dict, repr=False)
     image_models: tuple[str, ...] = ()
     model_profiles: dict[str, ModelProfile] = field(default_factory=dict, repr=False)
     # from_env 记录项目覆盖前的用户值和宿主覆盖项，供 SDK 切换会话工作区。
@@ -442,6 +504,18 @@ class Config(PermissionOptions):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if self.providers:
+            if self.model not in self.model_catalog:
+                raise ValueError("服务商或模型未配置。")
+            provider = self.providers[self.provider_id]
+            self.require_credentials(self.model)
+            object.__setattr__(self, "base_url", provider.url)
+            object.__setattr__(self, "api_key", provider.key)
+            object.__setattr__(self, "model_profiles", {
+                f"@{name}/{model}" if name else model: profile
+                for name, entry in self.providers.items() for model, profile in entry.models.items()
+            })
+            object.__setattr__(self, "image_models", tuple(k for k,v in self.model_profiles.items() if v.image_input))
         if self.permission_limit not in PERMISSIONS:
             raise ValueError("宿主权限上限无效")
         if type(self.plan_mode) is not bool or type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
@@ -548,8 +622,34 @@ class Config(PermissionOptions):
             result[name] = source if value == current else f"调用方配置 [{name}]"
         return result
 
+    def require_credentials(self, model: str) -> None:
+        if self.providers and model.startswith("@"):
+            name = model[1:].partition("/")[0]
+            if problem := self.providers[name].unavailable:
+                raise ValueError(f"服务商 {name} 不可用，{problem}。")
+
+    @property
+    def provider_id(self):
+        return self.model[1:].split("/", 1)[0] if self.providers and self.model.startswith("@") else ""
+
+    @property
+    def wire_model(self):
+        return self.model.split("/", 1)[1] if self.provider_id else self.model
+
+    @property
+    def protocol(self):
+        return self.providers[self.provider_id].protocol if self.providers else "openai"
+
+    @property
+    def endpoint_id(self):
+        return sha256(repr((self.provider_id, self.protocol, self.base_url)).encode()).hexdigest()
+
     @property
     def model_catalog(self) -> tuple[str, ...]:
+        if self.providers:
+            names = tuple(f"@{name}/{model}" if name else model
+                          for name, entry in self.providers.items() for model in entry.models)
+            return (self.model, *(n for n in names if n != self.model)) if self.model in names else names
         return tuple(dict.fromkeys((self.model, *self.fallback_models, *self.model_profiles)))
 
     @property
@@ -564,9 +664,19 @@ class Config(PermissionOptions):
 
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
-        values = [os.environ.get("AGENT_API_KEY", "")]
+        names = {"AGENT_API_KEY"}
         try:
-            values.extend(value for key, value in _dotenv_entries(".env") if _env_name(key) == "AGENT_API_KEY")
+            providers = read_settings(Path.home() / ".coding-agent/settings.json").get("providers")
+            if isinstance(providers, dict):
+                for item in providers.values():
+                    ref = item.get("apiKeyEnv") if isinstance(item, dict) else None
+                    if isinstance(ref, str) and re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", ref):
+                        names.add(ref)
+        except ValueError:
+            pass
+        values = [os.environ.get(name, "") for name in names]
+        try:
+            values.extend(value for key, value in _dotenv_entries(".env") if _env_name(key) in names)
         except (OSError, ValueError):
             # 文件读取失败时仍过滤已知的进程凭据。
             pass
@@ -638,6 +748,15 @@ class Config(PermissionOptions):
                     raise ValueError(f"{user_path} [model] 必须是非空字符串。")
                 connection["AGENT_MODEL"] = model.strip()
                 sources["model"] = f"{user_path} [model]"
+        providers = _providers(user_path, user_settings)
+        legacy = connection.copy()
+        if providers and connection["AGENT_MODEL"].startswith("@"):
+            provider = providers.get(connection["AGENT_MODEL"][1:].partition("/")[0])
+            if not provider:
+                raise ValueError("默认服务商未配置。")
+            if provider.unavailable:
+                raise ValueError(f"默认服务商不可用，{provider.unavailable}。")
+            connection.update(AGENT_API_KEY=provider.key, AGENT_BASE_URL=provider.url)
         missing = [name for name, value in connection.items() if not value]
         if missing:
             blanks = [env.source(name) for name in missing if name in os.environ]
@@ -742,6 +861,15 @@ class Config(PermissionOptions):
         budget_origins = {name: (values.get(name, getattr(cls, name)), sources.get(name, f"默认值 [{name}]"))
                           for name in BUDGET_FIELDS}
 
+        if providers:
+            if all(legacy.values()) and not legacy["AGENT_MODEL"].startswith("@"):
+                names = dict.fromkeys((legacy["AGENT_MODEL"], *values.get("fallback_models", ()), *profiles))
+                if any(n.startswith("@") for n in names):
+                    raise ValueError("多服务商模式中 @ 前缀保留给服务商。")
+                providers[""] = Provider("openai", legacy["AGENT_BASE_URL"], legacy["AGENT_API_KEY"],
+                    {n: ModelProfile(n in values["image_models"], profiles.get(n, ModelProfile()).reasoning_effort)
+                     for n in names})
+            values["providers"] = providers
         try:
             return cls(
                 api_key=connection["AGENT_API_KEY"], base_url=connection["AGENT_BASE_URL"],

@@ -383,6 +383,7 @@ async def run(
                 assistant["tool_calls"] = [
                     {
                         "id": call.tool_call_id,
+                        **({"gemini": call.raw["gemini"]} if "gemini" in call.raw else {}),
                         "type": "function",
                         "function": {
                             "name": call.tool_name,
