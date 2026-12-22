@@ -10,8 +10,9 @@ from pathlib import Path
 from tempfile import TemporaryFile
 
 from agent_core.tools import Tool, ToolResult
+from coding_agent.config import credential_env_names
 from coding_agent.core.disk import run_disk
-from coding_agent.core.safety import Decision, SafetyPolicy
+from coding_agent.core.safety import Decision, SafetyPolicy, PROTECTED_NAMES, protected
 
 
 MAX_BYTES = 12_000
@@ -26,7 +27,7 @@ def _target(path: str, workspace_root: str, limit: int, full_access: bool) -> Pa
     if not isinstance(path, str) or not path.strip():
         raise ValueError("path 必须是非空字符串。")
     target = (Path(workspace_root).resolve() / path).resolve()
-    if SafetyPolicy(workspace_root, full_access).check_path(target) is not Decision.ALLOW:
+    if SafetyPolicy(workspace_root, full_access).check_path(path, expected=target) is not Decision.ALLOW:
         raise ValueError(f"路径不在可访问的工作区内：{path}")
     target.stat()
     return target
@@ -81,11 +82,18 @@ async def _search(
     path_matches: Callable[[str], bool] | None = None,
 ) -> None:
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    exclusions = list(PROTECTED_NAMES)
+    if cwd.name.casefold() == ".coding-agent":
+        exclusions.extend(p.split("/")[1] for p in PROTECTED_NAMES if p.startswith(".coding-agent/"))
+    # rg 使用绝对路径启动，仅保留平台运行与用户忽略规则需要的目录。
+    protected = await run_disk(credential_env_names)
+    env = {k: os.environ[k] for k in ("SYSTEMROOT", "HOME", "USERPROFILE", "XDG_CONFIG_HOME")
+           if k in os.environ and k not in protected}
     with TemporaryFile() as errors:
         launch = asyncio.create_task(asyncio.create_subprocess_exec(
             str(_rg_path()), "--no-config", "--color=never", "--hidden", "--no-require-git",
-            "--glob", "!.git", "--sort", "path", "--path-separator", "/", "--null",
-            *args, cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=errors,
+            *(arg for pattern in exclusions for arg in ("--iglob", "!**/" + pattern)), "--sort", "path", "--path-separator", "/", "--null",
+            *args, cwd=cwd, env=env, stdout=asyncio.subprocess.PIPE, stderr=errors,
             stdin=asyncio.subprocess.DEVNULL, **options,
         ))
         process = None
@@ -193,7 +201,7 @@ async def find(pattern: str, path: str = ".", limit: int = 1000, *, workspace_ro
 def _list_directory(target: Path, limit: int) -> ToolResult:
     results = _Results(limit)
     with os.scandir(target) as entries:
-        rows = nsmallest(limit + 1, ((e.name, e.is_dir(follow_symlinks=False)) for e in entries))
+        rows = nsmallest(limit + 1, ((e.name, e.is_dir(follow_symlinks=False)) for e in entries if e.name == ".git" or not protected(target / e.name)))
     for name, directory in rows:
         if not results.add(_format(name) + ("/" if directory else "")):
             break

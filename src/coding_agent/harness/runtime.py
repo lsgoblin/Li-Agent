@@ -43,7 +43,10 @@ class AgentRuntime:
             skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegation and not scoped and not delegated)
         builtin_names = set(tools.names())
         extensions = self.borrowed
-        owned = extensions is None or not await run_disk(can_borrow_extensions, extensions, config)
+        if delegated:
+            # A child never borrows or loads project/user code, even on resume.
+            extensions = ExtensionRuntime(root=config._bound_root)
+        owned = not delegated and (extensions is None or not await run_disk(can_borrow_extensions, extensions, config))
         if owned:
             extensions, diagnostics = load_workspace_extensions(
                 tools, config, reserved_commands=COMMAND_NAMES, activate=activate, retain=True)
@@ -59,6 +62,12 @@ class AgentRuntime:
             registry = ToolRegistry()
             records = {}
             dynamic, sources = (), {}
+            if config.isolate_plugins and not scoped and not delegated:
+                from ..plugin_runtime.isolated import isolated_tools
+                sandboxed, warnings = await run_disk(isolated_tools, config)
+                diagnostics = (*diagnostics, *warnings)
+                for tool in sandboxed:
+                    tools.register(tool)
             if ((activate if discover_mcp is None else discover_mcp) and not scoped and not delegated
                     and config.effective_permissions != "read-only" and selected(config, "builtin.mcp")):
                 from ..builtin.mcp.client import discover
@@ -70,6 +79,8 @@ class AgentRuntime:
                 if not permits(config, name) or (config.effective_permissions == "read-only" and name not in builtin_names):
                     continue
                 if name in {"delegate_task", "read_image", *WEB_TOOLS} and name not in builtin_names:
+                    continue
+                if delegated and (name in {"memory", "todo", *WEB_TOOLS} or name not in builtin_names):
                     continue
                 if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue

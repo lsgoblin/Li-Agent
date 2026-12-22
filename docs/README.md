@@ -67,6 +67,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [Linux 安全边界验证](history/log-20261222-linux-security.md) | [安全计划](product/roadmap.md#security-plan) · [专项用例](../tests/coding_agent/test_security_boundaries.py) · [17～28 续验](history/log-20261222-linux-security.md#continuation) · [深度隔离](history/log-20261222-linux-security.md#deep-isolation) |
+| [工具子进程凭据隔离](history/log-20261222-tool-environment.md) | [安全计划](product/roadmap.md#security-plan) · [环境契约](spec/tools.md#tool-environment) |
 | [本地 MCP 接入](history/log-20261221-mcp.md) | [使用说明](product/manual.md#mcp-plugin) · [工具契约](spec/mcp.md) · [离线测试](../tests/coding_agent/test_mcp.py) |
 | [网页插件与浏览器联验](history/log-20261221-web-plugins.md) | [使用说明](product/manual.md#web-plugins) · [工具契约](spec/web.md) · [测试](../tests/coding_agent/web/) |
 | [默认模型视觉验收](reports/20261221-vision/README.md) | 双图、会话追问、看图改 CSS、浏览器截图和聊天附图 |

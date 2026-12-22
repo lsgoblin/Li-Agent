@@ -45,3 +45,11 @@ asyncio.run(main())
 从其他协程调用 `cancel()` 后，等待原 `submit()` 或 `resume()`。取消向调用方传播为 `asyncio.CancelledError`，等运行时清理完成并释放会话锁后才结束等待。调用方取消自己的等待任务也会触发同一收尾。之后可按保存状态决定是否调用 `resume()`。
 
 回调按注册顺序接收各自的 `RunEvent` 副本，没有历史重放。普通异常只退订失败回调，日志记录异常类型。异步回调在事件分发过程中被等待，适合做短小的处理。原始事件可能含项目正文和工具结果，输出与保管由集成调用方负责。见 [运行事件协议](runtime-events.md)。
+
+宿主可用 [STOP 文件](../product/manual.md#permissions) 阻止后续运行时请求。工具调用的准备结果只能消费一次。coding_agent.plugins 的 INFO 日志区分 denied、revoked、dispatch、pending、success、failure 和 unknown，包含工具名，不记录参数。dispatch 表示交给工具处理，不能推断外部副作用已完成。标准输入 RPC 与 TCP 请求帧上限均为 1 MiB，标准输入超长帧会读到换行后报告错误。
+
+Config 的关键字参数 max_model_requests、max_tool_calls、max_active_seconds、max_parallel_calls 和 security_audit 对应[用户设置和计数语义](../product/manual.md#调用限额与安全记录)。内部存储查询 coding_agent.core.security.security_report(store, session_id) 返回同一个委派组的计数与最近事件副本。查询仅供持有存储访问权的宿主调用。active_ns 表示累计活跃纳秒，parallel 表示当前占用的并发槽数。parallel_limit、time_exhausted 表示拒绝新分发，stop_cancelled、time_cancelled 表示发起在途取消。事件不保存工具参数、输出或异常正文，第三方工具只记录类别。当前不能从事件识别具体审批人。
+
+RPC 鉴权帧和普通请求均拒绝重复字段。普通请求只接受命令类型和可选短字符串或整数 id。submit 和 new 另接收 message，旧客户端附带的 permissions 和 approval_policy 被忽略。禁止通过消息指定其他会话、运行标识和审批凭证。未知命令不回显原文。
+
+JSONL、RPC 和终端流式展示按消息和通道过滤已知凭据的跨片前缀。异常终止丢弃不确定尾部，缓存溢出时保守遮盖。TCP 额外过滤本连接令牌。审批动态字段按单行呈现。过滤只作用于展示副本，SDK 原始事件、原始会话和图片仍需独立保护。

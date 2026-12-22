@@ -1,18 +1,89 @@
 """本地会话导出的凭据过滤和静态 HTML 渲染。"""
 
+from base64 import b64encode, urlsafe_b64encode
+from urllib.parse import quote, quote_plus
 import json
 import re
-from html import escape
+from html import escape as html_escape
 from html.parser import HTMLParser
 
 from .skill_message import display_meta, display_text, parse_skill_message
 
 
+def safe_text(text):
+    return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160
+                   and not 0xD800 <= ord(c) <= 0xDFFF
+                   and c not in "\u2028\u2029\u200b\ufeff"
+                   and c not in "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+                   else ascii(c)[1:-1] for c in text)
+
+
+def escape(text):
+    return html_escape(safe_text(text))
+
+
+def known_keys(config):
+    if config is None:
+        return ()
+    keys = (config.api_key, *(entry.key for entry in config.providers.values()))
+    return tuple(dict.fromkeys(k for key in keys for k in (key, key.strip()) if len(k) >= 8))
+
+
+def _variants(secrets):
+    variants = set(filter(None, secrets))
+    for secret in secrets:
+        if len(secret) >= 8:
+            variants.update((quote(secret, safe=""), quote_plus(secret, safe=""),
+                             json.dumps(secret, ensure_ascii=False)[1:-1], json.dumps(secret)[1:-1]))
+            for encoded in (b64encode(secret.encode()).decode(), urlsafe_b64encode(secret.encode()).decode()):
+                variants.update((encoded, encoded.rstrip("="), quote(encoded, safe="")))
+    return sorted(variants, key=len, reverse=True)
+
+
+class OutputFilter:
+    """只在宿主处理原始字节，保留可能跨片的后缀，异常退出时丢弃未决字节。"""
+
+    def __init__(self, keys):
+        patterns = [s.encode() for s in _variants(keys)]
+        self._pattern = re.compile(b"|".join(map(re.escape, patterns))) if patterns else None
+        self._width = max(map(len, patterns), default=1)
+        self._pending = b""
+
+    def feed(self, data, *, final=False):
+        if self._pattern is None:
+            return data
+        raw = self._pending + data
+        limit = len(raw) if final else max(0, len(raw) - self._width + 1)
+        parts = []
+        start = 0
+        for match in self._pattern.finditer(raw):
+            if match.start() >= limit:
+                break
+            parts.extend((raw[start:match.start()], b"[REDACTED]"))
+            start = match.end()
+        parts.append(raw[start:limit])
+        self._pending = raw[max(start, limit):]
+        return b"".join(parts)
+
+
+def mask_known(value, secrets):
+    """工具结构字段按协议原样保留，只处理已知凭据值。"""
+    if isinstance(value, dict):
+        return {key: mask_known(item, secrets) for key, item in value.items()}
+    if isinstance(value, list):
+        return [mask_known(item, secrets) for item in value]
+    if isinstance(value, tuple):
+        return tuple(mask_known(item, secrets) for item in value)
+    if isinstance(value, str):
+        for variant in _variants(secrets):
+            value = value.replace(variant, "[REDACTED]")
+    return value
+
+
 def redact(value, secrets: tuple[str, ...]):
     if isinstance(value, str):
-        for secret in sorted(set(secrets), key=len, reverse=True):
-            if secret:
-                value = value.replace(secret, "[REDACTED]")
+        for variant in _variants(secrets):
+            value = value.replace(variant, "[REDACTED]")
         return re.sub(r"sk-[A-Za-z0-9_-]+", "[REDACTED]", value)
     if isinstance(value, dict):
         return {redact(key, secrets): redact(item, secrets) for key, item in value.items()}

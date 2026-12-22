@@ -20,7 +20,7 @@ def _read(path, workspace_root, full_access):
     source = root / path
     target = source.resolve()
     policy = SafetyPolicy(str(root), full_access)
-    if policy.check_path(target) is not Decision.ALLOW:
+    if policy.check_path(source, expected=target) is not Decision.ALLOW:
         return ToolResult(False, (
             f"图片路径超出授权范围：{path}。当前工作区：{root}。"
             "请使用工作区内的图片和相对路径。如允许生成截图，请将截图和裁剪结果保存到"

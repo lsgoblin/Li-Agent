@@ -639,3 +639,21 @@ def register(registry):
     assert not group.active and not group.commands and not group.packages
     assert any("启用记录已变化" in item.message for item in diagnostics)
     assert log.read_text().splitlines() == ["import 1.0", "activate 1.0", "cleanup 1.0"]
+
+
+def test_expected_digest_and_tree_tamper(environment, tmp_path):
+    from hashlib import sha256
+    home, _, _ = environment
+    root = home / ".coding-agent/packages"
+    wheel = make_wheel(tmp_path, prompts={"original": "safe"})
+    with pytest.raises(PackageError, match="SHA-256"):
+        install(wheel, expected_sha256="0" * 64)
+    assert not root.exists()
+    install(wheel, expected_sha256=sha256(wheel.read_bytes()).hexdigest())
+    [prompts] = resource_dirs(root, "prompts")
+    (prompts / "original.md").write_text("modified")
+    assert not resource_dirs(root, "prompts")
+    with pytest.raises(PackageError, match="变化"):
+        pin("demo-pkg", "1.0.0")
+    with pytest.raises(PackageError, match="变化"):
+        install(wheel)

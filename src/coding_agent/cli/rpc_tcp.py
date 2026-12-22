@@ -14,12 +14,11 @@ from coding_agent.config import Config
 from coding_agent.core.export import redact
 
 from .json_events import _redact_data, encode_line
-from .rpc import RpcServer, _OutputClosed
+from .rpc import MAX_REQUEST, RpcServer, _OutputClosed, _unique_fields
 
 HOST = "127.0.0.1"
 AUTH_TIMEOUT = 5
 MAX_CLIENTS = 32
-MAX_REQUEST = 1024 * 1024
 MAX_BUFFERED_OUTPUT = 4 * 1024 * 1024
 
 
@@ -48,6 +47,8 @@ class _SocketWriter:
         if self.stream.is_closing():
             raise _OutputClosed()
         record = record.copy()
+        if "id" in record:
+            record["id"] = redact(record["id"], self.secrets)
         if "data" in record:
             record["data"] = _redact_data(record["data"], (self.token,))
         if "error" in record:
@@ -76,11 +77,11 @@ async def _serve_client(config: Config, token: str, reader: asyncio.StreamReader
         if not line:
             return
         try:
-            request = json.loads(line.decode("utf-8"))
+            request = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_fields)
         except (ValueError, RecursionError):
             request = None
         supplied = None
-        if isinstance(request, dict) and request.get("type") == "auth":
+        if isinstance(request, dict) and request.get("type") == "auth" and not request.keys() - {"type", "token", "id"}:
             supplied = request.get("token")
         if not isinstance(supplied, str) or not supplied.isascii():
             supplied = ""
@@ -91,8 +92,8 @@ async def _serve_client(config: Config, token: str, reader: asyncio.StreamReader
             response["error"] = "RPC 鉴权失败。"
         writer.write(response)
         if accepted:
-            await RpcServer(config).serve(read_line=read_line, writer=writer,
-                                          stop_event=disconnected)
+            await RpcServer(config, transport_secrets=(token,)).serve(
+                read_line=read_line, writer=writer, stop_event=disconnected)
     except (TimeoutError, _OutputClosed, ValueError, RecursionError):
         pass
     finally:

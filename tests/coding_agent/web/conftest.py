@@ -40,6 +40,11 @@ async def sites():
         if path == "/uncached":
             return web.Response(text="private", headers=[("Cache-Control", "no-store"),
                                                          ("Cache-Control", "max-age=600")])
+        if request.headers.get("Cookie"):
+            hits[request.host, "cookie"] += 1
+        if path == "/get_form":
+            return web.Response(content_type="text/html", text='<form action="/result">'
+                                '<input name="item" value="fixture"><button>Send</button></form>')
         if path == "/form":
             return web.Response(content_type="text/html", text='<form action="/post" method="post">'
                                 '<button>Send</button></form>')

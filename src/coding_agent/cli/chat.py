@@ -36,10 +36,11 @@ from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.builtin.registry import PLUGIN_COMMANDS
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.disk import run_disk
-from coding_agent.core.export import export_text, redact
+from coding_agent.core.export import export_text, known_keys, mask_known, redact
 from coding_agent.harness.preset import apply_preset, check_required
 from coding_agent.harness.workspace import shell_path
 from coding_agent.core.extensions import (
+    sources_current,
     ExtensionCommandContext, WorkspaceExtensions, format_extension_diagnostic, refresh_chat_extension,
 )
 from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
@@ -689,7 +690,7 @@ async def _chat(
         try:
             shell = str(await run_disk(resolve_bash, shell_path(config)))
             result = await execute_bash(
-                command, workspace_root=bound_workspace(), shell_path=shell,
+                command, workspace_root=bound_workspace(), shell_path=shell, _output_keys=known_keys(bound),
                 permissions=bound.effective_permissions, approval_policy=bound.approval_policy,
                 project_only=status.project_only,
                 fallback_encoding=config.bash_fallback_encoding, options=config.bash_options,
@@ -709,7 +710,8 @@ async def _chat(
             feedback("插件策略未允许展示或保存命令结果。", error=True)
             return
         marker = "!!" if kind == "local" else "!"
-        print_chat(f"{marker} {command}", markup=False, highlight=False, emoji=False)
+        command = mask_known(command, known_keys(bound))
+        print_chat(terminal_text(f"{marker} {command}"), markup=False, highlight=False, emoji=False)
         print_chat(terminal_text(result.content), markup=False, highlight=False, emoji=False)
         if kind == "local":
             print_chat("!! 仅本地显示，未加入会话或模型上下文。", markup=False, highlight=False, emoji=False)
@@ -849,6 +851,10 @@ async def _chat(
                     custom = extension_runtime.commands.get(command[1:])
                     if custom is None:
                         raise ValueError("未知命令，输入 /help 查看可用命令。")
+                    if config.execution_stopped() or not await run_disk(
+                            sources_current, extension_runtime):
+                        feedback("宿主已停用或扩展入口已变化，请检查授权并重新加载。", error=True)
+                        continue
                     try:
                         result = custom.handler(ExtensionCommandContext(
                             args=raw_arg, workspace=bound_workspace(), session_id=session_id))

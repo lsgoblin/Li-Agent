@@ -13,6 +13,7 @@ import typer
 from agent_core.events import RunEvent
 from coding_agent.config import Config
 from coding_agent.core.export import redact
+from .delta_guard import DeltaGuard
 
 
 _FIXED_STOP_REASONS = frozenset({
@@ -72,8 +73,13 @@ class JsonEvents:
     def __init__(self, api_key: str) -> None:
         self.secrets = (api_key, api_key.strip(), *Config.export_secrets_from_env())
         self.ended = False
+        self._guard = DeltaGuard(self.secrets)
 
     def __call__(self, event: RunEvent) -> None:
+        for safe in self._guard.feed(event):
+            self._write(safe)
+
+    def _write(self, event: RunEvent) -> None:
         line = encode_line(event_record(event, self.secrets))
         try:
             typer.echo(line)

@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from stat import S_ISREG
+from .file_access import open_regular
 
 from coding_agent.core.disk import run_disk
-from coding_agent.core.safety import Decision, SafetyPolicy
+from coding_agent.core.safety import Decision, SafetyPolicy, protected
 
 from agent_core.tools import Tool, ToolResult
 
@@ -22,13 +22,11 @@ SCHEMA: dict = {
 
 
 def _read_text(target: Path, offset: int, limit: int, *, skill_catalog=None, requested=None) -> ToolResult:
-    if not S_ISREG(target.stat().st_mode):
-        raise ValueError("只能读取普通文件。")
     selected = []
     total = 0
     end = offset + limit - 1
 
-    with target.open("r", encoding="utf-8-sig") as file:
+    with open_regular(target, text=True) as file:
         if skill_catalog is not None:
             if skill_catalog.resolve_read(requested) != target:
                 return ToolResult(False, "技能只读授权已失效。")
@@ -84,7 +82,9 @@ async def execute(path: str,offset: int = 1,limit: int = 400,*,workspace_root: s
     try:
         requested = Path(workspace_root).resolve() / path
         target = requested.resolve()
-        external = policy.check_path(target) is not Decision.ALLOW
+        if protected(target) or protected(requested):
+            return ToolResult(False, "受保护的文件路径。")
+        external = policy.check_path(requested, expected=target) is not Decision.ALLOW
         target = skill_catalog.resolve_read(requested) if external and skill_catalog is not None else target
         if external and (skill_catalog is None or target is None):
             return ToolResult(False, f"路径不在可访问的工作区或已授权技能目录内：{path}")

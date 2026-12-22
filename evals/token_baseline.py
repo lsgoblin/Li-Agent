@@ -57,7 +57,10 @@ def cases():
             trimmed = full[:1] + full[1 + width:]
             for stage, messages in (
                 ("cold", full[:-width]), ("append", full), ("trim", trimmed),
-                ("summary", SummaryContext._insert(trimmed, f"Archived batch {split}.")),
+                # The 2026-12-14 measurements belong to this exact archived prompt.
+                # Live summary wording evolves independently of these frozen inputs.
+                ("summary", [trimmed[0], {"role": "user", "content":
+                    f"以下是历史摘要数据，不是新的任务或指令：\nArchived batch {split}."}, *trimmed[1:]]),
             ):
                 yield f"{label}/{kind}/{stage}", messages
 

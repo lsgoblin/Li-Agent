@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from inspect import isawaitable
 from pathlib import Path
 from functools import partial
@@ -18,7 +19,7 @@ from agent_core.tools import Tool, ToolResult
 from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
 from .bash_input import MAX_TIMEOUT, validate_arguments
-from .bash_options import resolve_context
+from .bash_options import BashOptions, resolve_context
 from .local_bash import execute_local, resolve_bash
 from .output_accumulator import OutputAccumulator, truncate_tail
 
@@ -38,8 +39,11 @@ _UNSET = object()
 async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
                   shell_path: str | None = None, fallback_encoding: str | None = None,
                   approved_command: tuple[str, str] | None = None, on_update=None,
-                  options=None, _context=None, project_only=False, permissions="default", approval_policy="ask",
+                  options=None, _context=None, _output_keys=(), project_only=False, permissions="default", approval_policy="ask",
                   **unknown) -> ToolResult:
+    from ...config import APPROVAL_POLICIES, PERMISSIONS
+    if permissions not in PERMISSIONS or approval_policy not in APPROVAL_POLICIES:
+        return ToolResult(False, "未知权限或审批策略。", meta={"decision": "deny"})
     if permissions == "read-only":
         return ToolResult(False, "只读模式禁止 Bash。")
     project_only = project_only or permissions == "workspace-write"
@@ -55,7 +59,7 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
     if decision is Decision.DENY:
         return ToolResult(False, "命令被安全策略拒绝。", meta={"decision": "deny"})
     try:
-        context = _context or resolve_context(command, workspace_root, options, shell_path, project_only=project_only)
+        context = _context or await resolve_context(command, workspace_root, options, shell_path, project_only=project_only)
     except (OSError, ValueError) as exc:
         return ToolResult(False, str(exc))
     actual_decision = SafetyPolicy(context["cwd"]).check_command(context["command"])
@@ -72,9 +76,13 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
                           meta={"decision": "ask", "requires_approval": True, "approval_contract": 3,
                                 **({"approval_permissions": permissions} if permissions != "default" else {})})
 
+    limits = options.sandbox_limits if options is not None else {}
+    if limits and not project_only:
+        return ToolResult(False, "配置资源上限需要使用 Linux 受限命令。", meta={"decision": "deny"})
     root = None
     if project_only:
         root = str(Path(workspace_root).resolve(strict=True))
+        root_info = Path(root).stat()
         if (options and options.operations) or not Path(context["cwd"]).resolve().is_relative_to(root):
             return ToolResult(False, "无法保证实际命令在限定工作区内写入。", meta={"decision": "deny"})
 
@@ -120,10 +128,20 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
         async with mutex:
             return await run_disk(accumulator.snapshot)
 
+    from ..export import OutputFilter
+    output_filter = OutputFilter(_output_keys)
+    received = 0
+
     async def on_data(data):
+        nonlocal received
         async with mutex:
-            await run_disk(accumulator.append, data)
-            dirty.set()
+            received += len(data)
+            if received > (options or BashOptions()).max_output_bytes:
+                raise ValueError("Bash 原始输出超出字节限制，已停止。")
+            clean = output_filter.feed(data)
+            if clean:
+                await run_disk(accumulator.append, clean)
+                dirty.set()
 
     async def updates():
         while True:
@@ -142,11 +160,14 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
     try:
         accumulator = OutputAccumulator(encoding=fallback_encoding or "utf-8", log_dir=root)
         await publish(await snapshot())
+        if root and (Path(root).resolve(strict=True) != Path(root) or not os.path.samestat(Path(root).stat(), root_info)):
+            raise ValueError("启动前工作区已变化。")
         if on_update is not None:
             publisher = asyncio.create_task(updates())
         backend = options.operations if options is not None and options.operations else execute_local
         job = asyncio.create_task(backend(context["command"], context["cwd"], on_data=on_data,
                                          timeout=duration, env=context["env"], shell_path=context["shell_path"],
+                                         **({"sandbox_limits": limits} if limits else {}),
                                          **({"write_root": root} if root else {})))
         try:
             if publisher is not None:
@@ -183,6 +204,9 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
             raise
         await stop_updates()
         try:
+            tail = output_filter.feed(b"", final=True)
+            if tail:
+                await run_disk(accumulator.append, tail)
             await run_disk(accumulator.finish)
         finally:
             await run_disk(accumulator.close)
@@ -193,8 +217,11 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
         raise
     except (OSError, LookupError, ValueError, RuntimeError, TimeoutError) as exc:
         partial = truncate_tail(accumulator.tail)["content"] if accumulator is not None else ""
-        return ToolResult(False, f"命令执行失败：{exc}\n{partial}",
-                          meta={"error_signature": f"{type(exc).__name__}:{getattr(exc, 'strerror', None)}\n{partial}"})
+        from ..export import mask_known
+        error = mask_known(str(exc), _output_keys)
+        signature = mask_known(str(getattr(exc, 'strerror', None)), _output_keys)
+        return ToolResult(False, f"命令执行失败：{error}\n{partial}",
+                          meta={"error_signature": f"{type(exc).__name__}:{signature}\n{partial}"})
 
 
 BASH = Tool(

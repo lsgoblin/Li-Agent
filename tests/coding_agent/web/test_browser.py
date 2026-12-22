@@ -64,6 +64,9 @@ async def test_local_actions_and_cleanup(host, sites, monkeypatch):
         submit = reference(tree, "Submit")
         old = reference(tree, "Replace")
         await act("fill", ref=name, text="Hello")
+        for key in ("Control+v", "Meta+KeyC", "Shift+Insert"):
+            blocked = await run(action="press", key=key, ref=name)
+            assert not blocked.ok and "剪贴板" in blocked.content
         await act("press", key="End", ref=name)
         await act("press", key="x")
         await act("click", ref=submit)
@@ -294,3 +297,76 @@ async def test_navigation_timeout_releases_routes(host, sites):
         assert (await browser.run("open", url=url + "/article")).text
     finally:
         await browser.close()
+
+
+async def test_unapproved_form_and_multipart_never_reach_site(host, sites, monkeypatch):
+    url, _, hits = sites
+    pages = []
+    start = Browser.start
+
+    async def capture(self, *args):
+        await start(self, *args)
+        pages.append(self)
+
+    monkeypatch.setattr(Browser, "start", capture)
+    for allowed in (False, True):
+        agent = await build(host, "browser", local_origins=[url], allow_post=allowed)
+        async with agent.turn([]) as caps:
+            run = caps.registry.get("browser").execute
+            assert (await run(action="start")).ok
+            assert (await run(action="open", url=url + "/ui")).ok
+            page = pages[-1].page
+            blocked = await page.evaluate("""async () => {
+                const data = new FormData()
+                data.append('example', new Blob(['synthetic']), 'sample.txt')
+                return fetch('/upload', {method: 'POST', body: data}).then(() => false, () => true)
+            }""")
+            assert blocked and not hits[url[7:], "/upload"]
+            assert ("文件上传未授权" if allowed else "POST 未授权") in (await run(action="network")).content
+
+
+async def test_scoped_forms_and_origin_cookies(host, sites, tmp_path):
+    from coding_agent.plugin_runtime.network import Network, WebError
+
+    url, other, hits = sites
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    for approved in (False, True):
+        config = host.for_workspace(fresh) if approved else host
+        agent = await build(config, "browser", local_origins=[url, other], cookie_origin=url,
+                            allow_post=True, form_urls=[url + "/post", url + "/result"] if approved else [])
+        browser = Browser(Network(agent.config, "builtin.browser"))
+        try:
+            await browser.run("open", url=url + "/form")
+            page = browser.page
+            assert await page.evaluate("localStorage.getItem('previous')") is None
+            assert not await browser.context.cookies()
+            await page.evaluate("localStorage.setItem('previous','fixture');document.cookie='samehost=fixture;path=/'")
+            await page.evaluate("fetch('/ok')")
+            assert hits[url[7:], "cookie"]
+            await page.evaluate("""target => fetch(target, {mode:'no-cors', credentials:'include'})""", other + "/ok")
+            assert hits[other[7:], "/ok"] and not hits[other[7:], "cookie"]
+            for endpoint in ("/different", other + "/post"):
+                skipped = await page.evaluate("""target => fetch(target,
+                    {method:'POST', body:new URLSearchParams({field:'data'})}).then(()=>false, ()=>true)""", endpoint)
+                assert skipped
+            assert not hits[url[7:], "/different"] and not hits[other[7:], "/post"]
+            for form, dest in (("/form", "/post"), ("/get_form", "/result")):
+                await browser.run("open", url=url + form)
+                ref = reference((await browser.run("snapshot")).text, "Send")
+                if approved:
+                    await browser.run("click", ref=ref)
+                    await page.wait_for_url("**" + dest + "*", timeout=2000)
+                else:
+                    with pytest.raises(WebError, match="未授权"):
+                        await browser.run("click", ref=ref)
+                    async with asyncio.timeout(2):
+                        assert await page.evaluate("""() => new Promise(resolve => {
+                            document.addEventListener('securitypolicyviolation',
+                                e => resolve(e.effectiveDirective === 'form-action'), {once:true})
+                            document.forms[0].requestSubmit()
+                        })""")
+                assert hits[url[7:], dest] == int(approved)
+        finally:
+            await browser.close()
+        assert not browser.pending and not browser.tabs

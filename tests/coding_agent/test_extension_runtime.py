@@ -365,11 +365,15 @@ def test_chat_reload_swaps_one_instance_and_rolls_back_failures(monkeypatch, tmp
         assert entry.stat().st_size == metadata.st_size
         return "/reload"
 
+    def restore_source():
+        entry.write_text(version("v1"), encoding="utf-8")
+        return "/hello restored"
+
     failed_activation = version("v3").replace('note("activate-v3")',
         'note("activate-v3")\n    raise RuntimeError("private detail")')
     bad_register = version("v3") + '\n    raise ValueError("private detail")\n'
     messages = iter([
-        "/hello before", "/reload", lambda: revise("def register(:\n"), "/hello syntax", "old run",
+        "/hello before", "/reload", lambda: revise("def register(:\n"), "/hello syntax", restore_source, "old run",
         lambda: revise(bad_register), "/hello register", lambda: revise(failed_activation),
         "/hello activate", next_version, "/reload", "/hello after", "new run", "/exit",
     ])
@@ -387,8 +391,12 @@ def test_chat_reload_swaps_one_instance_and_rolls_back_failures(monkeypatch, tmp
     asyncio.run(chat_cli.chat(config))
 
     output = capsys.readouterr().out
-    for message in ("cmd-v1:before", "cmd-v1:syntax", "cmd-v1:register", "cmd-v1:activate", "cmd-v2:after"):
+    for message in ("cmd-v1:before", "cmd-v1:restored", "cmd-v2:after"):
         assert message in output
+    for blocked in ("syntax", "register", "activate"):
+        assert f"cmd-v1:{blocked}" not in output
+        assert f"command:{blocked}" not in log.read_text()
+    assert output.count("扩展入口已变化") == 3
     assert output.count("项目扩展无变化") == 2
     assert output.count("保留上一份可用实例") == 3
     assert "SyntaxError" in output and "private detail" not in output
@@ -540,7 +548,7 @@ def test_chat_cli_reload_metadata_failure_preserves_only_authorized_same_root(mo
     assert result.output.count("未知命令") == 4
     assert "扩展入口缺失" in result.output and "private detail" not in result.output
     assert a_log.read_text(encoding="utf-8").splitlines() == [
-        "activate", "command:retained", "cleanup", "activate", "command:recovered", "cleanup", "activate", "cleanup"]
+        "activate", "cleanup", "activate", "command:recovered", "cleanup", "activate", "cleanup"]
     assert not b_log.exists()
 
 
@@ -583,7 +591,8 @@ async def test_chat_defers_hot_reload_during_a_running_turn(monkeypatch, tmp_pat
 
     output = capsys.readouterr().out
     assert "运行中可输入 /steer" in output
-    assert "cmd:before-reload" in output and "new:after-reload" in output
+    assert "cmd:before-reload" not in output and "new:after-reload" in output
+    assert "扩展入口已变化" in output and "command:before-reload" not in log.read_text()
 
 
 COLLISION_SOURCE = '''

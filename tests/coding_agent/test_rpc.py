@@ -536,6 +536,8 @@ async def test_tcp_rejects_unauthenticated_or_partial_connections(env, monkeypat
     async with rpc_tcp.listen_rpc(config, 0, RPC_TOKEN) as server:
         address = server.sockets[0].getsockname()
         for line in (b'{"type":"status"}\n', b"malformed\n",
+                     b'{"type":"auth","token":"wrong","token":"' + RPC_TOKEN.encode() + b'"}\n',
+                     b'{"type":"auth","session_id":1,"token":"' + RPC_TOKEN.encode() + b'"}\n',
                      b'{"type":"auth","token":"wrong"}\n'):
             reader, writer = await asyncio.open_connection(*address)
             writer.write(line)
@@ -915,3 +917,14 @@ def test_real_process_broken_pipe_midrun_both_closed_exit_two(tmp_path):
         stderr = proc.stderr.read() if proc.stderr else ""
         assert "Traceback" not in stderr, stderr
         assert "Exception ignored" not in stderr, stderr
+
+
+async def test_foreign_fields_duplicate_keys_and_private_errors(env):
+    server, out = make_server(env)
+    for frame in (b'{"type":"status","session_id":"foreign"}', b'{"type":"stop","type":"status"}',
+                  b'{"type":"unknown-private"}', b'{"id":{"nested":"private"},"type":"status"}',
+                  b'{"type":"submit","message":"private","token":"private"}'):
+        await server._handle_line(frame + b"\n")
+    await server._handle_line(b'{"type":"status"}\n')
+    assert [r["success"] for r in records(out)] == [False] * 5 + [True]
+    assert b"private" not in out.getvalue() and server.session_id is None

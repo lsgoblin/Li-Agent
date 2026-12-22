@@ -12,6 +12,7 @@ class MemorySessionStore(SessionStore):
     def __init__(self, root=".agent-sessions"):
         super().__init__(root)
         self._logs = {}
+        self._security = {}
         self._plugin_state = {}
         self._times = {}
         self._locks = {}

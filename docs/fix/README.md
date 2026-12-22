@@ -30,7 +30,7 @@
 | [FIX-015](#fix-015) | 已知限制 | 截断后的彩色终端输出经转义仍超过输入预算 | 2026-12-13 | 已修 |
 | [FIX-016](#fix-016) | 缺陷 | 基础配置自动限制单次输出为 4,000 | 2026-12-15 | 已修 |
 | [FIX-017](#fix-017) | 缺陷 | 交互式 run、resume 和 approval 遇到 Bash 审批直接退出 | 2026-12-15 | 已修 |
-| [FIX-018](#fix-018) | 缺陷 | npm 安装命令简写与全称的审批分类不同 | 2026-12-15 | 未修 |
+| [FIX-018](#fix-018) | 缺陷 | npm 安装命令简写与全称的审批分类不同 | 2026-12-15 | 已修 |
 | [FIX-019](#fix-019) | 性能 | Live 每片重排全部历史 | 2026-12-16 | 已修 |
 | [FIX-020](#fix-020) | 性能 | 恢复后丢失主请求前缀计量 | 2026-12-16 | 已修 |
 | [FIX-021](#fix-021) | 缺陷 | 参数未拼完时断流缺少阶段证据 | 2026-12-16 | 已修 |
@@ -56,6 +56,10 @@
 | [FIX-041](#fix-041) | 缺陷 | 隐藏容器中的嵌套样式使正文提取异常 | 2026-12-21 | 已修 |
 | [FIX-042](#fix-042) | 缺陷 | HEAD 请求按实体长度误报超限 | 2026-12-21 | 已修 |
 | [FIX-043](#fix-043) | 缺陷 | 浏览器导航超时仍有在途请求 | 2026-12-21 | 已修 |
+| [FIX-045](#fix-045) | 缺陷 | Bash 与搜索子进程继承宿主凭据变量 | 2026-12-22 | 已修 |
+| [FIX-046](#fix-046) | 缺陷 | 单端点配置更改地址后可以直接追加旧会话 | 2026-12-22 | 已修 |
+| [FIX-047](#fix-047) | 缺陷 | 扩展入口变化后旧的已绑定调用仍然有效 | 2026-12-22 | 已修 |
+| [FIX-048](#fix-048) | 缺陷 | 运行时摘要提示变化导致冻结输入与原用量不匹配 | 2026-12-22 | 已修 |
 
 ---
 
@@ -304,7 +308,7 @@
 
 ## FIX-018 npm 安装命令简写与全称的审批分类不同
 
-- 2026-12-15 发现，未修。位置为 `src/coding_agent/core/safety.py` 的 ASK_PATTERNS。
+- 2026-12-15 发现。安全分支 Linux 分类复验通过，见[记录](../history/log-20261222-linux-security.md)。位置为 `src/coding_agent/core/safety.py` 的 ASK_PATTERNS。
 - [工厂游戏会话](../reports/20261215-factory/README.md)第 30 步安装测试依赖时未要求批准。离线分类下，同一依赖的 npm i 与 npm install 分别为 ALLOW 和 ASK。
 
 <a id="fix-019"></a>
@@ -329,13 +333,13 @@
 
 ## FIX-022 任务限定项目内写入时 Bash 仍能写到外部
 
-- 2026-12-16 已知限制。本地工厂对照中有工作区外临时脚本及清理记录。[macOS 本地验证](../history/log-20261216-p1.md)覆盖已识别的工作区限定任务。未识别的自然语言、独立子目录范围与其他平台的能力仍有限。
+- 2026-12-16 已知限制。本地工厂对照中有工作区外临时脚本及清理记录。[macOS 本地验证](../history/log-20261216-p1.md)覆盖已识别的工作区限定任务。Linux 另见[隔离复验](../history/log-20261222-linux-security.md)。未识别的自然语言、独立子目录范围与其他平台的能力仍有限。
 
 <a id="fix-023"></a>
 
 ## FIX-023 macOS 下两项终端按键测试与剪贴板空图测试失败
 
-- 2026-12-18 在 996719a 的独立源码副本及开发工作区复现。`test_transcript.py::test_ctrl_o_toggles_tool_block_before_commit` 报应用未运行，`test_ui_settings.py::test_real_prompt_key_dispatch_default_and_after_override` 的状态断言失败，`test_input_shortcuts.py::test_clipboard_image_reports_no_image` 实际进入仅支持 Windows 的分支。证据见[回归记录](../history/log-20261218-agent-harness.md)。未据此判定真实终端按键行为。
+- 2026-12-18 在 996719a 的独立源码副本及开发工作区复现。`test_transcript.py::test_ctrl_o_toggles_tool_block_before_commit` 报应用未运行，`test_ui_settings.py::test_real_prompt_key_dispatch_default_and_after_override` 的状态断言失败，`test_input_shortcuts.py::test_clipboard_image_reports_no_image` 实际进入仅支持 Windows 的分支。证据见[回归记录](../history/log-20261218-agent-harness.md)。未据此判定真实终端按键行为。Linux 初次全量也复现空图平台断言，见[复验记录](../history/log-20261222-linux-security.md)。
 
 <a id="fix-024"></a>
 
@@ -459,3 +463,27 @@
 ## FIX-043 浏览器导航超时仍有在途请求
 
 - 2026-12-21，builtin/web/browser.py。打开慢页面触发 Playwright 导航超时后，仍有未结束的路由任务和活动上下文。见 [test_navigation_timeout_releases_routes](../../tests/coding_agent/web/test_browser.py)。已修。
+
+<a id="fix-045"></a>
+
+## FIX-045 Bash 与搜索子进程继承宿主凭据变量
+
+- 2026-12-22 在 7d8d66a 的隔离副本复现。core/tools/bash_options.py 向 hook 和 Bash 传递含合成凭据的环境，core/tools/discovery.py 启动 rg 未指定独立环境。未使用真实凭据，未观察或推断对外泄露。安全开发分支已修，见[测试与边界](../history/log-20261222-tool-environment.md)。
+
+<a id="fix-046"></a>
+
+## FIX-046 单端点配置更改地址后可以直接追加旧会话
+
+- 2026-12-22，coding_agent/app.py 的会话创建与恢复。旧 test_diagnostics 用例直接变更回环地址后继续发送历史，无独立确认。新建会话场景已修，见[回环 HTTP 及附件计数](../history/log-20261222-linux-security.md#continuation)。旧单端点日志缺少原始端点标识。
+
+<a id="fix-047"></a>
+
+## FIX-047 扩展入口变化后旧的已绑定调用仍然有效
+
+- 2026-12-22，core/extensions.py 与 cli/chat.py。test_chat_defers_hot_reload_during_a_running_turn 原先在入口被替换后仍观察到旧命令输出。已修，见[旧命令、预备回调和恢复用例](../history/log-20261222-linux-security.md#continuation)。未覆盖间接依赖变化。
+
+<a id="fix-048"></a>
+
+## FIX-048 运行时摘要提示变化导致冻结输入与原用量不匹配
+
+- 2026-12-22，evals/token_baseline.py。历史计量样本的 summary 输入受运行时提示变动影响。Linux 复现四项摘要指纹不匹配，见[续验](../history/log-20261222-linux-security.md#deep-isolation)。已修，原始实测数据未变。

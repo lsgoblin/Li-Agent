@@ -89,6 +89,9 @@ async def test_memory_project_and_revocation(host, tmp_path):
         assert (await execute(action="save", text="unit suite uses pytest")).ok
         assert "pytest" in (await execute(action="search", text="UNIT")).content
         assert "pytest" not in (await execute(action="search", text="absent")).content
+    async with agent.turn([], delegated=True) as child:
+        assert "memory" not in child.registry.names()
+        assert "unit suite uses pytest" not in child.prompt[0]
     second = await AgentBuilder.build(config.for_workspace(other))
     async with second.turn([]) as caps:
         assert "unit suite uses pytest" not in caps.prompt[0]

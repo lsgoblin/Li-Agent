@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.application import create_app_session
@@ -79,12 +80,14 @@ def test_run_input_refuses_shell_shortcut_while_running(capsys):
 
 # ------------------------------- 图片附加 ------------------------------- #
 def test_clipboard_image_reports_unsupported_platform(monkeypatch):
-    monkeypatch.setattr(clipboard_image.os, "name", "posix")
+    monkeypatch.setattr(clipboard_image, "os", SimpleNamespace(name="posix"))
     with pytest.raises(ValueError, match="仅支持 Windows"):
         clipboard_image.load_clipboard_image()
 
 
 def test_clipboard_image_reports_no_image(monkeypatch):
+    monkeypatch.setattr(clipboard_image, "os", SimpleNamespace(name="nt"))
+
     class Completed:
         returncode = 3
         stderr = "no-image"

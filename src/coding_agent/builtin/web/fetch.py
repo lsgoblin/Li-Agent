@@ -103,7 +103,7 @@ class Fetch:
                 break
             if not res.headers.get("location"):
                 raise WebError("重定向缺少目标。")
-            url = urljoin(url, res.headers["location"])
+            url = self.net.redirect(url, res.headers["location"])
         else:
             raise WebError("重定向超过 5 次。")
         if not 200 <= res.status < 300:

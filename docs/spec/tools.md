@@ -16,7 +16,7 @@ coding 默认注册 read、edit、write、bash，当前模型已声明图片能�
 
 [模式表与操作示例](../product/manual.md#permissions)。SDK 使用 `Config(…, permissions="workspace-write", approval_policy="ask")`。宿主可另设 `permission_limit`，从低到高为 read-only、workspace-write、default、full-access，取较低值。上限默认 full-access，自身不授予完全访问。Plan 和只读预设继续限制工具。未声明参数不能覆盖宿主绑定。工具只在所属轮次内有效，子任务沿用父配置且不得再次委派。
 
-read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。路径检查不能防御并发替换目录等文件系统竞态。只读工具表不限制受信 Python 插件自身的文件访问。
+read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。工作区绑定同时检查设备号与 inode。常见敏感名称由 core/safety.py 的 PROTECTED_NAMES 定义，含 .git、.env 及其变体、凭据目录、部分私钥后缀与应用授权文件，full-access 也适用。ls 可显示 .git 目录名。Linux 文本读写、文件引用和图片读取通过目录描述符逐级打开父目录，拒绝末级符号链接替换和多硬链接文件。写回先准备同目录临时文件，创建时不覆盖并发新增文件。无法覆盖所有并发重命名、挂载、递归搜索和导出竞态。只读工具表不限制受信 Python 插件自身的文件访问。
 
 ## read
 
@@ -42,7 +42,7 @@ read、read_image、edit、write、grep、find、ls 按真实目标路径检查�
 
 用户消息包含“写入范围：项目内”“仅在项目内写入”等明确限定时，应用按已绑定工作区根执行。后续请求和审批继续从用户历史核对。系统提示提醒临时文件与清理也受限。仅暴露内置工具，关闭委派和扩展工具。拒绝和审批分类保持原优先级。审批时绑定实际命令、目录与含临时目录的环境。
 
-macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件写入，允许工作区和 /dev/null。临时目录变量 TMPDIR、TEMP、TMP 与长输出日志指向工作区。其他平台、不可用的执行器、注入后端或越界 cwd 不执行受限命令。普通文件工具仍做真实路径检查。规则不隔离网络、其他服务、已加载扩展自身代码、宿主外部手动 Shell、应用会话与配置存储。自然语言模式不解析任意路径或更窄的子目录。
+macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件写入，允许工作区和 /dev/null。临时目录变量 TMPDIR、TEMP、TMP 与长输出日志指向工作区。Linux 要求可执行的 /usr/bin/bwrap 或 ~/.local/bin/bwrap 在工作区外。受限 Bash 使用系统 Bash 和独立命名空间，只读挂载 /usr，将工作区映射到可写的 /work，使用私有 /tmp、/dev 和 /proc，不共享宿主网络。只继承 LANG、LC_ALL、TERM、TZ，固定 PATH、HOME 和临时目录变量。长输出日志仍由应用保存在项目内。工作区内的敏感文件、现有硬链接、IPC 端点和嵌套挂载须由宿主排除。其他平台、不可用的执行器、注入后端或越界 cwd 不执行受限命令。普通文件工具仍做真实路径检查。macOS 写入规则不隔离网络、其他服务、已加载扩展自身代码、宿主外部手动 Shell、应用会话与配置存储。自然语言模式不解析任意路径或更窄的子目录。
 
 ## bash 参数
 
@@ -55,8 +55,8 @@ macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件
 - 默认使用异步 stdout/stderr 管道，按回调接收顺序汇入同一增量 UTF-8 累积器，不承诺两个流的操作系统全局写入顺序。
 - 增量 UTF-8 解码，跨块中文/emoji 保持完整，非法字节替换为 `�`，开头的 UTF-8 BOM 按 Pi 规则消耗。原生命令确实输出其他编码时，用 `AGENT_BASH_FALLBACK_ENCODING` 显式指定整个输出流的兼容编码（如 `gbk`），不自动猜码。
 - 工具只返回尾部最多 2000 行或 51200 字节，先达到者生效；优先保留完整行，仅超长末行允许部分截取。
-- 正常短输出不创建日志；超过原始字节、解码字节或行数阈值时创建单个 `li-agent-bash-*.log`，包含完整原始合流字节，非法字节也保留。结果的 `full_output_path` 是该日志的绝对路径；正在执行的截断快照可以读取同一路径，结束时冲刷关闭。
-- 日志创建、写入、flush 或 close 失败会报告失败，不发布虚构路径。日志位于系统临时目录，正常结束、超时或取消后保留；本版无自动轮转、配额或自动清理。
+- 正常短输出不创建日志；超过原始字节、解码字节或行数阈值时创建单个 `li-agent-bash-*.log`，保存经宿主过滤的合流字节。应用绑定的 Bash 在写入内存、推送更新及写日志之前过滤已配置且至少 8 个字符的模型密钥，覆盖原值、常用 URL 编码与 Base64。按原始接收字节计算硬上限，异常中断可丢弃末尾待识别的分片。直接调用无宿主配置的底层后端没有此过滤。短值、其他秘密、任意变形和图片不在保证范围。结果的 `full_output_path` 是该日志的绝对路径；正在执行的截断快照可以读取同一路径，结束时冲刷关闭。
+- 日志创建、写入、flush 或 close 失败会报告失败，不发布虚构路径。日志位于系统临时目录，正常结束、超时或取消后保留；BashOptions.max_output_bytes 限制单次原始输出，默认 64 MiB，超过即终止并报告失败。没有跨调用总配额、轮转或自动清理。
 - 运行时按 dirty 标记最多约每 100ms 发布有界快照；最后一块后静默仍更新，收尾强制最终快照并停止计时。
 - Bash 折叠显示最近 5 个视觉行和此前省略量；展开保留完整参数与实际尾部结果；截断范围/部分末行、完整日志入口和耗时独立显示。
 
@@ -73,7 +73,18 @@ macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件
 
 普通 Shell 使用 argv 的 `-c`；Windows 旧 WSL 入口使用 `-s` 和 stdin，并在 WSL 内以同一 POSIX 后端监督进程，防止父退出导致桥接断开、后代尾部丢失。该分支要求 WSL 内 Python 3.12+、`wslpath` 及可访问的应用安装目录；缺少时明确失败，可改用 Git Bash。WSL 环境变量传递遵循 `WSLENV`。
 
+<a id="tool-environment"></a>
+
+## 工具子进程的环境
+
+- 工具运行前从用户 settings.json 读取 providers 的 apiKeyEnv 名称。设置文件缺失时采用内置列表，读取或解析失败、凭据引用非法时停止创建 Bash 或 rg 进程。离线导出仍尽量遮盖可解析的凭据。
+- Bash 在调用纯 spawn_hook 前和取得最终上下文后，按名称忽略大小写删除 AGENT_API_KEY、AGENT_RPC_TOKEN、LI_AGENT_TAVILY_SEARCH_KEY、LI_AGENT_DEEPSEEK_SEARCH_KEY 和用户声明的凭据变量。普通模式保留其他构建环境。审批摘要使用实际交给后端的环境。
+- grep 和 find 通过绝对路径运行 rg，只传系统中已有且未声明为凭据的 SYSTEMROOT、HOME、USERPROFILE、XDG_CONFIG_HOME。ls 不启动 rg。
+- 该策略只限制这些入口显式传入的变量。未声明的凭据别名、磁盘文件、Shell 启动脚本、进程内受信代码及其他进程入口不在此保证内。
+
 ## 应用注入（BashOptions）
+
+Linux 工作区受限模式可设置 sandbox_max_processes、sandbox_file_bytes 和 sandbox_tmp_bytes。分别通过系统 prlimit 限制实际用户的进程数量和单个文件字节数，并用 Bubblewrap 限制 /tmp 的容量。均为可选正整数，临时目录容量需按系统页对齐，变更会影响审批绑定。指定限制但无法应用时拒绝运行。进程计数可能受同 UID 的其他程序影响。单文件限制不能约束整个工作区的总写入量。
 
 `coding_agent.core.tools` 导出 `BashOptions`、`create_bash_tool`、`create_local_bash_operations`；registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂。这不是新的模型参数或环境配置入口。
 

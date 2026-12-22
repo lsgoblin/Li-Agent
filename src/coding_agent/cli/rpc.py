@@ -27,14 +27,24 @@ from typing import Any
 from agent_core.events import RunEvent
 from coding_agent.app import run_task, submit_turn
 from coding_agent.config import Config
-from coding_agent.core.export import redact
+from coding_agent.core.export import known_keys, redact
+from .delta_guard import DeltaGuard
 
-from .json_events import encode_line, event_record, neutralize_broken_stdout
+from .json_events import _FIXED_STOP_REASONS, encode_line, event_record, neutralize_broken_stdout
 
 # 可识别的命令；其余按未知命令返回错误。
+MAX_REQUEST = 1024 * 1024
 COMMANDS = frozenset(
     {"submit", "new", "stop", "status", "subscribe", "unsubscribe", "shutdown"}
 )
+
+
+def _unique_fields(pairs):
+    value = dict(pairs)
+    if len(value) != len(pairs):
+        raise ValueError("duplicate")
+    return value
+
 
 class _OutputClosed(Exception):
     """stdout 已断开，无法继续写协议记录。"""
@@ -71,12 +81,14 @@ class _Run:
 class RpcServer:
     """单连接 RPC 会话；负责解析命令、驱动运行并输出响应与事件。"""
 
-    def __init__(self, config: Config, *, stdin=None, stdout=None) -> None:
+    def __init__(self, config: Config, *, stdin=None, stdout=None, transport_secrets=()) -> None:
         self.config = config
         self._stdin = stdin
         self._stdout = stdout
         self._writer = None
-        self._secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
+        self._secrets = (config.api_key, config.api_key.strip(), *known_keys(config),
+                         *Config.export_secrets_from_env(), *transport_secrets)
+        self._guard = DeltaGuard(self._secrets)
         self.subscribed = True
         self.session_id: str | None = None
         self.previous_session_id: str | None = None
@@ -103,9 +115,13 @@ class RpcServer:
                  data: dict[str, Any] | None = None, error: str | None = None) -> None:
         record: dict[str, Any] = {"type": "response", "command": command, "success": success}
         if request_id is not None:
-            record["id"] = request_id
+            record["id"] = redact(request_id, self._secrets)
         if data is not None:
-            record["data"] = data
+            safe = data.copy()
+            for field in ("workspace", "model", "stop_reason"):
+                if field in data and not (field == "stop_reason" and data[field] in _FIXED_STOP_REASONS):
+                    safe[field] = redact(data[field], self._secrets)
+            record["data"] = safe
         if error is not None:
             if command not in COMMANDS and command != "parse":
                 record["command"] = redact(command, self._secrets)
@@ -119,9 +135,9 @@ class RpcServer:
     def _emit(self, event: RunEvent) -> None:
         if not self.subscribed or self._output_failed:
             return
-        record = {"type": "event", **event_record(event, self._secrets)}
         try:
-            self._send(record)
+            for safe in self._guard.feed(event):
+                self._send({"type": "event", **event_record(safe, self._secrets)})
         except _OutputClosed:
             # 输出失败不打断运行；唤醒读取循环，由 serve 取消运行并按既有机制保存。
             self._mark_output_failed()
@@ -157,8 +173,22 @@ class RpcServer:
     async def _dispatch(self, request: dict[str, Any]) -> bool:
         request_id = request.get("id")
         command = request.get("type")
+        if request_id is not None and (type(request_id) not in (int, str)
+                                       or len(str(request_id)) > 256):
+            self._respond(None, "parse", success=False, error="请求 id 必须是短字符串或整数。")
+            return False
         if not isinstance(command, str) or not command:
             self._respond(request_id, "parse", success=False, error="缺少字符串字段 type。")
+            return False
+        if command not in COMMANDS:
+            self._respond(request_id, "[REDACTED]", success=False, error="未知命令 [REDACTED]。")
+            return False
+        fields = {"id", "type"}
+        if command in {"new", "submit"}:
+            # Compatibility only. A message cannot change either host setting.
+            fields.update(("message", "permissions", "approval_policy"))
+        if set(request) - fields:
+            self._respond(request_id, command, success=False, error="请求包含未授权字段。")
             return False
         if command == "submit":
             await self._submit(request_id, request)
@@ -172,13 +202,12 @@ class RpcServer:
             self.subscribed = True
             self._respond(request_id, "subscribe", success=True, data=self._status_data())
         elif command == "unsubscribe":
+            self._guard.reset()
             self.subscribed = False
             self._respond(request_id, "unsubscribe", success=True, data={"subscribed": False})
         elif command == "shutdown":
             await self._shutdown(request_id, command="shutdown", respond=True)
             return True
-        else:
-            self._respond(request_id, command, success=False, error=f"未知命令：{command}。")
         return False
 
     async def _submit(self, request_id, request: dict[str, Any], *,
@@ -225,7 +254,8 @@ class RpcServer:
             return
         if failure and not started["ok"]:
             exc = failure["exc"]
-            text = str(exc).strip() or type(exc).__name__
+            text = (str(exc).strip() if isinstance(exc, (ValueError, RuntimeError)) else "运行预检失败。")
+            text = text or "运行预检失败。"
             self._respond(request_id, command, success=False, error=text)
             return
         if fresh:
@@ -305,6 +335,9 @@ class RpcServer:
             pass
 
     async def _handle_line(self, raw: bytes) -> bool:
+        if len(raw) > MAX_REQUEST:
+            self._respond(None, "parse", success=False, error="请求超过 1 MiB。")
+            return False
         try:
             line = raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -317,9 +350,16 @@ class RpcServer:
         if not line.strip():
             return False
         try:
-            request = json.loads(line)
+            request = json.loads(line, object_pairs_hook=_unique_fields)
+            if isinstance(request, dict):
+                for field in ("type", "message", "id"):
+                    if isinstance(request.get(field), str):
+                        request[field].encode("utf-8")
         except json.JSONDecodeError as exc:
             self._respond(None, "parse", success=False, error=f"JSON 解析失败：{exc.msg}。")
+            return False
+        except (ValueError, RecursionError):
+            self._respond(None, "parse", success=False, error="JSON 数值或嵌套深度无效。")
             return False
         if not isinstance(request, dict):
             self._respond(None, "parse", success=False, error="请求必须是 JSON 对象。")
@@ -355,7 +395,14 @@ class RpcServer:
             return b""
 
     async def _read_stdin(self) -> bytes:
-        return await asyncio.to_thread(self._stdin.readline)
+        def read_frame():
+            data = self._stdin.readline(MAX_REQUEST + 1)
+            if len(data) > MAX_REQUEST:
+                chunk = data
+                while chunk and not chunk.endswith(b"\n"):
+                    chunk = self._stdin.readline(MAX_REQUEST + 1)
+            return data
+        return await asyncio.to_thread(read_frame)
 
     async def serve(self, *, read_line=None, writer=None, stop_event: asyncio.Event | None = None) -> int:
         """读取一条连接直到 EOF、shutdown 或写失败；默认使用 stdio。"""

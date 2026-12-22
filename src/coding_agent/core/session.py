@@ -73,7 +73,7 @@ class SessionStore:
         ):
             raise ValueError("无效的 session_id。")
         path = self.root / f"{session_id}.jsonl"
-        if not path.resolve().is_relative_to(self.root):
+        if path.is_symlink() or not path.resolve().is_relative_to(self.root):
             raise ValueError("会话路径超出存储目录。")
         return path
 
@@ -132,6 +132,10 @@ class SessionStore:
         if any("approval_required" in m and (m["role"] != "tool" or m["approval_required"] is not True)
                for m in state.messages):
             raise ValueError("审批标记只能位于工具结果中且必须为 true。")
+        if any("approval_created_ns" in m and (not m.get("approval_required")
+                or type(m["approval_created_ns"]) is not int or m["approval_created_ns"] <= 0)
+               for m in state.messages):
+            raise ValueError("无效的审批时间标记。")
         if any("approval_permissions" in m and (m.get("approval_required") is not True
                 or m["approval_permissions"] not in ("default", "workspace-write", "full-access"))
                for m in state.messages):
@@ -338,6 +342,11 @@ class SessionStore:
             or not header["task"].strip()
         ):
             raise ValueError("会话头记录无效或版本不受支持。")
+        if "initial_endpoint" in header:
+            endpoint = header["initial_endpoint"]
+            if not isinstance(endpoint, str) or not re.fullmatch("[0-9a-f]{64}", endpoint):
+                raise ValueError("初始服务商端点记录无效。")
+            header["endpoint_id"] = endpoint
         if "workspace" in header and (
             not isinstance(header["workspace"], str) or not Path(header["workspace"]).is_absolute()
         ):
@@ -418,6 +427,8 @@ class SessionStore:
                 endpoint = record.get("endpoint_id")
                 if endpoint is not None and (not isinstance(endpoint, str) or not re.fullmatch("[0-9a-f]{64}", endpoint)):
                     raise ValueError("服务商端点记录无效。")
+                if header.get("endpoint_id") and endpoint is None:
+                    raise ValueError("不能移除会话的端点绑定。")
                 header["endpoint_id"] = endpoint
                 model = record["model_selection"]
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
@@ -523,6 +534,7 @@ class SessionStore:
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
         initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False, endpoint_id=None,
+        delegation_scope=None,
     ) -> str:
         session_id = uuid4().hex
         if not isinstance(task, str) or not task.strip():
@@ -544,6 +556,10 @@ class SessionStore:
         if delegated_from is not None:
             SessionStore._validate_delegated_from(session_id, delegated_from)
             header["delegated_from"] = delegated_from
+            if delegation_scope is not None:
+                header["delegation_scope"] = delegation_scope
+        if endpoint_id is not None and initial_model is None:
+            header["initial_endpoint"] = endpoint_id
         records = [header]
         if initial_model is not None:
             if not isinstance(initial_model, str) or not initial_model or any(c.isspace() for c in initial_model):
@@ -558,7 +574,8 @@ class SessionStore:
 
     def _create(self, session_id, data):
         self.root.mkdir(parents=True, exist_ok=True)
-        with self._path(session_id).open("xb") as file:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(self._path(session_id), flags, 0o600), "wb") as file:
             file.write(data)
             file.flush()
             os.fsync(file.fileno())
@@ -1212,7 +1229,11 @@ class SessionStore:
         return state, header.get("request_info"), header.get("request_info_usage")
 
     def select_model(self, session_id: str, model: str, endpoint_id=None) -> None:
-        state, end, _, pending = self._read(session_id)
+        state, end, header, pending = self._read(session_id)
+        if endpoint_id is None:
+            endpoint_id = header.get("endpoint_id")
+        if endpoint_id is not None and (not isinstance(endpoint_id, str) or not re.fullmatch("[0-9a-f]{64}", endpoint_id)):
+            raise ValueError("模型端点摘要无效。")
         if pending is not None or state.stop_reason in PROTECTED_STOPS:
             raise ValueError("当前状态禁止切换模型；先处理审批或未决工具。")
         if not isinstance(model, str) or not model or any(c.isspace() for c in model):
@@ -1233,6 +1254,14 @@ class SessionStore:
             raise ValueError("审批标识已变化或决定无效，请重新查看请求。")
         if token != request["token"]:
             raise StaleApprovalError("审批标识已变化，请重新查看请求。")
+        if choice == "approve":
+            state = self.load(session_id)
+            marker = next(m for m in reversed(state.messages) if m.get("approval_required"))
+            created = marker.get("approval_created_ns")
+            # Legacy requests predate the persisted creation timestamp.
+            age = time.time_ns() - (created if created is not None else self._modified_ns(session_id))
+            if not 0 <= age <= 900 * 10**9:
+                raise StaleApprovalError("审批已过期或日志时间异常，请拒绝并重新请求。")
         _, end, _, _ = self._read(session_id)
         self._append_record(session_id, end, {"approval_choice": {"token": token, "shell": shell, "choice": choice,
                                                                  "binding_session": session_id, "workspace": request["workspace"],

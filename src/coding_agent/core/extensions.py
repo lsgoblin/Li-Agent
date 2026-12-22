@@ -90,14 +90,19 @@ def _diagnostic(kind: str, path: Path, message: str) -> ExtensionDiagnostic:
 
 
 def _trust(root: Path, config: Config) -> tuple[bool, ExtensionDiagnostic | None]:
-    path = Path.home() / ".coding-agent/settings.json"
+    path = Path.home().resolve() / ".coding-agent/settings.json"
     try:
+        if path.resolve() != path:
+            return False, _diagnostic("warning", path, "用户信任设置路径已重定向，按未授权处理")
         if project_root(root.resolve()) != root:
             return False, _diagnostic("warning", root, "项目根已变化，已拒绝加载")
+        settings = read_settings(path)
+        if config.isolate_plugins or "isolatedPlugins" in settings:
+            return False, None
         override = config.trust_project_extensions
         if override is True and root != config._bound_root:
             override = None
-        return project_extension_trust(root, read_settings(path), override), None
+        return project_extension_trust(root, settings, override), None
     except (OSError, RuntimeError, ValueError):
         return False, _diagnostic("warning", path, "用户信任设置无法读取，按未授权处理")
 
@@ -528,7 +533,7 @@ def _refresh_project_extension(
         if previous.active:
             trusted, problem = _trust(root, config)
             if trusted:
-                retained = previous._warning("扩展重载失败，保留上一份可用实例")
+                retained = previous._warning("扩展重载失败，保留上一份可用实例，入口未恢复前禁止调用")
                 return previous, (*diagnostics, *problems, retained)
             if problem is not None:
                 problems = (*problems, problem)
@@ -558,7 +563,7 @@ def _refresh_project_extension(
             if candidate.active:
                 return candidate, (*diagnostics, *previous.cleanup(), _describe_extension(candidate, candidate.tools.names()))
     if previous.active:
-        problems = (*problems, _diagnostic("info", entry, "扩展重载失败，保留上一份可用实例"))
+        problems = (*problems, _diagnostic("info", entry, "扩展重载失败，保留上一份可用实例，入口未恢复前禁止调用"))
     return previous, (*diagnostics, *problems)
 
 
@@ -598,8 +603,28 @@ class WorkspaceExtensions:
         return messages
 
 
+def sources_current(extensions) -> bool:
+    """保留重载失败的诊断和清理能力，但不允许继续分发旧代码。"""
+    for item in extensions._runtimes():
+        if item.fingerprint is None:
+            continue
+        path = item.path
+        try:
+            if not path or path.resolve(strict=True) != path or not path.is_file():
+                return False
+            with path.open("rb") as stream:
+                source = stream.read(MAX_EXTENSION_BYTES + 1)
+            if len(source) > MAX_EXTENSION_BYTES or hashlib.sha256(source).digest() != item.fingerprint:
+                return False
+        except (OSError, RuntimeError):
+            return False
+    return True
+
+
 def can_borrow_extensions(extensions: WorkspaceExtensions | ExtensionRuntime, config: Config) -> bool:
     # 预览只完成注册。整组或单实例均须由执行轮次按当前授权重新加载并激活。
+    if config.isolate_plugins and any(r.active or r.module_name for r in extensions._runtimes()):
+        return False
     if any(r.module_name is not None and not r.active for r in extensions._runtimes()):
         return False
     return extensions_authorized(extensions, config)
