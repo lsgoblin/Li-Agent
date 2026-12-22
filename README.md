@@ -4,7 +4,7 @@ Li-Agent 是一个用 Python 实现的终端编程助手：你描述任务，它
 
 `Python 3.12+` · `终端 CLI` · `MIT`
 
-<!-- 建议补充终端录屏 GIF，放在这里 -->
+[下载 v0.1.0-beta.1 预发布版](https://github.com/lsgoblin/Li-Agent/releases/tag/v0.1.0-beta.1) · [更新日志](CHANGELOG.md)
 
 ## 快速演示
 
@@ -35,9 +35,20 @@ $ uv run li-agent run "修复 tests 里的失败用例" --workspace D:/work/demo
 
 前置：Python 3.12+、[uv](https://docs.astral.sh/uv/)、支持工具调用的模型接口；Windows 需要 Bash（建议 Git for Windows）。
 
+### 安装预发布版
+
 ```bash
-git clone <repo-url>
-cd coding-agent
+uv tool install --python 3.12 https://github.com/lsgoblin/Li-Agent/releases/download/v0.1.0-beta.1/li_agent-0.1.0b1-py3-none-any.whl
+li-agent --version
+```
+
+如果找不到命令，运行 `uv tool ensurepath` 并重新打开终端。版本号应显示 `0.1.0b1`。进入可信项目目录后运行 `li-agent init`，按下文配置凭据。通过这种方式安装后，后续示例中的 `uv run li-agent` 可直接写成 `li-agent`。
+
+### 从源码运行
+
+```bash
+git clone --branch v0.1.0-beta.1 https://github.com/lsgoblin/Li-Agent.git
+cd Li-Agent
 uv sync --extra dev
 uv run li-agent --version
 uv run li-agent init

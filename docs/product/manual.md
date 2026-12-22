@@ -14,6 +14,8 @@ coding-agent 是 Python 实现的终端编程助手。你用自然语言描述�
 
 ## 2. 安装和首次启动
 
+使用预发布版可按 [README 安装 wheel](../../README.md#安装预发布版)。通过 `uv tool install` 安装后，直接用 `li-agent` 替换下文的 `uv run li-agent`。可选依赖的 `uv sync` 命令适用于源码环境。
+
 ### 2.1 准备环境
 
 准备 Python 3.12 或更高版本、uv，以及支持工具调用的模型接口凭据。Windows 使用 Bash 执行命令，建议安装 Git for Windows 并使用其中的 Git Bash。
