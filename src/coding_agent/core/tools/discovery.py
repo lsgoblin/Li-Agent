@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import stat
 import subprocess
 from collections.abc import Callable
 from fnmatch import fnmatchcase
@@ -77,14 +78,24 @@ def _rg_path() -> Path:
     raise FileNotFoundError("找不到 ripgrep（rg）。请将 rg 加入 PATH。")
 
 
+def _visible_match(path: Path) -> bool:
+    """rg 的忽略规则不识别文件身份，返回匹配行前复查。"""
+    try:
+        info = path.lstat()
+        return (stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                and not protected(path) and path.resolve(strict=True) == path)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 async def _search(
     args: list[str], cwd: Path, results: _Results, *,
     path_matches: Callable[[str], bool] | None = None,
 ) -> None:
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-    exclusions = list(PROTECTED_NAMES)
+    exclusions = [*PROTECTED_NAMES, ".coding-agent/stop-*"]
     if cwd.name.casefold() == ".coding-agent":
-        exclusions.extend(p.split("/")[1] for p in PROTECTED_NAMES if p.startswith(".coding-agent/"))
+        exclusions += [p.split("/")[1] for p in exclusions if p.startswith(".coding-agent/")]
     # rg 使用绝对路径启动，仅保留平台运行与用户忽略规则需要的目录。
     protected = await run_disk(credential_env_names)
     env = {k: os.environ[k] for k in ("SYSTEMROOT", "HOME", "USERPROFILE", "XDG_CONFIG_HOME")
@@ -112,6 +123,8 @@ async def _search(
                     path = raw_path[:-1].decode("utf-8", errors="replace").removeprefix("./")
                     if path_matches is None:
                         line = (await reader.readline()).decode("utf-8", errors="replace").rstrip("\r\n")
+                        if not await run_disk(_visible_match, cwd / os.fsdecode(raw_path[:-1])):
+                            continue
                         row = f"{_format(path)}:{_format(line)}"
                     else:
                         if not path_matches(path):
@@ -165,6 +178,8 @@ async def grep(
         target = _target(path, workspace_root, limit, full_access)
         if not target.is_dir() and not target.is_file():
             raise ValueError("grep 只接受普通文件或目录。")
+        if not target.is_dir() and not await run_disk(_visible_match, target):
+            raise ValueError("grep 只读取路径稳定、无硬链接的普通文件。")
         cwd, entry = (target, ".") if target.is_dir() else (target.parent, "./" + target.name)
         args = ["--with-filename", "--line-number", "--no-heading", "--max-columns", "400", "--max-columns-preview"]
         if literal:
