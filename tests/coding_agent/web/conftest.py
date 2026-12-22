@@ -56,6 +56,9 @@ async def sites():
             raise web.HTTPFound(origins[1] + "/forbidden")
         if path == "/loop":
             raise web.HTTPFound("/loop")
+        if path == "/disconnect" and hits[request.host, path] == 1:
+            request.transport.abort()
+            return web.Response()
         if path == "/retry" and hits[request.host, path] == 1:
             return web.Response(status=503)
         if path == "/slow":

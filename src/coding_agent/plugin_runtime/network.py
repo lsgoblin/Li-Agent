@@ -262,7 +262,19 @@ class Network:
                     raise WebError("网址解析不一致。")
                 self.check()
                 connector = aiohttp.TCPConnector(resolver=resolver, use_dns_cache=False, force_close=True)
-                async with aiohttp.ClientSession(connector=connector, trust_env=False, auto_decompress=False,
+                sent = False
+
+                async def send_once(request, handler):
+                    # aiohttp may retry a disconnected GET internally. Only the caller
+                    # may retry, via a fresh policy check and budget reservation.
+                    nonlocal sent
+                    if sent:
+                        raise ConnectionError("网络连接失败。")
+                    sent = True
+                    return await handler(request)
+
+                async with aiohttp.ClientSession(connector=connector, middlewares=(send_once,),
+                                                  trust_env=False, auto_decompress=False,
                                                   cookie_jar=aiohttp.DummyCookieJar()) as session:
                     async with session.request(method, target, allow_redirects=False, data=data, json=json,
                                                headers={**(headers or {}), "Accept-Encoding": "identity"}) as resp:

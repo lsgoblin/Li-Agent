@@ -88,6 +88,24 @@ async def test_fetch_end_to_end(host, sites):
     assert not (await run(url=url)).ok
 
 
+@pytest.mark.parametrize("retries,limit,success,attempts", [
+    (0, 2, False, 1),
+    (1, 1, False, 1),
+    (1, 2, True, 2),
+])
+async def test_disconnect_respects_retry_and_request_limits(host, sites, retries, limit, success, attempts):
+    url, _, hits = sites
+    agent = await build(host, "web_fetch", local_origins=[url], retries=retries, max_requests=limit)
+    async with agent.turn([]) as caps:
+        run = caps.registry.get("web_fetch").execute
+        result = await run(url=url + "/disconnect")
+        assert hits[url[7:], "/disconnect"] == attempts
+        assert result.ok is success
+        if attempts == limit:
+            assert "预算" in (await run(url=url + "/other")).content
+            assert not hits[url[7:], "/other"]
+
+
 async def test_http_limits_and_retry(host, sites):
     url, _, hits = sites
     agent = await build(host, "web_fetch", local_origins=[url], timeout=1, max_calls=5, max_bytes=1024)
