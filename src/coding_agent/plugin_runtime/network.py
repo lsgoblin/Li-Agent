@@ -2,12 +2,13 @@
 
 import asyncio
 import ipaddress
+import os
 import re
 import socket
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urljoin, urlsplit
 
 from ..config import read_settings
 from .context import same_config
@@ -28,7 +29,9 @@ def web_settings(config, plugin):
     config.check_workspace_binding()
     if plugin in config.plugin_config:
         return deepcopy(config.plugin_config[plugin])
-    path = Path.home() / ".coding-agent/settings.json"
+    path = Path.home().resolve() / ".coding-agent/settings.json"
+    if path.resolve() != path:
+        raise WebError("Web 用户设置路径已重定向。")
     projects = read_settings(path).get("webProjects", {})
     if isinstance(projects, dict):
         project = projects.get(str(config._bound_root))
@@ -40,7 +43,7 @@ def web_settings(config, plugin):
 def enabled(config, plugin):
     try:
         return web_settings(config, plugin).get("enabled") is True
-    except (ValueError, OSError):
+    except (ValueError, OSError, RuntimeError, WebError):
         return False
 
 
@@ -66,6 +69,13 @@ def url_parts(url):
 
 def origin(parts):
     return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+
+
+def configured_origin(url):
+    parts = url_parts(url)
+    if parts.path not in ("", "/") or parts.query or parts.fragment:
+        raise WebError("授权来源仅可包含协议、主机和端口。")
+    return origin(parts)
 
 
 def local_origin(url):
@@ -134,6 +144,48 @@ class Network:
         self.requests = 0
         self.bytes = 0
 
+    def check_payload(self, value):
+        """Reject known host credentials before DNS or transmitting tool-controlled data."""
+        from ..core.export import known_keys, _variants
+
+        names = ("AGENT_API_KEY", "AGENT_RPC_TOKEN", "LI_AGENT_TAVILY_SEARCH_KEY", "LI_AGENT_DEEPSEEK_SEARCH_KEY")
+        keys = [*known_keys(self.config), *(os.environ.get(name, "").strip() for name in names)]
+        variants = _variants([k for k in keys if len(k) >= 8])
+        if not variants:
+            return
+
+        def inspect(item):
+            if isinstance(item, dict):
+                for k, v in item.items():
+                    inspect(k)
+                    inspect(v)
+            elif isinstance(item, (bytes, str)):
+                text = item.decode("utf-8", "replace") if isinstance(item, bytes) else item
+                for _ in range(3):
+                    if any(marker in text for marker in variants):
+                        raise WebError("请求含受保护凭据，未发送。")
+                    if "%" not in text and "+" not in text:
+                        break
+                    text = unquote_plus(text)
+        inspect(value)
+
+    def redirect(self, source, location):
+        """A grant to read two origins does not grant either control of the other."""
+        _, _, local = self.target(source)
+        try:
+            target = urljoin(source, location)
+        except ValueError:
+            raise WebError("重定向目标格式无效。") from None
+        _, _, destination_local = self.target(target)
+        before, after = origin(url_parts(source)), origin(url_parts(target))
+        if before != after:
+            if (before[0] == "https" and after[0] != "https") or (not local and destination_local):
+                raise WebError("禁止 HTTPS 降级或公网转到本地开发站。")
+            allowed = self.options.get("redirect_origins", ())
+            if not isinstance(allowed, (list, tuple)) or after not in {configured_origin(x) for x in allowed}:
+                raise WebError("跨源重定向未授权。")
+        return target
+
     def limit(self, name, default, maximum, minimum=1):
         return number(self.options.get(name, default), minimum, maximum, name)
 
@@ -143,13 +195,14 @@ class Network:
             if (self.options.get("enabled") is True and permits(self.config, self.plugin.removeprefix("builtin."))
                     and same_config(self.options, web_settings(self.config, self.plugin))):
                 return
-        except (ValueError, OSError):
+        except (ValueError, OSError, RuntimeError, WebError):
             pass
         raise WebError("联网授权已失效，请检查宿主配置。")
 
     def target(self, url):
         self.check()
         parts = url_parts(url)
+        self.check_payload(url)
         domains = self.options.get("domains", [])
         local = self.options.get("local_origins", [])
         if not all(isinstance(values, (list, tuple)) and all(isinstance(x, str) for x in values)
@@ -188,6 +241,12 @@ class Network:
         from yarl import URL
 
         self.target(url)
+        # Only the search provider adapter supplies a dedicated authorization header.
+        for key, value in (headers or {}).items():
+            if key.lower() == "authorization" and self.plugin == "builtin.web_search":
+                continue
+            self.check_payload(value)
+        self.check_payload(data if json is None else json)
         if self.requests >= self.limit("max_requests", 60, 500):
             raise WebError("本轮网络请求预算已用尽。")
         self.requests += 1
@@ -203,7 +262,19 @@ class Network:
                     raise WebError("网址解析不一致。")
                 self.check()
                 connector = aiohttp.TCPConnector(resolver=resolver, use_dns_cache=False, force_close=True)
-                async with aiohttp.ClientSession(connector=connector, trust_env=False, auto_decompress=False,
+                sent = False
+
+                async def send_once(request, handler):
+                    # aiohttp may retry a disconnected GET internally. Only the caller
+                    # may retry, via a fresh policy check and budget reservation.
+                    nonlocal sent
+                    if sent:
+                        raise ConnectionError("网络连接失败。")
+                    sent = True
+                    return await handler(request)
+
+                async with aiohttp.ClientSession(connector=connector, middlewares=(send_once,),
+                                                  trust_env=False, auto_decompress=False,
                                                   cookie_jar=aiohttp.DummyCookieJar()) as session:
                     async with session.request(method, target, allow_redirects=False, data=data, json=json,
                                                headers={**(headers or {}), "Accept-Encoding": "identity"}) as resp:
@@ -219,7 +290,12 @@ class Network:
                             if len(body) + len(chunk) > cap or self.bytes > total:
                                 raise WebError("响应超过字节预算。")
                             body.extend(chunk)
+                        self.check()
+                        if len(resp.headers.getall("Location", [])) > 1:
+                            raise WebError("重定向目标不明确。")
                         fields = {k.lower(): v for k, v in resp.headers.items()}
+                        if "content-security-policy" in fields:
+                            fields["content-security-policy"] = ", ".join(resp.headers.getall("Content-Security-Policy"))
                         if "cache-control" in fields:
                             fields["cache-control"] = ", ".join(resp.headers.getall("Cache-Control"))
                         return Response(resp.status, fields, bytes(body))

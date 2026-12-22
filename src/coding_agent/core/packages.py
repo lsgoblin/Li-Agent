@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from io import BytesIO
 import json
 import os
 import re
@@ -53,6 +54,7 @@ class PackageVersion:
     resources: tuple[str, ...]
     present: bool
     executable: bool = False
+    signer_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +126,9 @@ def _validate_index(value: object, path: Path) -> dict:
             for key in ("source", "sha256", "installed_at"):
                 if not isinstance(meta.get(key), str) or not meta[key]:
                     raise PackageError(f"包索引缺少 {key}：{name} {version}（{path}）")
+            for field in ("sha256", "tree_sha256", "signer_sha256"):
+                if field in meta and (not isinstance(meta[field], str) or not re.fullmatch("[0-9a-f]{64}", meta[field])):
+                    raise PackageError("包索引摘要格式无效。")
             resources = meta.get("resources")
             if (not isinstance(resources, list)
                     or any(not isinstance(item, str) or item not in RESOURCE_KINDS for item in resources)):
@@ -131,9 +136,13 @@ def _validate_index(value: object, path: Path) -> dict:
             if "extension_sha256" in meta and (not isinstance(meta["extension_sha256"], str)
                     or not re.fullmatch(r"[a-f0-9]{64}", meta["extension_sha256"])):
                 raise PackageError(f"包索引扩展入口指纹无效：{name} {version}（{path}）")
+        active_signer = versions[record["active"]].get("signer_sha256")
+        if any(m.get("signer_sha256") not in (None, active_signer) for m in versions.values()):
+            raise PackageError("包索引签名来源不一致。")
         fallbacks = record.get("fallbacks", [])
         if not isinstance(fallbacks, list) or any(
             not isinstance(item, str) or item not in versions or "extension_sha256" not in versions[item]
+            or versions[item].get("signer_sha256") != active_signer
             for item in fallbacks
         ):
             raise PackageError(f"包索引回退版本无效：{name}（{path}）")
@@ -142,6 +151,8 @@ def _validate_index(value: object, path: Path) -> dict:
 
 def read_index(root: Path) -> dict:
     path = root / "index.json"
+    if root.resolve() != root or path.is_symlink() or (path.exists() and not path.is_file()):
+        raise PackageError("包索引路径已重定向或无效。")
     try:
         with path.open("rb") as stream:
             data = stream.read(MAX_INDEX_BYTES + 1)
@@ -169,6 +180,8 @@ def _write_index(root: Path, index: dict) -> None:
 
 @contextmanager
 def _edit_index(root: Path):
+    if root.resolve() != root or any((root / p).is_symlink() for p in (".index.lock", "index.json", ".staging", ".trash")):
+        raise PackageError("包目录或索引路径已重定向。")
     root.mkdir(parents=True, exist_ok=True)
     try:
         with exclusive_file_lock(root / ".index.lock", "包索引正在被另一个进程更新，请重试。"):
@@ -177,12 +190,45 @@ def _edit_index(root: Path):
         raise PackageError(str(exc)) from exc
 
 
-def _sha256_file(path: Path) -> str:
-    digest = sha256()
-    with path.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def _read_verification_file(path, limit):
+    path = Path(path).expanduser()
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise PackageError("验签文件必须是本地普通文件。")
+        with path.open("rb") as stream:
+            value = stream.read(limit + 1)
+    except OSError:
+        raise PackageError("无法读取验签文件。") from None
+    if not value or len(value) > limit:
+        raise PackageError("验签文件长度无效。")
+    return value
+
+
+def _verify_signature(content, public_key, signature):
+    if public_key is None and signature is None:
+        return None
+    if public_key is None or signature is None:
+        raise PackageError("--public-key 与 --signature 必须同时提供。")
+    try:
+        from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    except ImportError:
+        raise PackageError("验签需要 cryptography，未安装或无法加载，已拒绝安装包。") from None
+    pem = _read_verification_file(public_key, 4096)
+    proof = _read_verification_file(signature, 64)
+    try:
+        key = serialization.load_pem_public_key(pem)
+        if not isinstance(key, Ed25519PublicKey):
+            raise ValueError
+        canonical = key.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        if pem.strip().replace(b"\r\n", b"\n") != canonical.strip():
+            raise ValueError
+        key.verify(proof, content)
+        der = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+    except (ValueError, InvalidSignature, UnsupportedAlgorithm):
+        raise PackageError("Ed25519 公钥或分离签名无效。") from None
+    return sha256(der).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -192,6 +238,7 @@ class _Wheel:
     digest: str
     entries: tuple[zipfile.ZipInfo, ...]
     extension_sha256: str | None
+    signer_sha256: str | None
 
     @property
     def resources(self) -> tuple[str, ...]:
@@ -210,7 +257,7 @@ def _entry_path(name: str) -> tuple[str, ...]:
     return path.parts
 
 
-def _inspect(path: Path, *, executable: bool) -> _Wheel:
+def _inspect(path: Path, *, executable: bool, public_key=None, signature=None, expected_sha256=None) -> _Wheel:
     try:
         stat = path.stat()
     except OSError:
@@ -219,11 +266,19 @@ def _inspect(path: Path, *, executable: bool) -> _Wheel:
         raise PackageError(f"只支持本地 .whl 安装包：{path}")
     if stat.st_size > MAX_WHEEL_BYTES:
         raise PackageError(f"安装包超过 {MAX_WHEEL_BYTES} 字节：{path}")
-    if not zipfile.is_zipfile(path):
+    with path.open("rb") as stream:
+        content = stream.read(MAX_WHEEL_BYTES + 1)
+    if len(content) > MAX_WHEEL_BYTES:
+        raise PackageError("安装包超出大小限制。")
+    # Verify and inspect one immutable snapshot. Extraction rechecks the same digest.
+    digest = sha256(content).hexdigest()
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise PackageError("安装包与指定 SHA-256 不符。")
+    signer = _verify_signature(content, public_key, signature)
+    if not zipfile.is_zipfile(BytesIO(content)):
         raise PackageError(f"安装包不是有效的 wheel（ZIP）：{path}")
-    digest = _sha256_file(path)
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
             infos = archive.infolist()
             if len(infos) > MAX_ARCHIVE_ENTRIES:
                 raise PackageError(f"安装包条目超过 {MAX_ARCHIVE_ENTRIES}：{path}")
@@ -287,14 +342,18 @@ def _inspect(path: Path, *, executable: bool) -> _Wheel:
         raise
     except (zipfile.BadZipFile, OSError, RuntimeError, ValueError) as exc:
         raise PackageError(f"安装包读取失败：{path}（{type(exc).__name__}）") from exc
-    return _Wheel(normalized, version, digest, tuple(entries), extension_sha256)
+    return _Wheel(normalized, version, digest, tuple(entries), extension_sha256, signer)
 
 
 def _extract(wheel: _Wheel, path: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     base = destination.resolve()
     try:
-        with zipfile.ZipFile(path) as archive:
+        with path.open("rb") as stream:
+            content = stream.read(MAX_WHEEL_BYTES + 1)
+        if len(content) > MAX_WHEEL_BYTES or sha256(content).hexdigest() != wheel.digest:
+            raise PackageError("安装包在检查后已变化。")
+        with zipfile.ZipFile(BytesIO(content)) as archive:
             for info in wheel.entries:
                 target = destination.joinpath(*PurePosixPath(info.filename).parts)
                 if not target.resolve().is_relative_to(base):
@@ -314,6 +373,45 @@ def _extract(wheel: _Wheel, path: Path, destination: Path) -> None:
         raise PackageError(f"安装包解压失败：{path}（{type(exc).__name__}）") from exc
 
 
+def _tree_digest(root: Path) -> str:
+    """只信任安装时登记的普通文件集合。路径长度和文件摘要均参与计算。"""
+    if root.resolve(strict=True) != root or not root.is_dir():
+        raise PackageError("包目录已重定向。")
+    digest = sha256()
+    size = entries = 0
+    pending = [root]
+    files = []
+    while pending:
+        for path in pending.pop().iterdir():
+            entries += 1
+            if entries > MAX_ARCHIVE_ENTRIES or path.is_symlink():
+                raise PackageError("包目录包含链接或条目过多。")
+            if path.is_dir():
+                pending.append(path)
+            elif path.is_file() and path.stat().st_nlink == 1:
+                files.append(path)
+            else:
+                raise PackageError("包目录包含异常文件。")
+    for path in sorted(files):
+        name = path.relative_to(root).as_posix().encode()
+        with path.open("rb") as stream:
+            data = stream.read(MAX_RESOURCE_FILE_BYTES + 1)
+        size += len(data)
+        if len(data) > MAX_RESOURCE_FILE_BYTES or size > MAX_RESOURCE_BYTES + MAX_EXTENSION_BYTES:
+            raise PackageError("包目录超出容量限制。")
+        digest.update(len(name).to_bytes(4, "big") + name + sha256(data).digest())
+    return digest.hexdigest()
+
+
+def _verify_tree(root: Path, meta: dict) -> None:
+    try:
+        if _tree_digest(root) == meta.get("tree_sha256"):
+            return
+    except (OSError, RuntimeError, UnicodeError):
+        pass
+    raise PackageError("包目录内容已变化或缺少安装摘要，请检查来源后移除并重新安装。")
+
+
 def _info(root: Path, name: str, record: dict, scope: str) -> PackageInfo:
     versions = tuple(
         PackageVersion(
@@ -324,6 +422,7 @@ def _info(root: Path, name: str, record: dict, scope: str) -> PackageInfo:
             resources=tuple(meta["resources"]),
             present=(root / name / version).is_dir(),
             executable="extension_sha256" in meta,
+            signer_sha256=meta.get("signer_sha256"),
         )
         for version, meta in sorted(record["versions"].items(), key=lambda item: item[0])
     )
@@ -332,24 +431,27 @@ def _info(root: Path, name: str, record: dict, scope: str) -> PackageInfo:
 
 def _select_version(record: dict, version: str) -> None:
     previous = record["active"]
-    if previous == version:
-        return
     if record.get("enabled"):
         if "extension_sha256" not in record["versions"][version]:
             raise PackageError("已启用的可执行包需要选择带扩展入口的版本。")
         prior = record.get("fallbacks", [])
         if "extension_sha256" in record["versions"][previous]:
             prior = [previous, *prior]
-        record["fallbacks"] = [item for item in dict.fromkeys(prior) if item != version]
+        signer = record["versions"][version].get("signer_sha256")
+        record["fallbacks"] = [item for item in dict.fromkeys(prior)
+                               if item != version and record["versions"][item].get("signer_sha256") == signer]
     record["active"] = version
 
 
 def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | None = None,
-            expect_name: str | None = None, executable: bool = False) -> PackageInfo:
+            expect_name: str | None = None, executable: bool = False,
+            expected_sha256: str | None = None, public_key: str | Path | None = None,
+            signature: str | Path | None = None) -> PackageInfo:
     """安装或升级一个本地 wheel；同版本同内容幂等，其他冲突不改动现有内容。"""
     root = scope_root(scope, Path(workspace) if workspace is not None else None)
     path = Path(wheel).expanduser()
-    package = _inspect(path, executable=executable)
+    package = _inspect(path, executable=executable, public_key=public_key, signature=signature,
+                       expected_sha256=expected_sha256)
     if expect_name is not None and normalize_name(expect_name) != package.name:
         raise PackageError(f"安装包名称 {package.name} 与指定的 {normalize_name(expect_name)} 不一致。")
     source_path = str(path.resolve())
@@ -357,9 +459,15 @@ def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | N
         record = index["packages"].get(package.name)
         if expect_name is not None and record is None:
             raise PackageError(f"未安装扩展包：{package.name}")
+        if record is not None:
+            signer = record["versions"][record["active"]].get("signer_sha256")
+            if signer and signer != package.signer_sha256:
+                raise PackageError("已验签的包只接受同一可信公钥签名的安装包。")
         if record is not None and record.get("enabled") and not executable:
             raise PackageError("已启用的可执行包需要使用 --executable 更新或重装。")
         target = root / package.name / package.version
+        if target.resolve() != target:
+            raise PackageError("包版本路径已重定向。")
         if record is not None and package.version in record["versions"]:
             existing = record["versions"][package.version]
             if existing["sha256"] != package.digest:
@@ -367,7 +475,11 @@ def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | N
             if existing.get("extension_sha256") != package.extension_sha256:
                 raise PackageError("同版本的安装模式不同；请使用新版本或先移除。")
             if target.is_dir():
-                if record["active"] != package.version:
+                _verify_tree(target, existing)
+                first_signature = package.signer_sha256 and "signer_sha256" not in existing
+                if first_signature:
+                    existing["signer_sha256"] = package.signer_sha256
+                if record["active"] != package.version or first_signature:
                     _select_version(record, package.version)
                     _write_index(root, index)
                 return _info(root, package.name, record, scope)
@@ -378,6 +490,7 @@ def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | N
         staging = root / ".staging" / uuid.uuid4().hex
         try:
             _extract(package, path, staging)
+            tree_digest = _tree_digest(staging)
             target.parent.mkdir(parents=True, exist_ok=True)
             os.replace(staging, target)
         except PackageError:
@@ -391,9 +504,12 @@ def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | N
         versions[package.version] = {
             "source": source_path,
             "sha256": package.digest,
+            "tree_sha256": tree_digest,
             "installed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "resources": list(package.resources),
         }
+        if package.signer_sha256:
+            versions[package.version]["signer_sha256"] = package.signer_sha256
         if package.extension_sha256 is not None:
             versions[package.version]["extension_sha256"] = package.extension_sha256
         updated = {**(record or {"active": package.version}), "versions": versions}
@@ -408,8 +524,11 @@ def install(wheel: str | Path, *, scope: str = "user", workspace: Path | str | N
 
 
 def update(name: str, wheel: str | Path, *, scope: str = "user",
-           workspace: Path | str | None = None, executable: bool = False) -> PackageInfo:
-    return install(wheel, scope=scope, workspace=workspace, expect_name=name, executable=executable)
+           workspace: Path | str | None = None, executable: bool = False,
+           expected_sha256: str | None = None, public_key: str | Path | None = None,
+           signature: str | Path | None = None) -> PackageInfo:
+    return install(wheel, scope=scope, workspace=workspace, expect_name=name, executable=executable,
+                   expected_sha256=expected_sha256, public_key=public_key, signature=signature)
 
 
 @contextmanager
@@ -428,6 +547,7 @@ def enable(name: str, *, scope: str = "user", workspace: Path | str | None = Non
         meta = record["versions"][record["active"]]
         if "extension_sha256" not in meta:
             raise PackageError(f"{key} 的活动版本没有已安装的可执行入口。")
+        _verify_tree(root / key / record["active"], meta)
         if not record.get("enabled"):
             record["enabled"] = True
             _write_index(root, index)
@@ -459,6 +579,10 @@ def pin(name: str, version: str, *, scope: str = "user",
             raise PackageError(f"{key} 未安装版本 {version}；可用版本：{available}")
         if not (root / key / version).is_dir():
             raise PackageError(f"{key} {version} 的包目录缺失，请重新安装。")
+        signer = record["versions"][record["active"]].get("signer_sha256")
+        if signer and signer != record["versions"][version].get("signer_sha256"):
+            raise PackageError("不能回退到未通过同一公钥验签的版本。")
+        _verify_tree(root / key / version, record["versions"][version])
         _select_version(record, version)
         _write_index(root, index)
         return _info(root, key, record, scope)
@@ -515,9 +639,10 @@ def resource_dirs(root: Path, kind: str) -> tuple[Path, ...]:
             meta = record["versions"][version]
             if kind not in meta["resources"]:
                 continue
+            _verify_tree(root / name / version, meta)
             directory = root / name / version / kind
             if directory.is_dir():
                 found.append(directory)
-        except (KeyError, TypeError, OSError):
+        except (KeyError, TypeError, OSError, PackageError):
             continue
     return tuple(found)

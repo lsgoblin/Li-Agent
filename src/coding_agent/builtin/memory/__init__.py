@@ -18,8 +18,11 @@ def granted(config):
     if key in config.plugin_grants:
         return set(CAPABILITIES).issubset(config.plugin_grants[key] or ())
     try:
-        settings = read_settings(Path.home() / ".coding-agent/settings.json")
-    except (OSError, ValueError):
+        path = Path.home().resolve() / ".coding-agent/settings.json"
+        if path.resolve() != path:
+            return False
+        settings = read_settings(path)
+    except (OSError, ValueError, RuntimeError):
         return False
     grants = settings.get("memoryProjects")
     return isinstance(grants, dict) and grants.get(str(config._bound_root)) is True
@@ -44,7 +47,9 @@ def access(config, action, text=""):
     text = text.strip()
     notes = [note for note in retrieve(config) if note != text]
     if action == "save":
-        if config.api_key and config.api_key in text:
+        from ...core.export import redact
+        keys = (config.api_key, *(provider.key for provider in config.providers.values()))
+        if redact(text, keys) != text:
             raise ValueError("不能保存当前模型凭据")
         if len(notes) >= 32:
             raise ValueError("项目记忆已满，请先删除不需要的记录")

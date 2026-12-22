@@ -10,11 +10,10 @@
 from __future__ import annotations
 
 import hashlib
-import os
-import shutil
+from .file_access import open_regular, replace_file
 from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
-from coding_agent.core.disk import run_disk, staged_write
+from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
 from agent_core.tools import Tool, ToolResult
 
@@ -87,7 +86,8 @@ def _edit_diff(path: str, before: str, after: str) -> dict:
 
 
 def _edit_text(target: Path, old_string: str, new_string: str, path: str) -> ToolResult:
-    before = target.read_bytes()
+    with open_regular(target) as stream:
+        before = stream.read()
     if b"\x00" in before:
         return ToolResult(False, "文件包含二进制内容，无法按文本编辑。")
 
@@ -130,15 +130,7 @@ def _edit_text(target: Path, old_string: str, new_string: str, path: str) -> Too
     updated = revised.encode("utf-8")
     diff = _edit_diff(path, text, revised)
 
-    with staged_write(target, updated) as temp_path:
-        shutil.copymode(target, temp_path)
-
-        if target.read_bytes() != before:
-            return ToolResult(
-                False, "文件在编辑期间发生变化，请重新读取后再试。"
-            )
-
-        os.replace(temp_path, target)
+    replace_file(target, updated, before=before)
 
     number = text.count("\n", 0, start) + 1
 
@@ -175,7 +167,7 @@ async def execute(
     policy = SafetyPolicy(workspace_root, full_access)
     try:
         target = (Path(workspace_root).resolve() / path).resolve()
-        if policy.check_path(target) is not Decision.ALLOW:
+        if policy.check_path(path, expected=target) is not Decision.ALLOW:
             return ToolResult(False, f"路径不在可访问的工作区内：{path}")
         return await run_disk(
             _edit_text, target, old_string, new_string, path

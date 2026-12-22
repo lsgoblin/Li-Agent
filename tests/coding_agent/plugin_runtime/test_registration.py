@@ -461,3 +461,15 @@ async def test_preview_cannot_supply_executable_instances(registered, single, ou
             assert not (await call()).ok
         assert old.module_name and "ping" in old.tools.names()
     assert not old.module_name and not old.tools.names() and not (await preview_call()).ok
+
+
+async def test_changed_source_revokes_prepared_and_bound_tools(registered):
+    config, entry, log = registered
+    agent = await AgentBuilder.build(config)
+    async with agent.turn([]) as caps:
+        call = caps.registry.get("ping").execute
+        prepared = await caps.scope.prepare(call, {})
+        assert prepared and (await call()).ok
+        entry.write_text("raise RuntimeError('replaced')")
+        assert not (await prepared()).ok and not (await call()).ok
+    assert log.read_text().splitlines() == ["start", "stop"]

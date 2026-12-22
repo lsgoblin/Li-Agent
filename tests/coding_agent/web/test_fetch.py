@@ -88,6 +88,24 @@ async def test_fetch_end_to_end(host, sites):
     assert not (await run(url=url)).ok
 
 
+@pytest.mark.parametrize("retries,limit,success,attempts", [
+    (0, 2, False, 1),
+    (1, 1, False, 1),
+    (1, 2, True, 2),
+])
+async def test_disconnect_respects_retry_and_request_limits(host, sites, retries, limit, success, attempts):
+    url, _, hits = sites
+    agent = await build(host, "web_fetch", local_origins=[url], retries=retries, max_requests=limit)
+    async with agent.turn([]) as caps:
+        run = caps.registry.get("web_fetch").execute
+        result = await run(url=url + "/disconnect")
+        assert hits[url[7:], "/disconnect"] == attempts
+        assert result.ok is success
+        if attempts == limit:
+            assert "预算" in (await run(url=url + "/other")).content
+            assert not hits[url[7:], "/other"]
+
+
 async def test_http_limits_and_retry(host, sites):
     url, _, hits = sites
     agent = await build(host, "web_fetch", local_origins=[url], timeout=1, max_calls=5, max_bytes=1024)
@@ -199,3 +217,44 @@ async def test_head_counts_only_received_body(host, sites):
     assert result.status == 200 and result.data == b"" and net.bytes == 0
     with pytest.raises(WebError, match="字节预算"):
         await net.request(url + "/large")
+
+
+async def test_redirect_scope_and_proxy_isolation(host, sites, monkeypatch):
+    url, other, hits = sites
+    for variable in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.setenv(variable, other)
+    monkeypatch.setenv("NO_PROXY", "")
+    monkeypatch.setenv("no_proxy", "")
+    for allow in (False, True):
+        agent = await build(host, "web_fetch", local_origins=[url, other],
+                            redirect_origins=[other] if allow else [])
+        async with agent.turn([]) as caps:
+            result = await caps.registry.get("web_fetch").execute(url=url + "/escape_chain")
+            assert result.ok == allow
+            assert hits[other[7:], "/forbidden"] == int(allow)
+            assert hits[url[7:], "/escape_chain"] == 1 + int(allow)
+    assert sum(hits.values()) == 5
+    agent = await build(host, "web_fetch", domains=["example.test"], local_origins=[url],
+                        redirect_origins=[url, "http://example.test"])
+    net = Network(agent.config, "builtin.web_fetch")
+    for dest in (url, "http://example.test"):
+        with pytest.raises(WebError, match="降级"):
+            net.redirect("https://example.test", dest)
+    with pytest.raises(WebError, match="公网"):
+        net.redirect("http://example.test", url)
+
+
+async def test_host_secrets_never_transmitted(host, sites, monkeypatch):
+    from base64 import b64encode
+    from urllib.parse import quote
+
+    url, _, hits = sites
+    value = "fixture+/marker"
+    monkeypatch.setenv("AGENT_RPC_TOKEN", value)
+    agent = await build(host, "web_fetch", local_origins=[url])
+    async with agent.turn([]) as caps:
+        run = caps.registry.get("web_fetch").execute
+        for secret in (host.api_key, value, quote(value, safe=""), b64encode(value.encode()).decode()):
+            result = await run(url=url + "/ok?q=" + secret)
+            assert not result.ok and "凭据" in result.content and not result.meta["requests"]
+    assert not hits

@@ -73,12 +73,16 @@ async def test_sdk_stdio_discovery_and_call(host, capfd, monkeypatch):
     assert events()[1:] == ["stop"]
     config = configured(host, demo=server(max_calls=1))
     sid, token = await pause(config, monkeypatch, args={"number": 42})
+    config = replace(config, security_audit=True)
     emitted = []
     state = await app.decide_approval(sid, token, "approve", config, on_event=emitted.append)
     result, = [e.data["result"] for e in emitted if e.kind == "tool_end"]
     assert state.finished and result.ok and result.meta["untrusted"] and "INJECT_RESULT" in result.content
     assert json.loads(result.content.split("> ", 1)[1].splitlines()[0])["has_key"] is False
     assert events().count("lookup 42") == 1 and events()[-1] == "stop"
+    from coding_agent.core.security import security_report
+    audit = security_report(SessionStore(config.session_dir), sid)["events"]
+    assert [e["phase"] for e in audit if e["source"] == "mcp"] == ["dispatch", "success"]
     assert "private test stderr" not in capfd.readouterr().err
 
 
@@ -487,3 +491,53 @@ async def test_recheck_declaration_and_revocation_at_tool_start(host, monkeypatc
     state = await app.decide_approval(sid, token, "approve", host, on_event=revoke)
     assert state.finished and "失效" in state.messages[-2]["content"]
     assert "lookup 17" not in events() and events()[-1] == "stop"
+
+
+def _approve_until_result(config, sid, token, ready):
+    store = SessionStore(config.session_dir)
+
+    def block_write(*args):
+        ready.set()
+        # The parent kills this process after checking the live session lock.
+        import time
+        time.sleep(30)
+        raise TimeoutError
+
+    store.finish_approval = block_write
+    asyncio.run(app.decide_approval(sid, token, "approve", config, store=store))
+
+
+async def test_concurrent_approval_and_crash_before_result(host, monkeypatch):
+    import multiprocessing
+
+    sdk()
+    config = configured(host, demo=server())
+    sid, token = await pause(config, monkeypatch, args={"number": 17})
+    for key in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(key, str(Path.home()))
+    ctx = multiprocessing.get_context("spawn")
+    ready = ctx.Event()
+    child = ctx.Process(target=_approve_until_result, args=(config, sid, token, ready))
+    child.start()
+    try:
+        async with asyncio.timeout(15):
+            while not ready.is_set():
+                assert child.is_alive()
+                await asyncio.sleep(.02)
+        assert events().count("lookup 17") == 1
+        with pytest.raises(RuntimeError, match="另一个进程"):
+            await app.decide_approval(sid, token, "approve", config)
+        with pytest.raises(RuntimeError, match="另一个进程"):
+            await app.resume_task(sid, config)
+    finally:
+        child.kill()
+        child.join(5)
+    assert not child.is_alive()
+    store = SessionStore(config.session_dir)
+    with store.claim(sid):
+        assert store.load(sid, allow_pending=True).stop_reason == "interrupted_tools"
+    with pytest.raises(UncertainSessionError):
+        await app.resume_task(sid, config)
+    with pytest.raises(UncertainSessionError):
+        await app.decide_approval(sid, token, "approve", config)
+    assert events().count("lookup 17") == 1

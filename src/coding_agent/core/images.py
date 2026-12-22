@@ -73,7 +73,8 @@ def load_image(path: str | Path, *, max_bytes: int = MAX_IMAGE_BYTES, validate=N
     source = Path(path)
     if not source.is_file():
         raise ValueError(f"图片文件不存在或不是文件：{source}")
-    with source.open("rb") as stream:
+    from .tools.file_access import open_regular
+    with open_regular(source.resolve(strict=True)) as stream:
         data = stream.read(max_bytes + 1)
     return image_from_bytes(data, source, max_bytes=max_bytes, validate=validate)
 

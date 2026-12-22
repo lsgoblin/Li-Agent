@@ -27,7 +27,7 @@ def _checked_path(policy: SafetyPolicy, path: str) -> Path:
     if Path(path).anchor or PureWindowsPath(path).anchor:
         raise ValueError("请使用工作区相对路径")
     target = (Path(policy.workspace_root) / path).resolve()
-    if policy.check_path(target) is not Decision.ALLOW:
+    if policy.check_path(path, expected=target) is not Decision.ALLOW:
         raise ValueError("路径超出工作区")
     return target
 
@@ -35,7 +35,8 @@ def _checked_path(policy: SafetyPolicy, path: str) -> Path:
 def _read_file(policy: SafetyPolicy, path: str, target: Path, limit: int) -> str:
     if not stat.S_ISREG(target.stat().st_mode):
         raise ValueError("需要普通文本文件")
-    with target.open("rb") as stream:
+    from .tools.file_access import open_regular
+    with open_regular(target) as stream:
         def current_file():
             return (_checked_path(policy, path) == target
                     and os.path.samestat(os.fstat(stream.fileno()), target.stat()))

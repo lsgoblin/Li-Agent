@@ -41,11 +41,30 @@ class Server:
     max_calls: int
     max_bytes: int
 
+    identity: tuple = field(repr=False)
+
     def alias(self, tool):
         return f"{PREFIX}{self.name}__{tool}"
 
     def allowed(self, config):
         return tuple(t for t in self.tools if config.allowed_tools is None or self.alias(t) in config.allowed_tools)
+
+
+def _identity(command, args):
+    # Include the resolved interpreter and explicit script files in the grant.
+    paths = [Path(command), *(Path(a) for a in args if Path(a).is_absolute()
+                             and Path(a).suffix.lower() in {".py", ".js", ".cjs", ".mjs", ".sh"})]
+    result = []
+    try:
+        for path in paths:
+            target = path.resolve(strict=True)
+            info = target.stat()
+            if not target.is_file():
+                raise ValueError("服务程序必须是普通文件")
+            result.append((str(target), info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns))
+    except (OSError, RuntimeError):
+        raise ValueError("无法核验服务程序或脚本") from None
+    return tuple(result)
 
 
 def _parse(name, options):
@@ -72,14 +91,14 @@ def _parse(name, options):
         return value
 
     return Server(name, command, tuple(args), tuple(tools), limit("timeout", 15, 120),
-                  limit("max_calls", 20, 100), limit("max_bytes", 8192, 65536))
+                  limit("max_calls", 20, 100), limit("max_bytes", 8192, 65536), _identity(command, args))
 
 
 def servers(config):
     """仅接受宿主显式设置。项目配置、预设和服务自报的注解均不能授予执行权限。"""
     from ...plugin_runtime.discovery import selected
 
-    if not selected(config, ID):
+    if config.execution_stopped() or not selected(config, ID):
         return {}, ["MCP 未启用。请检查用户设置 mcpProjects 和预设。"]
     if config.effective_permissions not in ("default", "full-access"):
         return {}, ["当前权限禁止启动 MCP 服务。"]

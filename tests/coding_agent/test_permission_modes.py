@@ -4,6 +4,7 @@ from dataclasses import replace
 import pytest
 
 from coding_agent.config import Config
+from coding_agent.core.tools.local_bash import linux_backend
 from coding_agent.harness.builder import AgentBuilder
 
 
@@ -60,7 +61,7 @@ async def test_shell(tmp_path, mode, approval):
         if mode == "workspace-write":
             assert not (await bash(command="sh -c 'echo bad > ../escape'")).ok
             assert not (tmp_path / "escape").exists()
-            assert (await bash(command='echo ok > "$TMPDIR/file"')).ok == (sys.platform == "darwin")
+            assert (await bash(command='echo ok > "$TMPDIR/file"')).ok == (sys.platform == "darwin" or linux_backend() is not None)
 
 
 @pytest.mark.parametrize("limit", [{"plan_mode": True}, {"read_only": True}, {"preset": "review"},
@@ -193,10 +194,10 @@ def test_cli_json_project_cannot_elevate(tmp_path, monkeypatch):
 
 async def test_unavailable_sandbox(tmp_path, monkeypatch):
     from coding_agent.core.tools import local_bash
-    from types import SimpleNamespace
     runtime = await AgentBuilder.build(host(tmp_path, "workspace-write"))
     async with runtime.turn([]) as caps:
-        monkeypatch.setattr(local_bash, "sys", SimpleNamespace(platform="linux"))
+        monkeypatch.setattr(local_bash, "linux_backend", lambda: None)
+        monkeypatch.setattr(local_bash.sys, "platform", "linux")
         result = await caps.registry.get("bash").execute(command="echo no > blocked")
         assert not result.ok and not (tmp_path / "project/blocked").exists()
 
@@ -262,5 +263,5 @@ async def test_approved_command_stays_confined(tmp_path, monkeypatch):
     details = await app.approval_details(state.session_id, config)
     result = await app.decide_approval(state.session_id, details["token"], "approve", config)
     assert result.finished
-    assert (tmp_path / "project/inside").exists() == (sys.platform == "darwin")
+    assert (tmp_path / "project/inside").exists() == (sys.platform == "darwin" or linux_backend() is not None)
     assert not (tmp_path / "escaped").exists()

@@ -10,6 +10,7 @@ from agent_ai.openai_compatible import chunk_observer
 
 from ..config import PRICE_BUCKETS, Config, ModelPricing
 from .disk import run_disk
+from .security import Security
 from .export import redact
 
 
@@ -31,53 +32,58 @@ async def measured_stream(stream, messages, schemas, *, store, session_id, confi
         if kind != "other" or trace["phase"] == "before":
             trace["phase"] = kind
 
-    response = None
-    try:
-        response = stream(messages, schemas)
-        while True:
-            token = chunk_observer.set(observe)
-            try:
-                event = await anext(response)
-            except StopAsyncIteration:
-                break
-            finally:
-                chunk_observer.reset(token)
-            if event.kind == "usage":
-                usage = event.usage
-            if event.kind == "done" and event.finish_reason:
-                outcome = event.finish_reason
-                # 保留协议固定值，只有端点提供的额外文本需要脱敏。
-                if outcome not in ("stop", "tool_calls", "length", "content_filter", "function_call"):
-                    secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
-                    outcome = redact(outcome, secrets)
-                    if outcome != event.finish_reason:
-                        event = replace(event, finish_reason=outcome)
-            yield event
-    except asyncio.CancelledError:
-        outcome = "cancelled"
-        raise
-    except Exception as exc:
-        if trace["phase"] in ("tool", "text", "reasoning"):
-            exc.partial_stream = True
-        cause = exc
-        secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
-        while cause is not None and len(trace["errors"]) < 6:
-            trace["errors"].append(redact(type(cause).__name__[:96], secrets))
-            cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
-        status = getattr(exc, "status_code", None)
-        outcome = f"http_{status}" if type(status) is int else trace["errors"][0]
-        raise
-    finally:
+    security = Security(store, session_id, config)
+    async with security.guard("model", purpose) as request:
+        response = None
+        completed = False
         try:
-            if response is not None:
-                await response.aclose()
+            response = stream(messages, schemas)
+            while True:
+                token = chunk_observer.set(observe)
+                try:
+                    event = await anext(response)
+                except StopAsyncIteration:
+                    break
+                finally:
+                    chunk_observer.reset(token)
+                if event.kind == "usage":
+                    usage = event.usage
+                if event.kind == "done" and event.finish_reason:
+                    outcome = event.finish_reason
+                    # 保留协议固定值，只有端点提供的额外文本需要脱敏。
+                    if outcome not in ("stop", "tool_calls", "length", "content_filter", "function_call"):
+                        secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
+                        outcome = redact(outcome, secrets)
+                        if outcome != event.finish_reason:
+                            event = replace(event, finish_reason=outcome)
+                yield event
+            completed = True
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception as exc:
+            if trace["phase"] in ("tool", "text", "reasoning"):
+                exc.partial_stream = True
+            cause = exc
+            secrets = (config.api_key, config.api_key.strip(), *Config.export_secrets_from_env())
+            while cause is not None and len(trace["errors"]) < 6:
+                trace["errors"].append(redact(type(cause).__name__[:96], secrets))
+                cause = cause.__cause__ or (None if cause.__suppress_context__ else cause.__context__)
+            status = getattr(exc, "status_code", None)
+            outcome = f"http_{status}" if type(status) is int else trace["errors"][0]
+            raise
         finally:
-            await run_disk(store.record_metrics, session_id, {
-                "model": redact(config.model, (config.api_key,)), "purpose": purpose,
-                "elapsed": max(0.0, monotonic() - started), "outcome": outcome,
-                "stream": trace,
-                "usage": asdict(usage) if usage is not None else None,
-            })
+            try:
+                if response is not None:
+                    await response.aclose()
+            finally:
+                await security.record("model", purpose, "success" if completed else "unknown", request)
+                await run_disk(store.record_metrics, session_id, {
+                    "model": redact(config.model, (config.api_key,)), "purpose": purpose,
+                    "elapsed": max(0.0, monotonic() - started), "outcome": outcome,
+                    "stream": trace,
+                    "usage": asdict(usage) if usage is not None else None,
+                })
 
 
 def estimate_model_cost(items, pricing: ModelPricing | None) -> tuple[Decimal | None, int, Counter[str]]:

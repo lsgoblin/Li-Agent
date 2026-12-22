@@ -108,6 +108,8 @@ async def test_switch_summary_budget_uses_retained_extension(branches, monkeypat
         'note("activate")', 'raise RuntimeError("synthetic activation failure")',
     )
 
+    original = entry.read_bytes()
+
     def reload_failed_candidate():
         entry.write_text(candidate, encoding="utf-8")
         return "/reload"
@@ -129,8 +131,11 @@ async def test_switch_summary_budget_uses_retained_extension(branches, monkeypat
 
     monkeypatch.setattr(app.SummaryContext, "__call__", observe_budget)
     monkeypatch.setattr(app, "stream_chat", stream)
-    scripted_prompt(monkeypatch, [reload_failed_candidate, f"/open {b if target == 'id' else 'last'} --summary",
-                                  "land on target", "/exit"])
+    def restore_and_switch():
+        entry.write_bytes(original)
+        return f"/open {b if target == 'id' else 'last'} --summary"
+
+    scripted_prompt(monkeypatch, [reload_failed_candidate, restore_and_switch, "land on target", "/exit"])
     await cli.chat(config, session_id=a)
 
     assert "保留上一份可用实例" in capsys.readouterr().out

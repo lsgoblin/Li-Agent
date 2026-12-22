@@ -9,8 +9,8 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.theme import Theme
 
+from coding_agent.core.export import mcp_arguments, safe_text, redact
 from coding_agent.config import Config
-from coding_agent.core.export import mcp_arguments
 from coding_agent.core.ui_settings import DEFAULT_UI
 from .edit_diff import EditDiff
 
@@ -18,9 +18,17 @@ from .edit_diff import EditDiff
 TERMINAL_MARKDOWN_THEME = Theme({"markdown.code": "bold cyan"})
 
 
-def safe_text(text):
-    return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160)
-                   else ascii(c)[1:-1] for c in text)
+class SafeMarkdown(Markdown):
+    """解析 Markdown 后再次过滤字符实体生成的终端控制码。"""
+
+    def __rich_console__(self, console, options):
+        for segment in super().__rich_console__(console, options):
+            yield segment._replace(text=safe_text(segment.text))
+
+
+def field_text(text):
+    """动态字段不能在操作面板上自行起行或插入制表符。"""
+    return safe_text(text).replace("\n", "\\n").replace("\t", "\\t")
 
 
 def _display_args(name, raw):
@@ -92,7 +100,10 @@ class Transcript:
         from coding_agent.core.skill_message import display_user_message
 
         pending = {}
-        for message in messages:
+        secrets = Config.export_secrets_from_env()
+        for raw in messages:
+            message = {k: redact(v, secrets) if k in {"reasoning_content", "content", "tool_calls"} else v
+                       for k, v in raw.items()}
             role = message["role"]
             if role == "user":
                 self.user(display_user_message(message), images=message.get("images"))
@@ -120,7 +131,7 @@ class Transcript:
             if block["kind"] == "tool":
                 number += 1
                 elapsed = f" · {block['elapsed']:.2f}s" if "elapsed" in block else ""
-                yield f"{number:>2}  {block['name']} · {block['status']}{elapsed}"
+                yield f"{number:>2}  {field_text(block['name'])} · {block['status']}{elapsed}"
         if not number:
             yield "暂无工具调用"
 
@@ -250,7 +261,7 @@ class Transcript:
             if kind == "user":
                 part = Padding(Text(safe_text(block["text"]), style=self.theme.user_style), (1, 0))
             elif kind == "text_delta":
-                part = Padding(Markdown(safe_text(block["text"]), code_theme=self.theme.code_theme), (1, 0))
+                part = Padding(SafeMarkdown(safe_text(block["text"]), hyperlinks=False, code_theme=self.theme.code_theme), (1, 0))
             elif kind == "reasoning_delta":
                 if not self.display.show_reasoning:
                     continue
@@ -302,7 +313,7 @@ class Transcript:
         footer = f"{status} · {block['elapsed']:.2f}s" if "elapsed" in block else status
         if hint:
             footer += " · " + self._tool_hint(interactive_cards)
-        return [Text(f"{block['name']}  {args}", style="bold"), Text(content), Text(warnings),
+        return [Text(f"{field_text(block['name'])}  {args}", style="bold"), Text(content), Text(warnings),
                 Text(footer, style="italic")]
 
     def live_lines(self, width, height):

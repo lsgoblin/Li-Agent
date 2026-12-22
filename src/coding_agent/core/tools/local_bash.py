@@ -124,7 +124,53 @@ def shell_command(shell: str, command: str) -> tuple[list[str], bytes | None]:
     return [shell, "-c", command], None
 
 
-async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_path=None, write_root=None):
+def linux_backend():
+    if sys.platform == "linux":
+        for path in (Path("/usr/bin/bwrap"), Path.home() / ".local/bin/bwrap"):
+            if path.is_file() and os.access(path, os.X_OK):
+                return path.resolve(strict=True)
+    return None
+
+
+def isolated_environment(env):
+    clean = {key: value for key, value in env.items() if key in {"LANG", "LC_ALL", "TERM", "TZ"}}
+    clean.update(PATH="/usr/bin:/bin", HOME="/tmp", TMPDIR="/tmp", TMP="/tmp", TEMP="/tmp")
+    return clean
+
+
+def _isolated_command(root, workspace, argv, env, limits=None):
+    backend = linux_backend()
+    root = Path(root)
+    if (not backend or backend.is_relative_to(root) or root.resolve(strict=True) != root
+            or root == Path("/") or not workspace.is_relative_to(root)):
+        raise ValueError("Linux 受限命令需要工作区外的 Bubblewrap 和有效工作区。")
+    if Path(argv[0]).resolve() != Path("/bin/bash").resolve():
+        raise ValueError("Linux 受限命令仅支持系统 Bash。")
+    # No host home, agent sockets, inherited startup scripts or proxy environment.
+    launch = [str(backend), "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent",
+              "--new-session", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr",
+              "--dev", "/dev", "--proc", "/proc"]
+    limits = limits or {}
+    if "tmpfs" in limits:
+        if limits["tmpfs"] % os.sysconf("SC_PAGE_SIZE"):
+            raise ValueError("sandbox_tmp_bytes 必须是系统页大小的整数倍。")
+        launch.extend(["--size", str(limits["tmpfs"])])
+    launch.extend(["--tmpfs", "/tmp", "--bind", str(root), "/work",
+                   "--chdir", str(Path("/work") / workspace.relative_to(root))])
+    for name in ("bin", "sbin", "lib", "lib64"):
+        if Path("/usr", name).is_dir():
+            launch.extend(["--symlink", "usr/" + name, "/" + name])
+    launch.extend(["--remount-ro", "/", "--"])
+    # 在隔离环境内设置软、硬限制。NPROC 按真实 UID 计数，可能小于剩余进程槽。
+    bounds = [f"--{name}={limits[name]}:{limits[name]}" for name in ("nproc", "fsize") if name in limits]
+    if bounds:
+        launch.extend(["/usr/bin/prlimit", *bounds, "--"])
+    launch.extend(["/bin/bash", "--noprofile", "--norc", *argv[1:]])
+    return launch, isolated_environment(env or {})
+
+
+async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_path=None,
+                        write_root=None, sandbox_limits=None):
     """Deliver both streams in callback receipt order; callbacks may be async.
 
     Reader backpressure and StreamReader limits bound queued bytes. This does not
@@ -136,7 +182,11 @@ async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_
         raise ValueError("工作区必须是目录。")
     shell = resolve_bash(shell_path)
     argv, input_bytes = shell_command(str(shell), command)
-    if write_root is not None:
+    if sandbox_limits and (write_root is None or sys.platform != "linux"):
+        raise ValueError("当前平台无法保证 Linux 受限命令资源上限。")
+    if write_root is not None and sys.platform == "linux":
+        argv, env = _isolated_command(write_root, workspace, argv, env, sandbox_limits)
+    elif write_root is not None:
         if sys.platform != "darwin":
             raise ValueError("当前平台无法限制 Bash 写入范围，请改用工作区文件工具。")
         profile = ('(version 1)(allow default)(deny file-write*)'

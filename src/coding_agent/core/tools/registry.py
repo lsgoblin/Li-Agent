@@ -62,7 +62,8 @@ def build_default_registry(
                 continue
             mode = config.effective_permissions if config else "default"
             if name == "bash":
-                tool.execute = _bind(tool, permissions=mode, project_only=scoped,
+                from ..export import known_keys
+                tool.execute = _bind(tool, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
                                      approval_policy=config.approval_policy if config else "ask")
             elif name in {"read", "read_image", "write", "edit", "grep", "ls", "find"}:
                 tool.execute = _bind(tool, full_access=mode == "full-access" and not scoped)

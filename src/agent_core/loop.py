@@ -11,7 +11,7 @@ from dataclasses import replace
 from inspect import isawaitable
 from functools import partial
 from typing import Any
-from time import monotonic
+from time import monotonic, time_ns
 
 from agent_ai.types import StreamEvent, StreamResponse
 from agent_ai.retry import retry_delay
@@ -183,6 +183,7 @@ async def run(
             message["images"] = result.images
         if result.meta.get("requires_approval"):
             message["approval_required"] = True
+            message["approval_created_ns"] = time_ns()
             for key in ("approval_permissions", "approval_contract", "approval_binding"):
                 if key in result.meta:
                     message[key] = result.meta[key]

@@ -265,7 +265,8 @@ uv run --no-sync python -m playwright install chromium
 3. 本地站点运行后，可输入“打开 http://127.0.0.1:5173/ ，读取可访问性快照，点击帮助，核对标题并截图”。图片模型能接收截图，文本模型可改看快照。建议把交互步骤放在同一次请求中。追问会开启新轮次，需重开页面并获取新引用。
 4. 子请求也要授权。页面异常时先让助手查看 `network` 和 `console`，只补充需要的来源。不要授权保存个人数据、管理服务或密钥的端口。GET 也可能触发站点操作。输入、页面结果和截图可能写入会话并发送给模型。
 5. DuckDuckGo 无需用户密钥，遇到限流或验证请稍后重试。使用 Tavily 或 DeepSeek 时，将 provider 分别设为 `tavily` 或 `deepseek`，域名改为 `api.tavily.com` 或 `api.deepseek.com`，在进程环境中设置独立的 `LI_AGENT_TAVILY_SEARCH_KEY` 或 `LI_AGENT_DEEPSEEK_SEARCH_KEY`。请求可能计费，缺失凭据时不发送，不自动使用模型密钥。
-6. 仅对自建的临时 Chromium 测试实例使用 Attach。将其完整回环 CDP WebSocket 地址写入该项目的 `builtin.browser.attach_ws`，再显式调用 `attach`。它只操作新建的隔离上下文，不接管已有标签。不要使用个人浏览器或对外公开调试端口。
+6. 跨源跳转还需在对应工具配置里列出 `redirect_origins`。浏览器表单目标用 `form_urls` 逐个列出同源完整地址，如 `["http://127.0.0.1:5173/save"]`。允许 POST 还需 `allow_post` 为 true。只在指定 `cookie_origin` 时转发对应来源的 HTTP Cookie。不要用这些选项授权真实账号或支付操作。见[网页工具契约](../spec/web.md)。
+7. 仅对自建的临时 Chromium 测试实例使用 Attach。将其完整回环 CDP WebSocket 地址写入该项目的 `builtin.browser.attach_ws`，再显式调用 `attach`。它只操作新建的隔离上下文，不接管已有标签。不要使用个人浏览器或对外公开调试端口。
 
 SDK 可直接传 `Config(..., plugin_config={"builtin.web_fetch": {"enabled": True, "domains": ["docs.python.org"]}})`。完整参数、预算、权限范围与限制见[网页工具契约](../spec/web.md)。
 
@@ -421,7 +422,7 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 
 ### 4.3 子 Agent 委派
 
-普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。主 Agent 一次委派一项，子 Agent 使用当前模型和工作区，在独立会话中执行。子会话从委派说明开始，主会话历史不随任务复用。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
+普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。主 Agent 一次委派一项，子 Agent 使用当前模型和工作区，在独立会话中执行。子会话从委派说明开始，主会话历史不随任务复用。子任务最多使用父轮已开放的内置文件、搜索和 Bash 工具，权限最高为 default。不会借入父扩展，也不提供记忆、待办、Web、MCP 或再次委派的工具。会话中保存原工具和预算上限，重开后仍受当前宿主限制。没有原上限记录的旧委派会话按只读处理。普通 Bash 仍具备系统用户权限，工具列表限制无法阻止命令自行访问网络或文件。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
 
 `delegate_task` 工具卡片显示任务说明、模型、子会话和执行状态。用 `/tree` 查看会话关联。子任务需要人工审批时，当前聊天显示子会话 ID、实际工作目录和命令。按 ↑/↓ 选择一次允许或拒绝，Enter 确认，Esc 拒绝。委派限时 180 秒，包含等待审批的时间。按 Ctrl+C 停止当前任务时，聊天同时停止子任务并等待清理。已进入工具执行但结果未确认时，仍按未决工具规则处理。
 
@@ -500,7 +501,7 @@ uv run li-agent approval SESSION_ID --decision cancel --token TOKEN
 
 这些入口需要应用配置。查看和取消不调用模型，批准或拒绝后的任务继续会调用模型。CLI 决定的退出码及提示见[审批契约](../spec/approval.md#用户入口)。chat 可重新打开等待审批的会话后操作；有未决工具时仍拒绝打开执行。运行中的普通输入或模型回复不构成人工批准。
 
-标识绑定会话状态、请求参数和工作区。Bash 还绑定实际执行环境，MCP 还核对服务配置与工具声明。请求或绑定变化、标识错误时操作会失败，应重新查看，不要复用其他会话的标识。DENY 命令不能批准。缺少结构化审批标记的旧日志不能自动审批。MCP 调用超时或传输中断时，请先核实外部操作，未决请求不能重放。
+标识绑定会话状态、请求参数和工作区。Bash 还绑定实际执行环境，MCP 还核对服务配置、程序与绝对路径脚本的[文件身份](../spec/mcp.md#生命周期)和工具声明。批准须在请求生成后 15 分钟内完成。过期时请拒绝旧请求并重新发起，取消只保留原请求。请求或绑定变化、标识错误时操作会失败，应重新查看，不要复用其他会话的标识。DENY 命令不能批准。缺少结构化审批标记的旧日志不能自动审批。MCP 调用超时或传输中断时，请先核实外部操作，未决请求不能重放。
 
 批准先保存执行前日志，再运行工具。执行中 Ctrl+C 会清理进程。中止、崩溃或保存失败后，结果尚未确认的工具按未决工具处理，禁止再次批准或用 `resume` 重放。结果完整落盘后，后续从下一次模型请求继续。审批工具动作不增加模型请求步数，继续时保留原轮起点。
 
@@ -644,8 +645,8 @@ uv run li-agent import D:/exports/conversation.jsonl --workspace D:/test/agent-p
 | `trust-skills` | 持久化项目技能信任决定 | `--workspace`、`--allow/--deny` |
 | `trust-project` | 持久化项目运行设置、Skills 与静态资源包的信任决定 | `--workspace`、`--allow/--deny` |
 | `trust-extensions` | 持久化项目可执行扩展信任决定 | `--workspace`、`--allow/--deny` |
-| `packages install WHEEL` | 安装或升级本地 wheel 静态资源包 | `--scope`、`--workspace` |
-| `packages update NAME WHEEL` | 更新已安装包；失败保留旧版本 | `--scope`、`--workspace` |
+| `packages install WHEEL` | 安装或升级本地 wheel 静态资源包 | `--scope`、`--workspace`、`--sha256`、[验签参数](../spec/packages.md) |
+| `packages update NAME WHEEL` | 更新已安装包，失败保留旧版本 | `--scope`、`--workspace`、`--sha256`、[验签参数](../spec/packages.md) |
 | `packages pin NAME VERSION` | 在已安装版本间固定活动版本 | `--scope`、`--workspace` |
 | `packages list` | 列出包名、活动版本、来源与已安装版本 | `--scope`、`--workspace` |
 | `packages remove NAME` | 移除包及其全部版本 | `--scope`、`--workspace` |
@@ -850,7 +851,7 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 | --- | --- | --- |
 | `default` | 工作区内，保留已授权技能读取 | 工作区是起始目录，可访问区外 |
 | `read-only` | 只开放已启用的 read、grep、find、ls | 禁用，含 ! 和 !! |
-| `workspace-write` | 工作区内读写，保留已授权技能读取 | 仅 macOS 本地写入沙箱，隔离不可用则拒绝 |
+| `workspace-write` | 工作区内读写，保留已授权技能读取 | macOS 限制写入，Linux 使用 Bubblewrap，隔离不可用则拒绝 |
 | `full-access` | 可访问系统用户有权访问的区外路径 | 无项目写入沙箱，仍检查命令 |
 
 `ask` 遇 ASK 暂停，非交互入口返回暂停状态。用同一权限参数查看并决定请求。`never` 遇 ASK 直接拒绝，只有显式选用 **full-access + never** 且没有项目限定时才自动执行 ASK。DENY 始终拒绝。选择完全访问前，请确认任务需要读写项目外文件。
@@ -859,11 +860,75 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 
 项目设置、模型输入、历史和分叉记录均不能授予权限。Plan、Review、Minimal、宿主上限和工具白名单继续生效。项目写入限制下关闭扩展工具、委派、记忆及待办工具。进程内插件仍是受信代码。权限模式不隔离网络、应用日志或会话存储。
 
+### 工具环境中的密钥
+
+Bash 不再自动获得 Li-Agent 的模型、搜索和 RPC 凭据变量，也会排除用户设置中的 `apiKeyEnv` 变量。普通构建变量仍可用。grep 和 find 只向 rg 传递少量目录变量。若这些工具提示用户设置或凭据引用无效，请检查 `~/.coding-agent/settings.json`。更改环境后，旧审批可能需要重新确认。
+
+请将凭据放在项目外。内置文件工具拒绝 .env、私钥和仓库元数据等常见路径，具体见[工具契约](../spec/tools.md)。普通 Bash 仍能访问当前用户可读的文件。Linux 受限 Bash 能看到整个工作区，含其中的密钥、套接字和挂载点。请使用不含这些内容的独立目录。长输出日志保存在本地，请核对后自行清理。
+
+新审批自提出起 15 分钟内有效，超时后请拒绝旧请求并重新发起。旧记录使用会话日志的修改时间。若结果未确认，请先检查实际文件及进程，禁止自动重放。
+
+紧急停用时在用户主目录的 .coding-agent 下创建名为 STOP 的空文件。运行时在后续工具、模型请求及 MCP 启动前检查。需要立即中止时请同时用 Ctrl+C 取消，核对未决记录。解除风险后移走 STOP 并重新启动。此开关不隔离受信插件代码，也不禁止直接调用底层函数。
+
+请将敏感文件放在受保护位置。按变量名过滤无法防止命令从磁盘或其他变量读取同一份密钥。[适用范围](../spec/tools.md#tool-environment)
+
+### Linux 工具插件隔离
+
+工具型插件可通过用户级设置启用独立进程。启用前在工作区外安装 Bubblewrap，并确认系统提供 /usr/bin/python3 和可用的用户命名空间。用户目录的 `~/.coding-agent/settings.json` 顶层设置示例如下。把项目根、入口文件的可信 SHA-256 及工具声明替换为实际值。
+
+```json
+{
+  "isolatedPlugins": {
+    "/work/demo": {
+      "project:demo": {
+        "sha256": "<入口文件的64位小写十六进制摘要>",
+        "tools": {
+          "sample": {
+            "description": "格式化输入文本",
+            "parameters": {
+              "type": "object",
+              "properties": {"text": {"type": "string"}},
+              "required": ["text"]
+            }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+使用现有 .coding-agent/plugins/demo.py 和 demo.json，清单仅声明 tools 能力，不声明配置键。入口用 register(ctx) 调用 ctx.tools.register 注册同名 Tool。用户目录插件将 project:demo 换为 user:demo。此模式仅支持无状态的工具和系统 Python 标准库，不提供宿主回调、项目文件或网络。可返回 ToolResult 的成功标记和文本，不能传回图片、审批或授权信息。工具参数是插件能看到的数据，避免传入私密内容。
+
+只要配置中存在 isolatedPlugins，CLI 就会对所有项目关闭进程内扩展加载，未列出的项目没有隔离工具。显式禁用扩展也禁止隔离工具。SDK 可设置 `Config(isolate_plugins=True, ...)`，授权仍取自用户文件。变更后重启客户端，检查 /tools。移除单个授权会使其已有工具失效。保持空对象可继续关闭宿主扩展。删除整个字段前先核对旧扩展授信，防止重启后恢复进程内运行。隔离失败时不会自动切回宿主执行。
+
+### 调用限额与安全记录
+
+在用户目录 ~/.coding-agent/settings.json 顶层按需加入以下字段。项目配置不能修改这些字段。以下示例允许每个父会话及其委派子任务合计预留 40 次模型请求和 80 次工具分发。
+
+```json
+{
+  "maxModelRequests": 40,
+  "maxToolCalls": 80,
+  "maxActiveSeconds": 600,
+  "maxParallelCalls": 3,
+  "securityAudit": true
+}
+```
+
+四项上限均为正整数，默认不限。maxActiveSeconds 按至少一项受控调用在途的累计秒数计时，重叠区间只算一次。maxParallelCalls 限制同时预留的调用数，等待子任务的委派工具不占用并发槽。单独打开 securityAudit 或设置任一上限就会记录两类计数。主请求、重试和摘要分别计次。工具请求交给 Bash 做策略判断和经批准后真正执行是两次分发。失败或中断不退回预留次数。超额拒绝对应的新分发，浏览器停止和运行时清理不消耗分发额度。恢复或重新打开同一个会话继续计数。独立新会话、其他存储、手工输入的本地 shell 快捷命令和直接调用底层函数不纳入此计数。
+
+运行 `uv run li-agent diagnose SESSION_ID --security` 查看 JSON。用 request 关联提议、分发及结果。exhausted 表示额度耗尽，revoked 表示执行资格失效，unknown 或只有 dispatch 时请核对文件和服务端记录，避免重复执行。写入失败时先停止后续操作，检查会话目录权限、剩余空间和记录完整性，核实现场后再恢复。
+
+计数和最近 2048 条事件保存在会话目录的父会话 ID 对应的 .security.json 文件，临时模式只存在内存。该文件独立于会话正文，归档或清除会话时不会自动删除。父子任务均已结束且无需恢复、追溯时再清理对应文件。删除文件会丢失计数。请使用受保护的独立会话目录。在 POSIX 系统上可在开始新审计前，使用受信密钥管理工具在 `~/.coding-agent/audit.key` 放置 32 字节随机二进制密钥。文件应由当前用户独占，权限 0600，禁止链接。已启用的磁盘审计将用 HMAC-SHA256 校验记录和所属父会话。启用此选项后，已有未认证记录将无法继续追加，请保留历史并开新会话。密钥丢失、内容被修改或记录被调换时会拒绝读取或追加。该检查无法识别删除、回滚到旧副本或能同时取得密钥的同账户程序。
+
+在 `~/.coding-agent/` 下创建 `STOP-父会话ID` 可停用该父会话的委派子任务。全局 STOP 也会尝试取消在途模型请求、工具和已批准命令。运行时约每 150 毫秒检查一次，阻塞中的同步代码可能延迟响应。取消无法撤回已发生的外部操作。宿主崩溃可能留下仍在占用的计数，请先核对实际状态。
+
 ### 路径与执行边界
 
 默认情况下，edit、write 检查解析后的路径并限制在绑定工作区内；read 另允许当前已登记技能的只读资源，范围见下方 Skills 说明。write 可以创建文件和父目录，也可以替换文件内容；edit 用于精确局部修改。默认模型可调用 read、bash、edit、write，可选启用 grep、find、ls。
 
-需要把模型工具的写入限定在项目内时，把工作区设为目标目录，在任务里单独写明“写入范围：项目内”。识别后整个会话沿用该限制，审批也不放宽范围。macOS 本地 Bash 的临时文件和长输出日志会写入项目，注意不要误提交。其他平台在此模式下无法运行 Bash。任意自然语言表述或子目录名称不保证被识别，详见[工具契约](../spec/tools.md#project-only)。
+需要把模型工具的写入限定在项目内时，把工作区设为目标目录，在任务里单独写明“写入范围：项目内”。识别后整个会话沿用该限制，审批也不放宽范围。macOS 本地 Bash 的临时文件和长输出日志会写入项目，注意不要误提交。Linux 需要系统 Bash 和可信的 /usr/bin/bwrap 或 ~/.local/bin/bwrap。命令在 /work 访问项目，/tmp 是独立临时目录，不能访问宿主网络。其余平台拒绝受限 Bash。任意自然语言表述或子目录名称不保证被识别，详见[工具契约](../spec/tools.md#project-only)。
 
 默认情况下，Bash 的工作区是初始目录，命令规则会拒绝部分危险命令或暂停需审批的命令；这**不构成文件系统沙箱**。命令仍可能访问工作区之外的路径。使用前应理解任务和所用项目的风险。
 
@@ -936,7 +1001,7 @@ li-agent run --permissions workspace-write --approval-policy never --json "检�
 
 - 仅用新配置时，移除旧 `AGENT_MODEL` 行或改为完整的 `@服务商/模型`，显式空值会覆盖用户默认。保留旧三项并以普通模型名启动时，旧目录与新增的限定名同时可选。相同模型名按服务商区分。独立目录只看各自的 `models`，原生协议不接受 `reasoningEffort`。
 - 在聊天中输入 `/model` 查看目录，输入 `/model @google/your-gemini-model` 选择。已有会话跨端点时先核对提示中的目标和历史范围，愿意传送再输入 `/model @google/your-gemini-model --confirm-history`。不愿传送就保留当前选择，或用 `/new` 新建会话再选。切换操作本身不发请求，下一次追问、恢复或摘要使用新端点。运行中不能切换，不会自动重放工具。
-- 会话保存限定名和服务商、协议、地址的摘要。重开时重新匹配本地配置，缺失或地址变化会阻止发送。启用多服务商后，旧会话首次发送前也需明确绑定。跨端点分支摘要会被阻止。历史用户图片不兼容、工具参数无法转换时保留原选择，历史工具截图在纯文本模型上沿用省略规则。
+- 新会话保存服务商、协议和地址的摘要，单端点配置也会绑定。多服务商还保存限定名。旧单端点会话没有原始地址可供比对。重开时重新匹配本地配置，缺失或地址变化会阻止发送。启用多服务商后，旧会话首次发送前也需明确绑定。跨端点分支摘要会被阻止。历史用户图片不兼容、工具参数无法转换时保留原选择，历史工具截图在纯文本模型上沿用省略规则。
 - [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) 使用 [SSE 分块](https://platform.claude.com/docs/en/build-with-claude/streaming)，未指定输出上限时请求 8192 token。[Gemini streamGenerateContent](https://ai.google.dev/api/generate-content) 使用 SSE 中完整的 `functionCall` 和对应的 `functionResponse`，同端点同模型续接时回传工具签名。未启用可选的增量参数模式，遇到不完整参数会停止。两者复用原工具权限、审批和事件循环。仅完成模拟测试，未验证真实账号、模型限制和计费。
 
 ### 用量与成本估算

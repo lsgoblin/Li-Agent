@@ -1,6 +1,7 @@
 """Rich 终端展示，供 CLI 消费运行结果与后续流式事件。"""
 
 import asyncio
+from dataclasses import replace
 import json
 from time import monotonic
 import os
@@ -11,14 +12,14 @@ from pathlib import Path
 from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
-from rich.markdown import Markdown
+from .delta_guard import DeltaGuard
 from rich.live import Live
-from .transcript import TERMINAL_MARKDOWN_THEME, Transcript
+from .transcript import TERMINAL_MARKDOWN_THEME, Transcript, safe_text, SafeMarkdown, field_text
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
 from coding_agent.config import PRICE_BUCKETS, ApprovalConfig, Config, ModelPricing
-from coding_agent.core.export import mcp_arguments, redact
+from coding_agent.core.export import known_keys, mcp_arguments, redact
 from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE
 from coding_agent.core.metrics import estimate_model_cost
 from .status import metrics_text
@@ -29,8 +30,7 @@ status_console = Console(stderr=True)
 
 def terminal_text(text: str) -> str:
     """将终端控制码变为可见文本，保留换行和制表符。"""
-    return "".join(c if c in "\n\t" or (ord(c) >= 32 and not 127 <= ord(c) < 160)
-                   else ascii(c)[1:-1] for c in text)
+    return safe_text(text)
 
 
 def tool_preview(text: str, width: int, *, lines: int = 12, hint: str = "--verbose-tools 查看完整返回") -> str:
@@ -58,7 +58,7 @@ def bash_output(meta, width, *, expanded=False):
             end = truncation["total_lines"]
             warnings.append(f"输出截断：显示 {end - truncation['output_lines'] + 1}～{end} / {end} 行")
     if meta.get("full_output_path"):
-        warnings.append("完整日志：" + meta["full_output_path"])
+        warnings.append("完整日志：" + field_text(meta["full_output_path"]))
     if meta.get("timed_out"):
         warnings.append("命令执行超时")
     if meta.get("cancelled"):
@@ -81,14 +81,22 @@ def approval_text(request: dict, config: Config | ApprovalConfig, *, interactive
         call = request["call"]
         name = call["function"]["name"]
         _, service, key = name.split("__", 2)
-        lines = ["MCP 调用（仅此一次）", "工作区  " + redact(request["workspace"], secrets),
+        lines = ["MCP 调用（仅此一次）", "工作区  " + field_text(redact(request["workspace"], secrets)),
                  f"服务  {service} · 工具  {key}",
-                 "参数  " + mcp_arguments(call["function"]["arguments"], secrets),
+                 "参数  " + field_text(mcp_arguments(call["function"]["arguments"], secrets)),
                  "服务可产生外部副作用，请核实参数后决定。"]
         if not interactive:
-            lines.append(f"approval_token={request['token']} call_id={redact(call['id'], secrets)}")
+            lines.append(f"approval_token={request['token']} call_id={field_text(redact(call['id'], secrets))}")
         return "\n".join(lines)
-    safe = redact(request, secrets)
+
+    def fields(value):
+        if isinstance(value, dict):
+            return {field_text(k): fields(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [fields(v) for v in value]
+        return field_text(value) if isinstance(value, str) else value
+
+    safe = fields(redact(request, secrets))
     args = safe.get("arguments") or {}
     exec_args = safe.get("execution_arguments") or {}
     binding = safe.get("execution_binding") or {}
@@ -547,13 +555,14 @@ EMPTY_ANSWER_NOTICE = "模型未给出最终答复，本轮未完成。请先核
 
 
 def render_state(state: AgentState, *, show_content: bool = True, show_bash_results=False, expanded_tools=False) -> None:
+    secrets = Config.export_secrets_from_env()
     if state.session_id:
         console.print(f"session_id={state.session_id}", markup=False)
-    console.print(f"stop_reason={state.stop_reason} steps={state.step}")
+    console.print(f"stop_reason={field_text(redact(state.stop_reason, secrets))} steps={state.step}", markup=False)
     if state.stop_reason == "model_empty_answer":
         console.print(EMPTY_ANSWER_NOTICE)
     if state.stop_reason == "context_overflow" and state.context_error:
-        console.print(state.context_error, markup=False, highlight=False, emoji=False)
+        console.print(terminal_text(redact(state.context_error, secrets)), markup=False, highlight=False, emoji=False)
     if state.stop_reason == "context_overflow" and any(m.get("images") for m in state.messages):
         count = sum(len(m.get("images") or ()) for m in state.messages)
         console.print(
@@ -568,7 +577,7 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
             call = calls.get(message.get("tool_call_id"), {})
             if message.get("role") != "tool" or call.get("name") != "bash":
                 continue
-            body = terminal_text(message.get("content", ""))
+            body = terminal_text(redact(message.get("content", ""), secrets))
             status = body.split("\n", 1)[0]
             warning = ""
             if body.endswith("]") and "\n[输出已截断" in body:
@@ -580,7 +589,7 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
                     body = f"…（此前省略 {len(wrapped)-5} 个显示行）\n" + "\n".join(line.plain for line in wrapped[-5:])
                     if "exit_code=" in status:
                         body = status + "\n" + body
-            arguments = terminal_text(call.get("arguments", ""))
+            arguments = terminal_text(redact(call.get("arguments", ""), secrets))
             if not expanded_tools:
                 arguments = tool_preview(arguments, console.width, lines=3)
             console.print("[Bash 最终结果]\n" + arguments + "\n" + body + ("\n" + warning if warning else ""), markup=False, highlight=False, emoji=False)
@@ -591,8 +600,8 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
     if last.get("role") != "assistant" or last.get("tool_calls"):
         return
 
-    content = last.get("content")
-    reasoning = last.get("reasoning_content")
+    content = redact(last.get("content"), secrets)
+    reasoning = redact(last.get("reasoning_content"), secrets)
     if isinstance(reasoning, str) and reasoning.strip():
         thinking = "[thinking · 接口返回]\n" + terminal_text(reasoning)
         status_console.print(Text(thinking, style="dim italic") if console.is_terminal else thinking,
@@ -600,7 +609,7 @@ def render_state(state: AgentState, *, show_content: bool = True, show_bash_resu
     if isinstance(content, str) and content.strip():
         status_console.print("[正文]", markup=False)
         console.print()
-        console.print(Markdown(terminal_text(content)) if console.is_terminal else terminal_text(content),
+        console.print(SafeMarkdown(terminal_text(content), hyperlinks=False) if console.is_terminal else terminal_text(content),
                       markup=False, highlight=False, emoji=False)
 
 
@@ -609,7 +618,7 @@ def render_turn_diagnostics(event: RunEvent, status=None) -> None:
         return
     for key, label in (("skill_diagnostics", "技能"), ("extension_diagnostics", "扩展")):
         for diagnostic in event.data.get(key, ()):
-            line = f"[{label}] {diagnostic}"
+            line = f"[{label}] {field_text(str(diagnostic))}"
             if status is None:
                 console.print(line, markup=False, highlight=False)
             else:
@@ -620,6 +629,9 @@ class StreamRenderer:
     """仅消费事件；不修改运行状态或执行存储操作。"""
 
     def __init__(self, model: str, *, verbose_tools: bool = False, chat_status=None, ui=None) -> None:
+        config = getattr(chat_status, "config", None)
+        self._secrets = (*known_keys(config), *Config.export_secrets_from_env())
+        self._guard = DeltaGuard(self._secrets)
         self.model = model
         self.verbose_tools = verbose_tools
         self.message_index: int | None = None
@@ -705,6 +717,7 @@ class StreamRenderer:
             self.line_open = False
 
     def status(self, text: str) -> None:
+        text = terminal_text(redact(text, self._secrets))
         if self.transcript is not None and self.transcript.full_screen:
             self.transcript.notice(text)
             return
@@ -712,6 +725,22 @@ class StreamRenderer:
         status_console.print(text, markup=False, highlight=False, emoji=False, soft_wrap=True)
 
     def __call__(self, event: RunEvent) -> None:
+        for safe in self._guard.feed(event):
+            data = safe.data.copy()
+            for key in ("model", "arguments", "text", "reason", "step_description"):
+                if key in data:
+                    data[key] = redact(data[key], self._secrets)
+            for key in ("tool_name", "tool_call_id"):
+                if key in data:
+                    data[key] = field_text(redact(data[key], self._secrets))
+            if (reason := data.get("stop_reason")) and reason.startswith("model_"):
+                data["stop_reason"] = field_text(redact(reason, self._secrets))
+            if result := data.get("result"):
+                data["result"] = replace(result, content=redact(result.content, self._secrets),
+                                         meta=redact(result.meta, self._secrets))
+            self._display(replace(safe, data=data))
+
+    def _display(self, event: RunEvent) -> None:
         render_turn_diagnostics(event, self.status)
         if self.chat_status is not None:
             self.chat_status.observe(event)

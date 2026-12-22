@@ -232,6 +232,12 @@ async def test_main_budget_records_prefix_usage_and_reverts_after_missing_usage(
     state = await app.run_task("read note", config, store=store)
     assert state.finished and state.tokens_in == 500
     next_config = replace(config, model="second", base_url="http://127.0.0.1:2")
+    with pytest.raises(ValueError, match="端点"):
+        await app.submit_turn(state.session_id, "continue", next_config, store=store)
+    with pytest.raises(ValueError, match="confirm-history"):
+        await app.switch_model(state.session_id, "second", next_config, store=store, confirm_history="false")
+    assert len(requests) == 3
+    await app.switch_model(state.session_id, "second", next_config, store=store, confirm_history=True)
     continued = await app.submit_turn(state.session_id, "continue", next_config, store=store)
     assert continued.finished and continued.tokens_in == 500
     estimates = [estimate_prompt_tokens(view, tools=tools) for view, tools in requests]

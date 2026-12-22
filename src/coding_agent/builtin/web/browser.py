@@ -5,13 +5,14 @@ from collections import deque
 from contextlib import AsyncExitStack, suppress
 from importlib.util import find_spec
 import json
+import os
 from pathlib import Path
 import re
 from secrets import token_hex
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urlsplit
 
 from ...core.images import image_from_bytes
-from ...plugin_runtime.network import WebError, number, origin, url_parts
+from ...plugin_runtime.network import WebError, configured_origin, number, origin, url_parts
 from . import Output
 
 ACTIONS = [
@@ -87,6 +88,23 @@ class Browser:
         await self.stack.aclose()
         self.attached = False
 
+    def form_targets(self, url):
+        # A CSP path ending in "/" grants its entire subtree. Only exact endpoints are valid.
+        targets = self.net.options.get("form_urls", ())
+        if not isinstance(targets, (list, tuple)):
+            raise WebError("form_urls 必须是网址列表。")
+        source = origin(url_parts(url))
+        allowed = []
+        for target in targets:
+            parts = url_parts(target)
+            if (not re.fullmatch(r"/[A-Za-z0-9._~/-]+", parts.path) or parts.path.endswith("/")
+                    or set(parts.path.split("/")) & {".", ".."} or "?" in target or "#" in target
+                    or not re.fullmatch(r"[A-Za-z0-9.-]+(?::[0-9]+)?|\[[0-9a-fA-F:]+\](?::[0-9]+)?", parts.netloc)):
+                raise WebError("form_urls 需要无查询参数的精确提交地址。")
+            if origin(parts) == source:
+                allowed.append(target)
+        return allowed
+
     async def route(self, route):
         """Fulfill through the pinned host transport. Never continue via Chromium's resolver."""
         task = asyncio.current_task()
@@ -98,11 +116,27 @@ class Browser:
                 raise WebError("方法未授权")
             if req.method == "POST" and self.net.options.get("allow_post") is not True:
                 raise WebError("POST 未授权")
+            if req.post_data_buffer and req.method != "POST":
+                raise WebError("非 POST 请求不允许携带正文")
             if req.post_data_buffer and len(req.post_data_buffer) > 256_000:
                 raise WebError("请求体超限")
             headers = {k: v for k, v in (await req.all_headers()).items()
                        if k in ("accept", "content-type", "origin", "cookie", "user-agent",
                                 "access-control-request-method", "access-control-request-headers")}
+            if headers.get("content-type", "").strip().lower().startswith("multipart/"):
+                raise WebError("文件上传未授权")
+            cookie_origin = self.net.options.get("cookie_origin")
+            cookies = cookie_origin is not None and configured_origin(cookie_origin) == origin(url_parts(req.url))
+            if not cookies:
+                headers.pop("cookie", None)
+            if req.method == "POST":
+                if (req.url not in self.form_targets(req.url) or "origin" not in headers
+                        or configured_origin(headers["origin"]) != origin(url_parts(req.url))):
+                    raise WebError("POST 未授权或非同源提交")
+                if headers.get("content-type", "").partition(";")[0].strip().lower() not in (
+                    "application/x-www-form-urlencoded", "application/json"
+                ):
+                    raise WebError("提交类型未授权")
             if req.is_navigation_request():
                 self.blocked.discard(req.frame)
             current = req.url
@@ -112,8 +146,7 @@ class Browser:
                     break
                 if req.method != "GET" or not res.headers.get("location"):
                     raise WebError("不重放非 GET 请求或空跳转")
-                target = urljoin(current, res.headers["location"])
-                self.net.target(target)
+                target = self.net.redirect(current, res.headers["location"])
                 if req.is_navigation_request():
                     # Playwright routes only the first leg of an HTTP redirect. Force a fresh
                     # navigation so the next document has the correct origin and a new check.
@@ -140,6 +173,13 @@ class Browser:
                                 if k in ("content-type", "content-language", "content-security-policy",
                                          "set-cookie", "x-content-type-options", "x-frame-options",
                                          "cross-origin-resource-policy") or k.startswith("access-control-")}
+            if not cookies:
+                response_headers.pop("set-cookie", None)
+            # Chromium enforces this on native GET and POST forms, including script-initiated
+            # submissions. Keep any policy supplied by the site as a separate conjunction.
+            targets = " ".join(self.form_targets(current)) or "'none'"
+            existing = response_headers.get("content-security-policy")
+            response_headers["content-security-policy"] = (existing + ", " if existing else "") + "form-action " + targets
             await route.fulfill(status=res.status, headers=response_headers, body=res.data)
             self.traffic.append(f"{res.status} {label}")
         except Exception as exc:
@@ -216,8 +256,13 @@ class Browser:
             else:
                 if not Path(driver.chromium.executable_path).is_file():
                     raise WebError("未安装 Chromium，请运行 python -m playwright install chromium。")
+                # Chromium has no reason to inherit host tokens or proxy configuration.
+                names = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "TEMP", "TMP", "WINDIR", "SYSTEMROOT",
+                         "USERPROFILE", "LOCALAPPDATA", "APPDATA", "LD_LIBRARY_PATH", "DISPLAY",
+                         "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "XAUTHORITY")
+                environment = {key: os.environ[key] for key in names if key in os.environ}
                 browser = await driver.chromium.launch(channel="chromium", headless=headless, chromium_sandbox=True,
-                                                       args=ARGUMENTS, timeout=timeout)
+                                                       env=environment, args=ARGUMENTS, timeout=timeout)
                 pending.push_async_callback(browser.close)
             context = await browser.new_context(accept_downloads=False, service_workers="block", proxy=DENY_PROXY,
                                                 viewport={"width": 1280, "height": 800})
@@ -299,6 +344,7 @@ class Browser:
             mode = self.net.options.get("headless", True) if headless is None else headless
             if action == "start" and self.context and not self.attached and self.headless is mode:
                 return Output(self.status(), "browser")
+            self.net.check()
             await self.start(action == "attach", mode)
             return Output(self.status(), "browser")
         if action == "open" or (action == "new_tab" and url is not None):
@@ -338,14 +384,35 @@ class Browser:
         elif action == "snapshot":
             return Output(await self.snapshot(), safe_url(page.url))
         elif action == "click":
-            await (await self.element(ref)).click()
+            control = await self.element(ref)
+            # Give immediate feedback instead of waiting for a navigation that CSP blocks.
+            # The response policy and request route remain authoritative for dynamic pages.
+            form = await control.evaluate("""el => {
+                const button = el.closest('button,input')
+                if (!button?.form || !['submit', 'image'].includes(button.type)) return null
+                return [button.hasAttribute('formaction') ? button.formAction : button.form.action,
+                        button.hasAttribute('formmethod') ? button.formMethod : button.form.method,
+                        button.ownerDocument.URL]
+            }""")
+            if form:
+                endpoint, method, owner = form
+                if (endpoint not in self.form_targets(owner)
+                        or (method == "post" and self.net.options.get("allow_post") is not True)):
+                    raise WebError("表单提交未授权。")
+            await control.click()
         elif action == "fill":
             if not isinstance(text, str) or len(text) > 4096:
                 raise WebError("fill 需要 text，最多 4096 字。")
+            self.net.check_payload(text)
             await (await self.element(ref)).fill(text)
         elif action == "press":
             if not isinstance(key, str) or not 1 <= len(key) <= 50:
                 raise WebError("press 需要 key。")
+            keys = {k.casefold() for k in key.split("+")}
+            if (keys & {"control", "meta", "controlormeta"} and
+                    keys & {"v", "c", "x", "keyv", "keyc", "keyx", "insert"}
+                    or "shift" in keys and keys & {"insert", "delete"}):
+                raise WebError("浏览器不允许剪贴板快捷键。")
             if ref is not None:
                 await (await self.element(ref)).press(key)
             else:

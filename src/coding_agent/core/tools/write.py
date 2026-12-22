@@ -1,29 +1,20 @@
 """创建或完整覆盖工作区中的 UTF-8 文本文件。"""
 
-import os
-import shutil
+from .file_access import replace_file
 from pathlib import Path
 
 from agent_core.tools import Tool, ToolResult
-from coding_agent.core.disk import run_disk, staged_write
+from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
 
 
 def _write_text(path: str, content: str, workspace_root: str, full_access: bool = False) -> ToolResult:
     target = (Path(workspace_root).resolve() / path).resolve()
-    if SafetyPolicy(workspace_root, full_access).check_path(target) is not Decision.ALLOW:
+    if SafetyPolicy(workspace_root, full_access).check_path(path, expected=target) is not Decision.ALLOW:
         return ToolResult(False, "路径不在可访问的工作区内。")
 
-    exists = target.exists()
-    if exists and not target.is_file():
-        return ToolResult(False, "目标必须是文件路径。")
-
     data = content.encode("utf-8")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with staged_write(target, data) as temporary:
-        if exists:
-            shutil.copymode(target, temporary)
-        os.replace(temporary, target)
+    exists = replace_file(target, data)
 
     action = "已覆盖" if exists else "已创建"
     return ToolResult(True, f"{action} {path}（{len(data)} 字节）。",

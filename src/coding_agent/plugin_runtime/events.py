@@ -18,8 +18,11 @@ class PluginEvents:
         self.failed = False
 
     async def authorized(self):
-        from ..core.extensions import can_borrow_extensions
-        return not self.extensions.active or await run_disk(can_borrow_extensions, self.extensions, self.config)
+        from ..core.extensions import can_borrow_extensions, sources_current
+        return not self.extensions.active or (
+            await run_disk(can_borrow_extensions, self.extensions, self.config)
+            and await run_disk(sources_current, self.extensions)
+        )
 
     async def emit(self, kind, **data):
         if await self.authorized():
@@ -35,7 +38,7 @@ class PluginEvents:
             for plugin_id in self.protected:
                 if not await run_disk(selected, self.config, plugin_id):
                     return False
-        return await self.authorized()
+        return not await run_disk(self.config.execution_stopped) and await self.authorized()
 
     async def start(self):
         if not await self.allow("before_agent_start"):

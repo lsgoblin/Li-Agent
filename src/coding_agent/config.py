@@ -104,6 +104,28 @@ def read_settings(path: Path, *, parse_float=float) -> dict:
     return value
 
 
+def credential_env_names(*, strict: bool = True) -> set[str]:
+    """工具启动时严格检查。离线导出尽量保留所有可识别的脱敏项。"""
+    names = {"AGENT_API_KEY", "AGENT_RPC_TOKEN", "LI_AGENT_TAVILY_SEARCH_KEY", "LI_AGENT_DEEPSEEK_SEARCH_KEY"}
+    try:
+        providers = read_settings(Path.home() / ".coding-agent/settings.json").get("providers", {})
+    except ValueError:
+        if strict:
+            raise
+        return names
+    if not isinstance(providers, dict):
+        if strict:
+            raise ValueError("providers 必须是对象。")
+        return names
+    for item in providers.values():
+        ref = item.get("apiKeyEnv") if isinstance(item, dict) else None
+        if isinstance(ref, str) and re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", ref):
+            names.add(_env_name(ref))
+        elif strict:
+            raise ValueError("服务商的 apiKeyEnv 必须是环境变量名。")
+    return names
+
+
 PROJECT_RESOURCE_TRUST = "trustedProjectResources"
 
 
@@ -390,6 +412,11 @@ class Config(PermissionOptions):
     base_url: str
     model: str
     max_steps: int | None = None
+    max_model_requests: int | None = field(default=None, kw_only=True)
+    max_tool_calls: int | None = field(default=None, kw_only=True)
+    max_active_seconds: int | None = field(default=None, kw_only=True)
+    max_parallel_calls: int | None = field(default=None, kw_only=True)
+    security_audit: bool = field(default=False, kw_only=True)
     no_progress_limit: int = 3
     # 文件工具的工作区根目录，也是 Bash 的初始目录。
     workspace: str = "."
@@ -425,6 +452,9 @@ class Config(PermissionOptions):
     allowed_tools: tuple[str, ...] | None = field(default=None, kw_only=True)
     preset_plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
     plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
+    _delegated_from: str | None = field(default=None, repr=False, kw_only=True)
+    _delegated_tools: tuple[str, ...] | None = field(default=None, repr=False, kw_only=True)
+    isolate_plugins: bool = field(default=False, kw_only=True)
     plugin_grants: dict[str, tuple[str, ...]] = field(default_factory=dict, kw_only=True, repr=False)
     providers: dict[str, Provider] = field(default_factory=dict, repr=False)
     image_models: tuple[str, ...] = ()
@@ -433,6 +463,7 @@ class Config(PermissionOptions):
     _runtime_base: dict | None = field(default=None, repr=False, compare=False, kw_only=True)
     # replace 会复制这些来源信息，即使调用方已经改写 workspace。
     _bound_workspace: Path | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _workspace_identity: tuple[int, int] | None = field(default=None, repr=False, compare=False, kw_only=True)
     _bound_root: Path | None = field(default=None, repr=False, compare=False, kw_only=True)
     _resolved_runtime: dict | None = field(default=None, repr=False, compare=False, kw_only=True)
     _chat_budget: bool = field(default=False, kw_only=True, repr=False)
@@ -448,9 +479,26 @@ class Config(PermissionOptions):
         # 首次绑定时保留宿主下限。分叉、打开和用户切换只替换会话部分。
         return replace(self, plan_mode=self.host_plan_mode or enabled, _host_plan_mode=self.host_plan_mode)
 
+    def execution_stopped(self) -> bool:
+        """A parent-specific marker revokes all its children without stopping unrelated work."""
+        names = ["STOP"]
+        if self._delegated_from:
+            names.append("STOP-" + self._delegated_from)
+        for name in names:
+            try:
+                (Path.home() / ".coding-agent" / name).lstat()
+            except FileNotFoundError:
+                continue
+            except (OSError, RuntimeError):
+                return True
+            return True
+        return False
+
     def check_workspace_binding(self) -> None:
         path = Path(self.workspace).resolve()
-        if path != self._bound_workspace or project_root(path) != self._bound_root:
+        info = path.stat()
+        if (path != self._bound_workspace or project_root(path) != self._bound_root
+                or (info.st_dev, info.st_ino) != self._workspace_identity):
             raise ValueError("工作区或项目根已变化，请重新构建 Agent。")
 
     def plugin_settings(self):
@@ -478,7 +526,7 @@ class Config(PermissionOptions):
                 if getattr(self, name) is True
             })
         if self._runtime_base is None:
-            return replace(self, workspace=str(path), _bound_workspace=path, _bound_root=root)
+            return replace(self, workspace=str(path), _bound_workspace=path, _bound_root=root, _workspace_identity=None)
         # 宿主用 replace 修改过的值退出后续项目覆盖，跨多次切换仍生效。
         base = {name: item for name, item in self._runtime_base.items()
                 if getattr(self, name) == self._resolved_runtime[name]}
@@ -496,7 +544,7 @@ class Config(PermissionOptions):
                     values[name] = (value, f"{target} [runtime.{key}]")
         for name in values.keys() & origins.keys():
             origins[name] = values[name]
-        return replace(self, workspace=str(path), _bound_workspace=path, _bound_root=root, _budget_origins=origins,
+        return replace(self, workspace=str(path), _bound_workspace=path, _bound_root=root, _workspace_identity=None, _budget_origins=origins,
                        _runtime_base=base, _resolved_runtime=None,
                        **{key: value for key, (value, _) in values.items()})
 
@@ -516,6 +564,8 @@ class Config(PermissionOptions):
             object.__setattr__(self, "image_models", tuple(k for k,v in self.model_profiles.items() if v.image_input))
         if self.permission_limit not in PERMISSIONS:
             raise ValueError("宿主权限上限无效")
+        if type(self.isolate_plugins) is not bool:
+            raise ValueError("isolate_plugins 必须是布尔值")
         if type(self.plan_mode) is not bool or type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
             raise ValueError("无效的只读或插件授权配置")
         for name in ("preset_plugin_config", "plugin_config"):
@@ -528,6 +578,9 @@ class Config(PermissionOptions):
                 raise ValueError("工具和权限列表必须为字符串元组")
         if self._bound_workspace is None:
             object.__setattr__(self, "_bound_workspace", Path(self.workspace).resolve())
+        if self._workspace_identity is None and self._bound_workspace.is_dir():
+            info = self._bound_workspace.stat()
+            object.__setattr__(self, "_workspace_identity", (info.st_dev, info.st_ino))
         if self._bound_root is None:
             object.__setattr__(self, "_bound_root", project_root(self._bound_workspace))
         if self._runtime_base is not None and self._resolved_runtime is None:
@@ -563,6 +616,12 @@ class Config(PermissionOptions):
                                    "bash_fallback_encoding") from None
         if type(self.model_max_retries) is not int or not 0 <= self.model_max_retries <= 10:
             raise _ConfigError("model_max_retries 必须在 0～10 之间。", "model_max_retries")
+        for name in ("max_model_requests", "max_tool_calls", "max_active_seconds", "max_parallel_calls"):
+            limit = getattr(self, name)
+            if limit is not None and (type(limit) is not int or limit < 1):
+                raise _ConfigError(f"{name} 必须是正整数。", name)
+        if type(self.security_audit) is not bool:
+            raise _ConfigError("securityAudit 必须是布尔值。", "security_audit")
         if self.max_steps is not None and (type(self.max_steps) is not int or self.max_steps < 1):
             raise _ConfigError("max_steps 必须是大于等于 1 的整数。", "max_steps")
         fields = ("no_progress_limit", "context_token_budget", "context_safety_margin")
@@ -658,16 +717,7 @@ class Config(PermissionOptions):
 
     @classmethod
     def export_secrets_from_env(cls) -> tuple[str, ...]:
-        names = {"AGENT_API_KEY", "LI_AGENT_TAVILY_SEARCH_KEY", "LI_AGENT_DEEPSEEK_SEARCH_KEY"}
-        try:
-            providers = read_settings(Path.home() / ".coding-agent/settings.json").get("providers")
-            if isinstance(providers, dict):
-                for item in providers.values():
-                    ref = item.get("apiKeyEnv") if isinstance(item, dict) else None
-                    if isinstance(ref, str) and re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", ref):
-                        names.add(ref)
-        except ValueError:
-            pass
+        names = credential_env_names(strict=False)
         values = [os.environ.get(name, "") for name in names]
         try:
             values.extend(value for key, value in _dotenv_entries(".env") if _env_name(key) in names)
@@ -769,6 +819,10 @@ class Config(PermissionOptions):
                 set_value(_RUNTIME_FIELDS[key], value, f"{path} [runtime.{key}]")
 
         apply_settings(user_path, user_settings)
+        if "isolatedPlugins" in user_settings:
+            if not isinstance(user_settings["isolatedPlugins"], dict) or user_path.resolve() != user_path:
+                raise ValueError("用户隔离插件设置无效或路径重定向")
+            values["isolate_plugins"] = True
         runtime_base = {
             name: (values.get(name, getattr(cls, name)), sources.get(name, f"默认值 [{name}]"))
             for name in _RUNTIME_FIELDS.values() if f"AGENT_{name.upper()}" not in os.environ
@@ -834,6 +888,11 @@ class Config(PermissionOptions):
             set_value("fallback_models",
                       tuple(dict.fromkeys(m.strip() for m in models)),
                       f"{user_path} [fallbackModels]")
+        for key, name in (("maxModelRequests", "max_model_requests"), ("maxToolCalls", "max_tool_calls"),
+                          ("maxActiveSeconds", "max_active_seconds"), ("maxParallelCalls", "max_parallel_calls"),
+                          ("securityAudit", "security_audit")):
+            if key in user_settings:
+                set_value(name, user_settings[key], f"{user_path} [{key}]")
         profiles = _model_profiles(user_path, user_settings)
         set_value("model_profiles", profiles, f"{user_path} [models]")
         if "AGENT_IMAGE_MODELS" in os.environ:

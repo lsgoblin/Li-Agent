@@ -12,6 +12,7 @@ from coding_agent import app
 from coding_agent.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
 from coding_agent.core.safety import project_only
+from coding_agent.core.tools.local_bash import linux_backend
 from coding_agent.core.session import SessionStore
 from coding_agent.core.tools import build_default_registry
 from coding_agent.core.tools.bash import execute
@@ -112,7 +113,7 @@ async def test_project_write_boundary(tmp_path):
     assert outside.read_text() == "unchanged"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS scoped Bash")
+@pytest.mark.skipif(sys.platform != "darwin" and not linux_backend(), reason="requires scoped Bash")
 async def test_project_only_approval_stays_scoped(tmp_path, monkeypatch):
     root = tmp_path / "project"
     root.mkdir()
@@ -139,7 +140,7 @@ async def test_project_only_approval_stays_scoped(tmp_path, monkeypatch):
     for _ in range(2):
         assert state.stop_reason == "requires_approval"
         info = await app.approval_details(state.session_id, config, store=store)
-        assert info["env_overrides"]["TMPDIR"] == str(root.resolve())
+        assert info["env_overrides"]["TMPDIR"] == ("/tmp" if sys.platform == "linux" else str(root.resolve()))
         state = await app.decide_approval(state.session_id, info["token"], "approve", config, store=store)
     assert state.stop_reason == "done" and not (root / "local").exists()
     assert outside.read_text() == "keep" and not (tmp_path / "new").exists()

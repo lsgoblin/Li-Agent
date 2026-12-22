@@ -57,6 +57,11 @@
 | [FIX-042](#fix-042) | 缺陷 | HEAD 请求按实体长度误报超限 | 2026-12-21 | 已修 |
 | [FIX-043](#fix-043) | 缺陷 | 浏览器导航超时仍有在途请求 | 2026-12-21 | 已修 |
 | [FIX-044](#fix-044) | 测试缺陷 | Bash 中断夹具找不到 python，未等到启动标记 | 2026-12-21 | 已修 |
+| [FIX-045](#fix-045) | 缺陷 | Bash 与搜索子进程继承宿主凭据变量 | 2026-12-22 | 已修 |
+| [FIX-046](#fix-046) | 缺陷 | 单端点配置更改地址后可以直接追加旧会话 | 2026-12-22 | 已修 |
+| [FIX-047](#fix-047) | 缺陷 | 扩展入口变化后旧的已绑定调用仍然有效 | 2026-12-22 | 已修 |
+| [FIX-048](#fix-048) | 缺陷 | 运行时摘要提示变化导致冻结输入与原用量不匹配 | 2026-12-22 | 已修 |
+| [FIX-049](#fix-049) | 缺陷 | 连接中断后额外发出未计入预算的 GET | 2026-12-22 | 已修 |
 
 ---
 
@@ -330,7 +335,7 @@
 
 ## FIX-022 任务限定项目内写入时 Bash 仍能写到外部
 
-- 2026-12-16 已知限制。本地工厂对照中有工作区外临时脚本及清理记录。[macOS 本地验证](../history/log-20261216-p1.md)覆盖已识别的工作区限定任务。未识别的自然语言、独立子目录范围与其他平台的能力仍有限。
+- 2026-12-16 已知限制。本地工厂对照中有工作区外临时脚本及清理记录。[macOS 本地验证](../history/log-20261216-p1.md)覆盖已识别的工作区限定任务。Linux 另见[隔离复验](../history/log-20261222-linux-security.md)。未识别的自然语言、独立子目录范围与其他平台的能力仍有限。
 
 <a id="fix-023"></a>
 
@@ -467,3 +472,33 @@
 ## FIX-044 Bash 中断夹具找不到 python，未等到启动标记
 
 - 2026-12-21 首见 `tests/coding_agent/test_chat.py` 的真实模型中断测试返回 done。在未激活虚拟环境的 macOS 隔离复现时，Bash 报 `python: command not found`，进程启动标记不存在。`test_approval.py` 的已批准进程取消测试同条件下等待超时。已修，见[合并后复验](../history/log-20261222-mcp-approval.md)。
+
+<a id="fix-045"></a>
+
+## FIX-045 Bash 与搜索子进程继承宿主凭据变量
+
+- 2026-12-22 在 7d8d66a 的隔离副本复现。core/tools/bash_options.py 向 hook 和 Bash 传递含合成凭据的环境，core/tools/discovery.py 启动 rg 未指定独立环境。未使用真实凭据，未观察或推断对外泄露。安全开发分支已修，见[测试与边界](../history/log-20261222-tool-environment.md)。
+
+<a id="fix-046"></a>
+
+## FIX-046 单端点配置更改地址后可以直接追加旧会话
+
+- 2026-12-22，coding_agent/app.py 的会话创建与恢复。旧 test_diagnostics 用例直接变更回环地址后继续发送历史，无独立确认。新建会话场景已修，见[回环 HTTP 及附件计数](../history/log-20261222-linux-security.md#continuation)。旧单端点日志缺少原始端点标识。
+
+<a id="fix-047"></a>
+
+## FIX-047 扩展入口变化后旧的已绑定调用仍然有效
+
+- 2026-12-22，core/extensions.py 与 cli/chat.py。test_chat_defers_hot_reload_during_a_running_turn 原先在入口被替换后仍观察到旧命令输出。已修，见[旧命令、预备回调和恢复用例](../history/log-20261222-linux-security.md#continuation)。未覆盖间接依赖变化。
+
+<a id="fix-048"></a>
+
+## FIX-048 运行时摘要提示变化导致冻结输入与原用量不匹配
+
+- 2026-12-22，evals/token_baseline.py。历史计量样本的 summary 输入受运行时提示变动影响。Linux 复现四项摘要指纹不匹配，见[续验](../history/log-20261222-linux-security.md#deep-isolation)。已修，原始实测数据未变。
+
+<a id="fix-049"></a>
+
+## FIX-049 连接中断后额外发出未计入预算的 GET
+
+- 2026-12-22，plugin_runtime/network.py。Linux 三容器联测 tri1 中，web_fetch 设置 retries=0 后，受控服务在响应前断连，同一路径仍收到两次 GET。已修，见[服务端计数及断连预算回归](../history/log-20261222-linux-security.md#multi-container)。

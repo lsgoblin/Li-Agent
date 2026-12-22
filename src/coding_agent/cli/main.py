@@ -530,9 +530,15 @@ def usage_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR) -> 
 
 
 @app.command("diagnose")
-def diagnose_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR) -> None:
+def diagnose_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
+                     security: bool = typer.Option(False, "--security", help="只输出父子会话的调用计数及安全记录 JSON")) -> None:
     """离线显示模型、上下文预算、停止原因及安全建议，不展开正文。"""
     with _offline_store(sessions_dir) as store:
+        if security:
+            import json
+            from coding_agent.core.security import security_report
+            typer.echo(json.dumps(security_report(store, session_id), separators=(",", ":")))
+            return
         render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
 
 
@@ -679,12 +685,16 @@ def packages_install(
     wheel: str = typer.Argument(..., help="本地 .whl 安装包路径"),
     scope: str = _PACKAGE_SCOPE,
     workspace: str = _PACKAGE_WORKSPACE,
+    digest: str | None = typer.Option(None, "--sha256", help="可信来源提供的 SHA-256 小写摘要"),
+    public_key: str | None = typer.Option(None, "--public-key", help="独立可信的 Ed25519 PEM 公钥文件"),
+    signature: str | None = typer.Option(None, "--signature", help="原始 wheel 的二进制分离签名文件"),
     executable: bool = typer.Option(False, "--executable", help="同时提取扩展入口，安装时不运行"),
 ) -> None:
     """安装或升级本地 wheel。"""
     from coding_agent.core.packages import install
     with _command_errors(OSError, ValueError):
-        info = install(wheel, scope=scope, workspace=workspace, executable=executable)
+        info = install(wheel, scope=scope, workspace=workspace, executable=executable, expected_sha256=digest,
+                       public_key=public_key, signature=signature)
     console.print(f"已安装 {info.name} {info.active}（{info.scope}）", markup=False)
 
 
@@ -694,12 +704,16 @@ def packages_update(
     wheel: str = typer.Argument(..., help="本地 .whl 安装包路径"),
     scope: str = _PACKAGE_SCOPE,
     workspace: str = _PACKAGE_WORKSPACE,
+    digest: str | None = typer.Option(None, "--sha256", help="可信来源提供的 SHA-256 小写摘要"),
+    public_key: str | None = typer.Option(None, "--public-key", help="独立可信的 Ed25519 PEM 公钥文件"),
+    signature: str | None = typer.Option(None, "--signature", help="原始 wheel 的二进制分离签名文件"),
     executable: bool = typer.Option(False, "--executable", help="同时提取新版扩展入口"),
 ) -> None:
     """安装新版本；失败时保留原版本。"""
     from coding_agent.core.packages import update
     with _command_errors(OSError, ValueError):
-        info = update(name, wheel, scope=scope, workspace=workspace, executable=executable)
+        info = update(name, wheel, scope=scope, workspace=workspace, executable=executable, expected_sha256=digest,
+                       public_key=public_key, signature=signature)
     console.print(f"已更新 {info.name} 到 {info.active}（{info.scope}）", markup=False)
 
 
@@ -751,6 +765,8 @@ def packages_list(
             executable = "（可执行，已启用）" if info.enabled else "（可执行，未启用）"
         console.print(f"{info.name} {info.active} {info.scope} {source}{missing}{executable}",
                       markup=False, highlight=False, soft_wrap=True)
+        if current is not None and current.signer_sha256:
+            console.print(f"  Ed25519 公钥 SHA-256：{current.signer_sha256}", markup=False, soft_wrap=True)
         if len(info.versions) > 1:
             console.print(f"  已安装版本：{'、'.join(item.version for item in info.versions)}",
                           markup=False, highlight=False, soft_wrap=True)

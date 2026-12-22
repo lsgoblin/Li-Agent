@@ -124,7 +124,8 @@ async def test_edit_write_failure_keeps_original(
     def fail_replace(source, destination):
         raise OSError("模拟写回失败")
 
-    monkeypatch.setattr(edit_module.os, "replace", fail_replace)
+    from coding_agent.core.tools import file_access
+    monkeypatch.setattr(file_access.os, "replace", fail_replace)
     result = await edit.execute(
         "sample.py", "x = 1", "x = 2"
     )
