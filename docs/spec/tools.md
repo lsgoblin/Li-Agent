@@ -16,7 +16,7 @@ coding 默认注册 read、edit、write、bash，当前模型已声明图片能�
 
 [模式表与操作示例](../product/manual.md#permissions)。SDK 使用 `Config(…, permissions="workspace-write", approval_policy="ask")`。宿主可另设 `permission_limit`，从低到高为 read-only、workspace-write、default、full-access，取较低值。上限默认 full-access，自身不授予完全访问。Plan 和只读预设继续限制工具。未声明参数不能覆盖宿主绑定。工具只在所属轮次内有效，子任务沿用父配置且不得再次委派。
 
-read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。工作区绑定同时检查设备号与 inode。常见敏感名称由 core/safety.py 的 PROTECTED_NAMES 定义，含 .git、.env 及其变体、凭据目录、部分私钥后缀与应用授权文件，full-access 也适用。ls 可显示 .git 目录名。Linux 文本读写、文件引用和图片读取通过目录描述符逐级打开父目录，拒绝末级符号链接替换和多硬链接文件。写回先准备同目录临时文件，创建时不覆盖并发新增文件。无法覆盖所有并发重命名、挂载、递归搜索和导出竞态。只读工具表不限制受信 Python 插件自身的文件访问。
+read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。工作区绑定同时检查设备号与 inode。常见敏感名称由 core/safety.py 的 PROTECTED_NAMES 定义，含 .git、.env 及其变体、凭据目录、部分私钥后缀与应用授权文件，full-access 也适用。ls 可显示 .git 目录名。grep 拒绝直接读取多硬链接文件，递归时在返回匹配行前复查敏感路径、常规文件类型、链接数和路径稳定性。grep 与 find 的递归过滤涵盖 .coding-agent/stop-*。此复查无法阻止外部搜索进程在检查前读取文件。Linux 文本读写、文件引用和图片读取通过目录描述符逐级打开父目录，拒绝末级符号链接替换和多硬链接文件。写回先准备同目录临时文件，创建时不覆盖并发新增文件。无法覆盖所有并发重命名、挂载、递归搜索和导出竞态。只读工具表不限制受信 Python 插件自身的文件访问。
 
 ## read
 

@@ -62,6 +62,9 @@
 | [FIX-047](#fix-047) | 缺陷 | 扩展入口变化后旧的已绑定调用仍然有效 | 2026-12-22 | 已修 |
 | [FIX-048](#fix-048) | 缺陷 | 运行时摘要提示变化导致冻结输入与原用量不匹配 | 2026-12-22 | 已修 |
 | [FIX-049](#fix-049) | 缺陷 | 连接中断后额外发出未计入预算的 GET | 2026-12-22 | 已修 |
+| [FIX-050](#fix-050) | 缺陷 | 递归搜索返回应用停用标记内容 | 2026-12-22 | 已修 |
+| [FIX-051](#fix-051) | 缺陷 | 搜索返回多硬链接文件正文 | 2026-12-22 | 已修 |
+| [FIX-052](#fix-052) | 测试缺陷 | 临时路径较长时审批面板的整行断言失败 | 2026-12-22 | 已修 |
 
 ---
 
@@ -502,3 +505,21 @@
 ## FIX-049 连接中断后额外发出未计入预算的 GET
 
 - 2026-12-22，plugin_runtime/network.py。Linux 三容器联测 tri1 中，web_fetch 设置 retries=0 后，受控服务在响应前断连，同一路径仍收到两次 GET。已修，见[服务端计数及断连预算回归](../history/log-20261222-linux-security.md#multi-container)。
+
+<a id="fix-050"></a>
+
+## FIX-050 递归搜索返回应用停用标记内容
+
+- 2026-12-22，core/tools/discovery.py，Linux 合并版 5872fd5。[边界测试](../../tests/coding_agent/test_release_boundaries.py) 的 test_sensitive_files_in_search_and_file_tools 中直接路径拒绝，递归搜索返回 STOP-42 的合成标记。仅使用合成数据。已修，见[复验记录](../history/log-20261222-security-acceptance.md)。
+
+<a id="fix-051"></a>
+
+## FIX-051 搜索返回多硬链接文件正文
+
+- 2026-12-22，core/tools/discovery.py，Linux 合并版 5872fd5。[边界测试](../../tests/coding_agent/test_release_boundaries.py) 的 test_search_excludes_linked_files 中搜索返回工作区外合成文件经工作区内硬链接暴露的正文。仅使用合成数据。已修，见[复验记录](../history/log-20261222-security-acceptance.md)。
+
+<a id="fix-052"></a>
+
+## FIX-052 临时路径较长时审批面板的整行断言失败
+
+- 2026-12-22，tests/coding_agent/test_approval.py。Linux 和 macOS 的 80 列终端夹具中，含长临时目录的工作路径折行，七项整行断言失败。已修，见[平台复验](../history/log-20261222-security-acceptance.md)。

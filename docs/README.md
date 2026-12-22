@@ -67,6 +67,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [安全收尾与平台复验](history/log-20261222-security-acceptance.md) | [跨平台入口](../scripts/check_platform_security.py) · [文件与输出边界](../tests/coding_agent/test_release_boundaries.py) |
 | [审批与安全集成回归](history/log-20261222-integration.md) | [MCP 契约](spec/mcp.md) · [跨进程验收](../tests/coding_agent/test_mcp.py) |
 | [MCP 审批与合并后复验](history/log-20261222-mcp-approval.md) | [审批契约](spec/approval.md) · [缺陷复核](fix/README.md) |
 | [Linux 安全边界验证](history/log-20261222-linux-security.md) | [安全计划](product/roadmap.md#security-plan) · [专项用例](../tests/coding_agent/test_security_boundaries.py) · [17～28 续验](history/log-20261222-linux-security.md#continuation) · [深度隔离](history/log-20261222-linux-security.md#deep-isolation) · [多容器复验](history/log-20261222-linux-security.md#multi-container) · [持续并发](history/log-20261222-linux-security.md#soak) |
