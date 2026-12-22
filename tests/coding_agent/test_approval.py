@@ -259,7 +259,7 @@ async def test_live_model_continues_after_approval_decision(api_config, tmp_path
     (False, "approve", True), (False, "reject", True), (False, "escape", True),
     (True, "approve", False),
 ])
-async def test_approval_menu_only_uses_the_displayed_request(tmp_path, monkeypatch, full_screen, choice, context_changes):
+async def test_approval_menu_only_uses_the_displayed_request(tmp_path_factory, monkeypatch, full_screen, choice, context_changes):
     from io import StringIO
     from prompt_toolkit.application import create_app_session
     from prompt_toolkit.data_structures import Size
@@ -268,6 +268,8 @@ async def test_approval_menu_only_uses_the_displayed_request(tmp_path, monkeypat
     from rich.console import Console
     from coding_agent.cli import chat as cli
 
+    # Keep the displayed working directory on one row of the 80-column test terminal.
+    tmp_path = tmp_path_factory.mktemp("menu")
     store = SessionStore(tmp_path / "sessions")
     command = "printf approved >> approved.txt # rm " + "x" * 1800 + " END_OF_COMMAND"
     sid = paused(store, tmp_path, command)
