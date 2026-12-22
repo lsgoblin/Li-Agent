@@ -1,6 +1,6 @@
 # Li-Agent 产品说明书
 
-适用版本：产品代码基线 `4a59508`（最近一次代码提交），文档核对至 `4a59508`。本文面向使用者，示例以 Windows / PowerShell 为主。其他平台的启动方式相近，但本项目目前的验收主要在 Windows 上进行。
+本文以 Windows / PowerShell 示例为主。源代码环境使用 `uv run li-agent`，安装 wheel 并激活虚拟环境后可直接使用 `li-agent`。
 
 项目现名 **Li-Agent**，安装包和命令为 `li-agent`；Python 模块入口 `python -m coding_agent`、用户规则目录 `~/.coding-agent/` 和已有会话存储保持兼容。本机目录仍为 `D:\test\coding-agent`，目录重命名因占用暂缓。
 
@@ -38,6 +38,23 @@ AGENT_SESSION_DIR=.agent-sessions
 ```
 
 工作区目录必须已经存在。程序从**启动时的当前目录**读取 `.env`，因此保持在 `D:\test\coding-agent` 启动，再通过工作区设置指定要操作的项目。
+
+<a id="cli-setup"></a>
+
+#### 启动与维护
+
+`li-agent --version` 与 `python -m coding_agent --version` 显示相同的本地版本。`li-agent --help` 按用途列出命令。输入和输出都是终端时，直接运行 `li-agent` 进入 `chat`。任一端被重定向时，裸命令向 stderr 提示并返回 2，不读取输入。需要执行管道任务时显式用 `li-agent run --stdin`。
+
+首次配置也可跳过复制模板，在可信启动目录运行 `li-agent init`。输入可信的 HTTP(S) 端点和模型 ID，确认后新建 `.env`，已有文件会保留。不要把凭据嵌入 URL 或模型 ID。向导不收集密钥，请在进程环境设置 `AGENT_API_KEY`。已有进程凭据可能用于所填端点。
+
+| 命令 | 作用 |
+| --- | --- |
+| `li-agent doctor -w .` | 离线检查启动配置、端点格式、工作区和会话目录权限。通过返回 0，异常返回 2。不会试写、连接服务或确认密钥有效性 |
+| `li-agent config show -w .` | 按新任务配置层级显示模型、工作区、预算和重试次数，隐藏端点与密钥。省略 `-w` 使用配置的工作区。凭据来源见 `credentials` |
+| `li-agent config model MODEL_ID` | 交互确认后更新用户设置文件顶层的 `model`，保留其他设置。用 `li-agent config model --unset` 清除。进程和 `.env` 中的 `AGENT_MODEL` 均优先 |
+| `li-agent update` | 仅显式检查 CLI 更新来源。尚无已确认的发布源，返回 1 并提示无法比较，不联网或安装。扩展包另用 `packages update` |
+
+用 `li-agent --shell zsh --show-completion` 预览补全，用 `li-agent --shell zsh --install-completion` 在 `~/.coding-agent/completions/` 新建脚本，按提示执行 `source ~/.coding-agent/completions/li-agent.zsh`。Zsh 需先启用 compinit。也支持指定 `bash`、`fish`、`pwsh` 或 `powershell`，省略时读取 `SHELL`。PowerShell 用 `. ~/.coding-agent/completions/li-agent.ps1` 加载。安装操作不会覆盖同名脚本、修改启动文件或调整执行策略。
 
 ### 2.2 完成第一轮对话
 

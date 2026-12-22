@@ -40,6 +40,8 @@ coding-agent/
 │       │   ├── chat.py
 │       │   ├── keys.py
 │       │   ├── main.py
+│       │   ├── setup.py          # 本地配置与环境诊断
+│       │   ├── completion.py     # Shell 补全脚本
 │       │   ├── render.py
 │       │   ├── run_input.py
 │       │   ├── skill_view.py

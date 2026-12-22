@@ -502,3 +502,15 @@
 ## FIX-049 连接中断后额外发出未计入预算的 GET
 
 - 2026-12-22，plugin_runtime/network.py。Linux 三容器联测 tri1 中，web_fetch 设置 retries=0 后，受控服务在响应前断连，同一路径仍收到两次 GET。已修，见[服务端计数及断连预算回归](../history/log-20261222-linux-security.md#multi-container)。
+
+<a id="fix-053"></a>
+
+## FIX-053 macOS 临时路径影响凭据与 RPC 测试断言
+
+- 2026-12-23，tests/coding_agent/test_credentials.py 两处脱敏标记在 80 列输出中折行，test_rpc.py 一处断言匹配到正常工作区路径中的 /private。首轮 3 项失败，已修，见 [CLI 回归](../history/log-20261223-cli-release.md)。
+
+<a id="fix-054"></a>
+
+## FIX-054 初始化和用户默认模型接受空 ID
+
+- 2026-12-23，`cli/setup.py`，向导输入全空格、`config model` 传空字符串均返回 0 并写入空模型。已修，见[空值回归](../../tests/coding_agent/test_cli_release.py)和[审核记录](../history/log-20261223-cli-release.md#cli-review)。

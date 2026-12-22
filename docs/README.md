@@ -67,6 +67,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [CLI 发布入口验收](history/log-20261223-cli-release.md) | 版本、终端入口、配置、补全与 wheel 离线验证 |
 | [审批与安全集成回归](history/log-20261222-integration.md) | [MCP 契约](spec/mcp.md) · [跨进程验收](../tests/coding_agent/test_mcp.py) |
 | [MCP 审批与合并后复验](history/log-20261222-mcp-approval.md) | [审批契约](spec/approval.md) · [缺陷复核](fix/README.md) |
 | [Linux 安全边界验证](history/log-20261222-linux-security.md) | [安全计划](product/roadmap.md#security-plan) · [专项用例](../tests/coding_agent/test_security_boundaries.py) · [17～28 续验](history/log-20261222-linux-security.md#continuation) · [深度隔离](history/log-20261222-linux-security.md#deep-isolation) · [多容器复验](history/log-20261222-linux-security.md#multi-container) · [持续并发](history/log-20261222-linux-security.md#soak) |
