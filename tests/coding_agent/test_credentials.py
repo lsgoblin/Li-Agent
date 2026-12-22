@@ -87,7 +87,7 @@ def test_malformed_dotenv_has_unknown_state_and_keeps_process_redaction(isolated
     info = runner.invoke(app, ["credentials"])
     assert info.exit_code == 2 and "凭据状态未知" in info.stderr and not info.stdout
 
-    result = runner.invoke(app, ["run", "--json", "--file", str(isolated / PROCESS_KEY)])
+    result = runner.invoke(app, ["run", "--json", "--file", PROCESS_KEY])
     assert result.exit_code == 2 and "[REDACTED]" in result.stderr and not result.stdout
     assert PROCESS_KEY not in result.stderr
 
@@ -96,7 +96,7 @@ def test_normalized_credentials_redacted_in_preflight_and_export(isolated, monke
     monkeypatch.setenv("AGENT_API_KEY", f"  {PROCESS_KEY}  ")
     file_name = "agent_api_key" if os.name == "nt" else "AGENT_API_KEY"
     (isolated / ".env").write_text(f'{file_name}=" {FILE_KEY} "\n', encoding="utf-8")
-    result = runner.invoke(app, ["run", "--json", "--file", str(isolated / (PROCESS_KEY + FILE_KEY))])
+    result = runner.invoke(app, ["run", "--json", "--file", PROCESS_KEY + FILE_KEY])
     assert result.exit_code == 2 and result.stderr.count("[REDACTED]") == 2
     assert not result.stdout and PROCESS_KEY not in result.stderr and FILE_KEY not in result.stderr
 

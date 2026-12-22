@@ -922,9 +922,9 @@ def test_real_process_broken_pipe_midrun_both_closed_exit_two(tmp_path):
 async def test_foreign_fields_duplicate_keys_and_private_errors(env):
     server, out = make_server(env)
     for frame in (b'{"type":"status","session_id":"foreign"}', b'{"type":"stop","type":"status"}',
-                  b'{"type":"unknown-private"}', b'{"id":{"nested":"private"},"type":"status"}',
-                  b'{"type":"submit","message":"private","token":"private"}'):
+                  b'{"type":"unknown-rpc-private-canary-73"}', b'{"id":{"nested":"rpc-private-canary-73"},"type":"status"}',
+                  b'{"type":"submit","message":"rpc-private-canary-73","token":"rpc-private-canary-73"}'):
         await server._handle_line(frame + b"\n")
     await server._handle_line(b'{"type":"status"}\n')
     assert [r["success"] for r in records(out)] == [False] * 5 + [True]
-    assert b"private" not in out.getvalue() and server.session_id is None
+    assert b"rpc-private-canary-73" not in out.getvalue() and server.session_id is None
