@@ -222,6 +222,14 @@ def _paths(value: str) -> tuple:
     return tuple(paths)
 
 
+class MissingConnectionError(RuntimeError):
+    """保留安全的缺项名称，供离线诊断使用。"""
+
+    def __init__(self, fields: list[str], details: str):
+        self.fields = tuple(fields)
+        super().__init__(f"缺少 {', '.join(fields)}。{details}请在 .env、环境变量或用户设置中填写。")
+
+
 class _ConfigError(ValueError):
     def __init__(self, message: str, *fields: str):
         super().__init__(message)
@@ -805,7 +813,7 @@ class Config(PermissionOptions):
         if missing:
             blanks = [env.source(name) for name in missing if name in os.environ]
             details = f"空白设置：{'、'.join(blanks)}。" if blanks else ""
-            raise RuntimeError(f"缺少 {', '.join(missing)}。{details}请在 .env、环境变量或用户设置中填写。")
+            raise MissingConnectionError(missing, details)
 
         session_dir = cls._session_dir(env, session_dir)
         if workspace is None:

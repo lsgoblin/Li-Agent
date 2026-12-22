@@ -33,7 +33,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| UI-01 | **UI-01.1**：chat 持续输入和追问；[Day 5](../history/archive/day05-log.md)。**UI-01.2** 立体欢迎页接入 `chat`，见 [首次接入记录](../history/log-20261211-chat-welcome.md)。**UI-01.3** 增加启动工作区与模型选择，对话保留字标，见 [选择与绑定验收](../history/log-20261211-chat-startup.md) | — |
+| UI-01 | **UI-01.1**：chat 持续输入和追问；[Day 5](../history/archive/day05-log.md)。**UI-01.2** 立体欢迎页接入 `chat`，见 [首次接入记录](../history/log-20261211-chat-welcome.md)。**UI-01.3** 增加启动工作区与模型选择，对话保留字标，见 [选择与绑定验收](../history/log-20261211-chat-startup.md) | — **UI-01.4** 发布入口、终端分流、版本、帮助、补全与更新来源检查，见[CLI 验收](../history/log-20261223-cli-release.md)。 |
 | UI-02 | **UI-02.1**：Enter 提交、Ctrl+J 换行与输入历史；[Day 5](../history/archive/day05-log.md) | — |
 | UI-03 | **UI-03.1**：run / resume / chat 实时正文，最终正文不重复展示；[Day 5](../history/archive/day05-log.md)。**UI-03.3** 全屏查看历史、双栏焦点与宽窄屏切换。[验收记录](../history/log-20261212-chat-sidebar.md) | **UI-03.2** 已实现并获审核：Rich Markdown 正文、thinking 弱化独立区域、同区域流式定稿；真实 API/PTY 和适用检查见 [任务 20261111-08～11](../tasks/20261111-tasks.md#20261111-11)。独立窗口视觉/缩放、真实 reasoning 未覆盖，不称全边界验收完成 |
 | UI-04 | **UI-04.1**：工具开始/结束、耗时、结果摘要和详情参数；[Day 5](../history/archive/day05-log.md)。**UI-04.4** 单次编辑的可折叠 Diff 和键盘浏览。[Issue #4](https://github.com/lsgoblin/Li-Agent/issues/4) · [验收记录](../history/log-20261211-edit-diff.md)。**UI-04.5** 全屏工具时间线、固定指标及主请求上下文构成。[验收记录](../history/log-20261212-chat-sidebar.md)。**UI-04.6** 普通与全屏 chat 的工具卡片支持双击标题展开和收起，普通模式通过 F7 浏览交互历史。[Issue #7](https://github.com/lsgoblin/Li-Agent/issues/7) · [验收记录](../history/log-20261212-tool-card-history.md) | **UI-04.2** 已交付并获审核：状态、模型/工作区/会话、已记录用量与本次耗时/TPS；Windows PTY、自动输入及回归见 [Day 9](../history/archive/day09-log.md)，独立终端缩放视觉检查尚未覆盖。**UI-04.3** 已实现并获审核：独立工具背景块、状态/内容/耗时分层、原位更新及 chat 最近工具 Ctrl+O 展开/收起，宽度/行数缩略与完整返回保留；自动检查/真实 PTY 见 [任务 20261111-08～11](../tasks/20261111-tasks.md#20261111-11)，独立窗口视觉仍未覆盖 |
@@ -82,7 +82,7 @@
 | --- | --- | --- |
 | CTX-01 | [HAR-07、BPL-01 插件开放项与工具选择核查](../history/log-20261221-beta-vision.md)，真实选择质量待验。**CTX-01.1**：统一组装职责、工具、工作区与实际环境并计入输入预算；[Day 6](../history/archive/day06-log.md)，`be5f01e`，[HAR-07 按工具及子任务身份组装并核对变换后归因](../reports/20261220-prompt-assembly/README.md)，[专用工具选择与笔记边界](../reports/20261220-dsh-prompts/README.md) | — |
 | CTX-02 | **CTX-02.1**：用户/项目规则发现、Git 范围、层级及 .AGENTS.md 兼容；[Day 6](../history/archive/day06-log.md)，`be5f01e` | — |
-| CTX-03 | **CTX-03.1**：Config、环境变量及 .env 配置；通用 AGENT_* 配置已提交 dc67532；随后移除旧配置与默认值（改动已获审核）；[配置说明](manual.md#3-配置参考)。**CTX-03.2** 用户与受信项目的运行配置、优先级及作用域见[配置契约](../spec/context.md) | 新增插件的独立配置见 HAR-10 |
+| CTX-03 | **CTX-03.1**：Config、环境变量及 .env 配置；通用 AGENT_* 配置已提交 dc67532；随后移除旧配置与默认值（改动已获审核）；[配置说明](manual.md#3-配置参考)。**CTX-03.2** 用户与受信项目的运行配置、优先级及作用域见[配置契约](../spec/context.md) | 新增插件的独立配置见 HAR-10 **CTX-03.3** 初始化、离线诊断和用户默认模型管理，见[CLI 验收](../history/log-20261223-cli-release.md)。 |
 | CTX-04 | **CTX-04.1** 项目资源信任、非交互行为与[可执行扩展独立授权](../spec/context.md#可执行项目扩展) | 插件化迁移时按 HAR-12 复验撤权与恢复 |
 | CTX-05 | [恢复校准、摘要与流式回放](../history/log-20261216-stream-prefix.md)（CTX-05.2 / UI-03）。**CTX-05.1** 与 TOOL-06.1 支持[最新工具结果动态预算](../history/log-20261214-tool-result-budget.md)。与 SES-01.1 共用[分批摘要和持久化恢复](../history/log-20261214-summary-batches.md)。实现预算、完整消息分组、截断、摘要与失败回退，保留完整历史和累计用量。[Day 3](../history/archive/day03-log.md) **CTX-05.3** [各入口默认省略输出上限](../history/log-20261215-output-limit.md)，显示本地输出预留，支持预算诊断和截断接续。[Issue #1](https://github.com/lsgoblin/Li-Agent/issues/1) · [验收记录](../history/log-20261213-server-output-limit.md) | **CTX-05.2** 已核对[1M 本地预算与分档请求](../history/log-20261214-context-boundary.md)。[输入估算基线](../reports/20261214-token-baseline/README.md)与 [DeepSeek-V4.1-Flash 独立对照](../reports/20261214-token-calibration/README.md)已覆盖前缀变化、增量估算和完整组保留。[可选官方分词与增量复用](../history/log-20261214-flash-tokenization.md)覆盖文本请求。其他模型、图片、端点硬上限和长会话效果仍需验证 |
 | CTX-06 | **CTX-06.1**：手动 compact、指定重点、失败保护及继续对话；[Day 7](../history/archive/day07-log.md)，`751e72b` | — |
@@ -195,7 +195,7 @@
 - `src/core/tools/index.ts` 默认工具为 read、bash、edit、write，另提供 grep、find、ls。
 - 核心默认没有子 Agent 和计划模式，增加这些能力属于额外需求。
 - Pi 没有内置逐命令权限审批系统；Python 项目的 LOCAL-01 为自主设计，与复刻功能分开验收。
-- 会话分叉不恢复文件系统；CLI 安装、升级、版本显示及跨平台启动在发布时按 Python 分发方式一并验收。
+- 会话分叉不恢复文件系统；CLI 发布仍需确认可信分发源，补验 Windows、Linux 启动和更新比较。
 
 ## 7. 任务维护与交付规则
 

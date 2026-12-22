@@ -39,14 +39,15 @@ $ uv run li-agent run "修复 tests 里的失败用例" --workspace D:/work/demo
 git clone <repo-url>
 cd coding-agent
 uv sync --extra dev
-cp .env.example .env
+uv run li-agent --version
+uv run li-agent init
 ```
 
-Windows PowerShell 用 `Copy-Item .env.example .env`。
+仅在可信目录运行向导。它只新建 `.env` 并填写端点和模型。请通过进程环境提供 `AGENT_API_KEY`，已有文件请手动编辑。
 
 ## 配置
 
-`.env` 中三项必填：
+单端点配置需要以下三项，进程环境优先于启动目录的 `.env`。
 
 | 变量 | 说明 |
 | --- | --- |
@@ -57,6 +58,10 @@ Windows PowerShell 用 `Copy-Item .env.example .env`。
 常用可选项：`AGENT_WORKSPACE`（工具工作区）、`AGENT_SESSION_DIR`（会话目录）、`AGENT_MODEL_MAX_RETRIES`（重试次数）。完整配置见[产品说明书](docs/product/manual.md#3-配置参考)。
 
 ## 快速开始
+
+先用 `uv run li-agent doctor` 离线检查配置，再用 `uv run li-agent` 进入对话。输入或输出重定向时请显式选择子命令，例如 `uv run li-agent run --stdin`。用 `uv run li-agent --help` 查看分组命令和示例。
+
+`config show` 查看脱敏配置，`config model MODEL_ID` 管理用户默认模型。`update` 缺少可信发布源时返回 1，不安装。补全预览、`--install-completion` 和加载方式见[启动与维护](docs/product/manual.md#cli-setup)。
 
 ```bash
 uv run li-agent run "把 README 里的命令补全" --workspace D:/work/demo

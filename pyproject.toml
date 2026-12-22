@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "Li-Agent"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Li-Agent：自研终端编程助手：读文件、改代码、跑命令，直到测试变绿"
 requires-python = ">=3.12"
 dependencies = [
@@ -42,6 +42,9 @@ mcp = [
 
 [project.scripts]
 li-agent = "coding_agent.cli.main:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "coding_agent.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

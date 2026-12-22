@@ -65,6 +65,8 @@
 | [FIX-050](#fix-050) | 缺陷 | 递归搜索返回应用停用标记内容 | 2026-12-22 | 已修 |
 | [FIX-051](#fix-051) | 缺陷 | 搜索返回多硬链接文件正文 | 2026-12-22 | 已修 |
 | [FIX-052](#fix-052) | 测试缺陷 | 临时路径较长时审批面板的整行断言失败 | 2026-12-22 | 已修 |
+| [FIX-053](#fix-053) | 测试缺陷 | macOS 临时路径影响凭据与 RPC 测试断言 | 2026-12-23 | 已修 |
+| [FIX-054](#fix-054) | 缺陷 | 初始化和用户默认模型接受空 ID | 2026-12-23 | 已修 |
 
 ---
 
@@ -523,3 +525,15 @@
 ## FIX-052 临时路径较长时审批面板的整行断言失败
 
 - 2026-12-22，tests/coding_agent/test_approval.py。Linux 和 macOS 的 80 列终端夹具中，含长临时目录的工作路径折行，七项整行断言失败。已修，见[平台复验](../history/log-20261222-security-acceptance.md)。
+
+<a id="fix-053"></a>
+
+## FIX-053 macOS 临时路径影响凭据与 RPC 测试断言
+
+- 2026-12-23，tests/coding_agent/test_credentials.py 两处脱敏标记在 80 列输出中折行，test_rpc.py 一处断言匹配到正常工作区路径中的 /private。首轮 3 项失败，已修，见 [CLI 回归](../history/log-20261223-cli-release.md)。
+
+<a id="fix-054"></a>
+
+## FIX-054 初始化和用户默认模型接受空 ID
+
+- 2026-12-23，`cli/setup.py`，向导输入全空格、`config model` 传空字符串均返回 0 并写入空模型。已修，见[空值回归](../../tests/coding_agent/test_cli_release.py)和[审核记录](../history/log-20261223-cli-release.md#cli-review)。
