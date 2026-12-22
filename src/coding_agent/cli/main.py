@@ -16,6 +16,7 @@ from pathlib import Path
 
 import typer
 
+from coding_agent import __version__
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
 from coding_agent.config import Config, StartupEnv, load_model_prices, project_root
 from coding_agent.core.images import load_images
@@ -31,10 +32,21 @@ from .chat import chat
 from .json_events import JsonEvents
 from .rpc import run_rpc
 from .rpc_tcp import run_rpc_tcp
+from .completion import completion, completion_init
+from .setup import config_app, doctor, init
 
-app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
+completion_init()
+app = typer.Typer(
+    add_completion=False,
+    help="Li-Agent 终端编程助手。直接运行进入对话，脚本请指定子命令。",
+    epilog='常用示例\n\nli-agent chat -w .\n\nli-agent run "解释这个项目"\n\n'
+           'li-agent run --stdin\n\nli-agent sessions\n\nli-agent resume SESSION_ID',
+)
+app.command("doctor", rich_help_panel="配置与维护")(doctor)
+app.command("init", rich_help_panel="配置与维护")(init)
+app.add_typer(config_app, name="config", rich_help_panel="配置与维护")
 packages_app = typer.Typer(add_completion=False, help="管理本地 wheel 资源包与可执行扩展包")
-app.add_typer(packages_app, name="packages")
+app.add_typer(packages_app, name="packages", rich_help_panel="信任与扩展")
 
 
 _SESSIONS_DIR = typer.Option(None, "--sessions-dir")
@@ -45,12 +57,45 @@ _SKILL_COMMANDS = typer.Option(None, "--skill-commands/--no-skill-commands")
 _VERBOSE_TOOLS = typer.Option(False, "--verbose-tools", help="显示工具完整返回和参数")
 
 
-@app.callback()
-def commands() -> None:
-    """执行编程任务。"""
+def _version(value: bool) -> None:
+    if value:
+        typer.echo(f"li-agent {__version__}")
+        raise typer.Exit()
 
 
-@app.command("credentials")
+@app.callback(invoke_without_command=True)
+def commands(
+    ctx: typer.Context,
+    install: bool = typer.Option(False, "--install-completion", help="新建补全文件并显示加载方式"),
+    preview: bool = typer.Option(False, "--show-completion", help="输出补全脚本"),
+    shell: str | None = typer.Option(None, "--shell", help="补全目标，默认读取 SHELL"),
+    version: bool = typer.Option(False, "--version", callback=_version, is_eager=True, help="显示版本并退出"),
+) -> None:
+    if ctx.resilient_parsing:
+        return
+    if install or preview or shell is not None:
+        if install == preview or ctx.invoked_subcommand is not None:
+            raise typer.BadParameter("请选择一项补全操作，不能与子命令一起使用。")
+        completion(shell, install)
+        return
+    if ctx.invoked_subcommand is not None:
+        return
+    if not (sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty()):
+        typer.echo("需要交互式终端。管道输入请用 li-agent run --stdin，帮助请用 li-agent --help。", err=True)
+        raise typer.Exit(2)
+    command = ctx.command.get_command(ctx, "chat")
+    with command.make_context("chat", [], parent=ctx) as chat_ctx:
+        command.invoke(chat_ctx)
+
+
+@app.command("update", rich_help_panel="配置与维护")
+def update() -> None:
+    """检查 CLI 更新来源，不执行安装。"""
+    typer.echo(f"li-agent {__version__}：未配置可信发布源，无法判断是否有更新。未联网或安装。", err=True)
+    raise typer.Exit(1)
+
+
+@app.command("credentials", rich_help_panel="配置与维护")
 def credentials_command() -> None:
     """离线查看 API 凭据来源、作用域和本地配置状态。"""
     try:
@@ -170,7 +215,7 @@ def _finish_task(state, config, renderer, json_events, verbose_tools, *, tempora
     raise typer.Exit(code=0 if state.finished else 1)
 
 
-@app.command("run")
+@app.command("run", rich_help_panel="任务与对话")
 def run_command(
     permissions: str = typer.Option("default", "--permissions", help="default / read-only / workspace-write / full-access"),
     approval_policy: str = typer.Option("ask", "--approval-policy", help="ask / never"),
@@ -221,7 +266,7 @@ def run_command(
     _finish_task(state, config, renderer, json_events, verbose_tools, temporary=temporary)
 
 
-@app.command("resume")
+@app.command("resume", rich_help_panel="任务与对话")
 def resume_command(
     session_id: str,
     permissions: str = typer.Option("default", "--permissions", help="default / read-only / workspace-write / full-access"),
@@ -256,7 +301,7 @@ def resume_command(
     _finish_task(state, config, renderer, json_events, verbose_tools, recover_context=recover_context)
 
 
-@app.command("rpc")
+@app.command("rpc", rich_help_panel="任务与对话")
 def rpc_command(
     permissions: str = typer.Option("default", "--permissions", help="default / read-only / workspace-write / full-access"),
     approval_policy: str = typer.Option("ask", "--approval-policy", help="ask / never"),
@@ -289,7 +334,7 @@ def rpc_command(
     raise typer.Exit(code=code)
 
 
-@app.command("chat")
+@app.command("chat", rich_help_panel="任务与对话")
 def chat_command(
     permissions: str = typer.Option("default", "--permissions", help="default / read-only / workspace-write / full-access"),
     approval_policy: str = typer.Option("ask", "--approval-policy", help="ask / never"),
@@ -377,16 +422,16 @@ def _remember_trust(workspace, allow, label, **scope):
         console.print(f"项目{label}信任已记录：{root} = {allow}", markup=False)
 
 
-@app.command("trust-skills")
+@app.command("trust-skills", rich_help_panel="信任与扩展")
 def trust_skills_command(
     workspace: str = typer.Option(".", "--workspace", "-w"),
     allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目技能信任决定"),
 ) -> None:
-    """在可信用户配置中保存决定，不请求模型。"""
+    """保存项目技能信任决定，不请求模型。"""
     _remember_trust(workspace, allow, "技能")
 
 
-@app.command("trust-project")
+@app.command("trust-project", rich_help_panel="信任与扩展")
 def trust_project_command(
     workspace: str = typer.Option(".", "--workspace", "-w"),
     allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目资源信任决定"),
@@ -395,7 +440,7 @@ def trust_project_command(
     _remember_trust(workspace, allow, "资源", resources=True)
 
 
-@app.command("trust-extensions")
+@app.command("trust-extensions", rich_help_panel="信任与扩展")
 def trust_extensions_command(
     workspace: str = typer.Option(".", "--workspace", "-w"),
     allow: bool = typer.Option(..., "--allow/--deny", help="持久化项目可执行扩展信任决定"),
@@ -404,7 +449,7 @@ def trust_extensions_command(
     _remember_trust(workspace, allow, "扩展", extensions=True)
 
 
-@app.command("sessions")
+@app.command("sessions", rich_help_panel="会话管理")
 def sessions_command(
     sessions_dir: str | None = _SESSIONS_DIR,
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="只列出指定工作区的会话"),
@@ -415,7 +460,7 @@ def sessions_command(
         render_sessions(store.summaries(workspace, archived=archived))
 
 
-@app.command("prune")
+@app.command("prune", rich_help_panel="会话管理")
 def prune_command(
     older_than: float = typer.Option(..., "--older-than", help="按最后活动时间计算的保留天数"),
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="只处理指定工作区的会话"),
@@ -447,7 +492,7 @@ def prune_command(
         raise typer.Exit(code=1)
 
 
-@app.command("restore")
+@app.command("restore", rich_help_panel="会话管理")
 def restore_command(
     session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
 ) -> None:
@@ -457,7 +502,7 @@ def restore_command(
         console.print(f"已恢复 {session_id}", markup=False, highlight=False)
 
 
-@app.command("name")
+@app.command("name", rich_help_panel="会话管理")
 def name_command(
     session_id: str, name: str, sessions_dir: str | None = _SESSIONS_DIR,
 ) -> None:
@@ -467,7 +512,7 @@ def name_command(
         render_sessions([store.describe(session_id)])
 
 
-@app.command("tree")
+@app.command("tree", rich_help_panel="会话管理")
 def tree_command(
     sessions_dir: str | None = _SESSIONS_DIR,
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="只显示指定工作区的会话"),
@@ -477,7 +522,7 @@ def tree_command(
         render_tree(store.summaries(workspace))
 
 
-@app.command("show")
+@app.command("show", rich_help_panel="会话管理")
 def show_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR) -> None:
     """查看快照状态与未完成工具批次，不请求模型。"""
     with _offline_store(sessions_dir) as store:
@@ -513,7 +558,7 @@ def show_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR) -> N
             console.print("summary:", state.summary, markup=False, highlight=False, emoji=False)
 
 
-@app.command("usage")
+@app.command("usage", rich_help_panel="会话管理")
 def usage_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR) -> None:
     """离线查看会话用量及按用户配置单价估算的成本。"""
     try:
@@ -529,7 +574,7 @@ def usage_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR) -> 
         raise typer.Exit(code=2) from exc
 
 
-@app.command("diagnose")
+@app.command("diagnose", rich_help_panel="会话管理")
 def diagnose_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
                      security: bool = typer.Option(False, "--security", help="只输出父子会话的调用计数及安全记录 JSON")) -> None:
     """离线显示模型、上下文预算、停止原因及安全建议，不展开正文。"""
@@ -542,7 +587,7 @@ def diagnose_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
         render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
 
 
-@app.command("approval")
+@app.command("approval", rich_help_panel="任务与对话")
 def approval_command(
     session_id: str, decision: str | None = typer.Option(None, "--decision", help="approve / reject / cancel"),
     permissions: str = typer.Option("default", "--permissions", help="default / read-only / workspace-write / full-access"),
@@ -587,7 +632,7 @@ def approval_command(
         raise typer.Exit(code=1)
 
 
-@app.command("fork")
+@app.command("fork", rich_help_panel="会话管理")
 def fork_command(
     session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
     turn: int | None = typer.Option(None, "--turn", min=1, help="从指定已完成轮次末尾分叉"),
@@ -618,7 +663,7 @@ def fork_command(
         raise typer.Exit(code=1)
 
 
-@app.command("history")
+@app.command("history", rich_help_panel="会话管理")
 def history_command(
     session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
     messages: bool = typer.Option(False, "--messages", help="列出历史用户消息及消息编号"),
@@ -632,7 +677,7 @@ def history_command(
         render_history(entries, messages=messages, nodes=all_nodes)
 
 
-@app.command("compact")
+@app.command("compact", rich_help_panel="会话管理")
 def compact_command(
     session_id: str, focus: str = typer.Option("", "--focus", help="摘要保留重点"),
     sessions_dir: str | None = _SESSIONS_DIR,
@@ -657,7 +702,7 @@ def compact_command(
     console.print(f"压缩已保存，覆盖到历史第 {state.summary_until} 条。", markup=False)
 
 
-@app.command("export")
+@app.command("export", rich_help_panel="会话管理")
 def export_command(
     session_id: str, output: str,
     sessions_dir: str | None = _SESSIONS_DIR,
@@ -668,7 +713,7 @@ def export_command(
         console.print(f"已导出 {path}", markup=False)
 
 
-@app.command("import")
+@app.command("import", rich_help_panel="会话管理")
 def import_command(
     source: str, sessions_dir: str | None = _SESSIONS_DIR,
     workspace: str | None = typer.Option(None, "--workspace", "-w", help="显式设置导入会话的工作区"),
