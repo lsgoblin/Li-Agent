@@ -1,4 +1,4 @@
-"""配置只由编程助手应用读取。"""
+"""配置只由编程 Agent 应用读取。"""
 
 import json
 import os

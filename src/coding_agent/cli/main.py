@@ -32,7 +32,7 @@ from .json_events import JsonEvents
 from .rpc import run_rpc
 from .rpc_tcp import run_rpc_tcp
 
-app = typer.Typer(add_completion=False, help="Li-Agent：终端编程助手")
+app = typer.Typer(add_completion=False, help="Li-Agent：终端编程 Agent")
 packages_app = typer.Typer(add_completion=False, help="管理本地 wheel 资源包与可执行扩展包")
 app.add_typer(packages_app, name="packages")
 
