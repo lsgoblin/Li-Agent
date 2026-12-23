@@ -6,7 +6,7 @@
 
 ## 1. 产品用途
 
-coding-agent 是 Python 实现的终端编程助手。你用自然语言描述任务，它通过模型决定何时读取文件、修改代码和执行命令，并把工具结果带回后续对话。可用于理解项目、修复问题、实现功能及运行测试。
+coding-agent 是 Python 实现的终端编程 Agent，定位为可日常使用的完整终端产品。你用自然语言描述任务，它通过模型决定何时读取文件、修改代码和执行命令，并把工具结果带回后续对话。可用于理解项目、修复问题、实现功能及运行测试。
 
 目前可用的操作包括持续对话、实时查看正文与工具状态、中止任务、保存和重新打开会话、分叉历史、携带分支摘要、压缩上下文，以及导入和导出记录。核心流程已通过真实模型验收；产品仍在开发，完整功能状态见 [功能清单](features.md)。
 
@@ -282,7 +282,7 @@ uv run --no-sync python -m playwright install chromium
 1. 在项目内用 `uv run --no-sync li-agent chat` 新建会话。用 `/plugins info builtin.browser` 和 `/tools` 检查开放项。临时停用用 `/plugins disable builtin.browser`，恢复用 `/plugins enable builtin.browser`。永久关闭可删掉对应条目或改为 `"enabled": false`。组合变更请先 `/new`。
 2. 抓取示例为“读取 http://127.0.0.1:5173/ ，列出一级标题和链接”。搜索示例为“搜索 Python asyncio timeout 和 TaskGroup，列出来源网址”。搜索结果中的网站需要单独授予抓取或浏览器访问权。
 3. 本地站点运行后，可输入“打开 http://127.0.0.1:5173/ ，读取可访问性快照，点击帮助，核对标题并截图”。图片模型能接收截图，文本模型可改看快照。建议把交互步骤放在同一次请求中。追问会开启新轮次，需重开页面并获取新引用。
-4. 子请求也要授权。页面异常时先让助手查看 `network` 和 `console`，只补充需要的来源。不要授权保存个人数据、管理服务或密钥的端口。GET 也可能触发站点操作。输入、页面结果和截图可能写入会话并发送给模型。
+4. 子请求也要授权。页面异常时先让 Agent 查看 `network` 和 `console`，只补充需要的来源。不要授权保存个人数据、管理服务或密钥的端口。GET 也可能触发站点操作。输入、页面结果和截图可能写入会话并发送给模型。
 5. DuckDuckGo 无需用户密钥，遇到限流或验证请稍后重试。使用 Tavily 或 DeepSeek 时，将 provider 分别设为 `tavily` 或 `deepseek`，域名改为 `api.tavily.com` 或 `api.deepseek.com`，在进程环境中设置独立的 `LI_AGENT_TAVILY_SEARCH_KEY` 或 `LI_AGENT_DEEPSEEK_SEARCH_KEY`。请求可能计费，缺失凭据时不发送，不自动使用模型密钥。
 6. 跨源跳转还需在对应工具配置里列出 `redirect_origins`。浏览器表单目标用 `form_urls` 逐个列出同源完整地址，如 `["http://127.0.0.1:5173/save"]`。允许 POST 还需 `allow_post` 为 true。只在指定 `cookie_origin` 时转发对应来源的 HTTP Cookie。不要用这些选项授权真实账号或支付操作。见[网页工具契约](../spec/web.md)。
 7. 仅对自建的临时 Chromium 测试实例使用 Attach。将其完整回环 CDP WebSocket 地址写入该项目的 `builtin.browser.attach_ws`，再显式调用 `attach`。它只操作新建的隔离上下文，不接管已有标签。不要使用个人浏览器或对外公开调试端口。
@@ -725,7 +725,7 @@ uv run li-agent run --file "task.txt"
 uv run python -c "from pathlib import Path; import subprocess, sys; sys.exit(subprocess.run([sys.executable, '-m', 'coding_agent', 'run'], input=Path('task.txt').read_bytes()).returncode)"
 ```
 
-#### 让助手检查已有截图
+#### 让 Agent 检查已有截图
 
 用 `/model` 选择已声明图片输入能力的模型，在 `/tools` 确认能用 `read_image`。例如输入“查看 screenshots/home.png，检查标题是否遮挡按钮，只修改相关 CSS”。工具只读现有文件。改完后需重新生成截图才能核对画面。允许写入时，建议把截图和裁剪图保存到工作区内的 `.li-checks/`，例如 `.li-checks/home.png`。默认权限下，命令能写入系统临时目录不代表图片工具能读取该目录。支持的格式与限制见[图片工具契约](../spec/tools.md#read_image)。
 

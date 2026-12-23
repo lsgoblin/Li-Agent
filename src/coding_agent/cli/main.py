@@ -38,7 +38,7 @@ from .setup import config_app, doctor, init
 completion_init()
 app = typer.Typer(
     add_completion=False,
-    help="Li-Agent 终端编程助手。直接运行进入对话，脚本请指定子命令。",
+    help="Li-Agent 终端编程 Agent。直接运行进入对话，脚本请指定子命令。",
     epilog='常用示例\n\nli-agent chat -w .\n\nli-agent run "解释这个项目"\n\n'
            'li-agent run --stdin\n\nli-agent sessions\n\nli-agent resume SESSION_ID',
 )

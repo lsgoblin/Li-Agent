@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "Li-Agent"
 dynamic = ["version"]
-description = "Li-Agent：自研终端编程助手：读文件、改代码、跑命令，直到测试变绿"
+description = "Li-Agent：终端编程 Agent，读文件、改代码、跑命令，直到测试变绿"
 requires-python = ">=3.12"
 dependencies = [
     "httpx2>=2.16",
