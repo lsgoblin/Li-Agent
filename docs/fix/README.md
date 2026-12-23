@@ -265,7 +265,7 @@
 
 **现象**：在浅色终端中，聊天正文的行内代码显示为青色文字和黑色背景。
 
-**证据**：用户截图及本地复现。默认和浅色预设均输出包含 ANSI 背景色 `40` 的行内代码。[当日台账](../tasks/20261212-tasks.md#20261212-06)
+**证据**：用户截图及本地复现。默认和浅色预设均输出包含 ANSI 背景色 `40` 的行内代码。见本地台账 `20261212-06`。
 
 **位置**：`src/coding_agent/cli/transcript.py` 与 `src/coding_agent/cli/render.py` 的 Rich Markdown 输出。
 
@@ -275,15 +275,15 @@
 ## FIX-014 自动摘要来源超出预算后未生成历史摘要
 
 - 发现日期为 2026-12-13，状态为已修。见[分批真实端点和故障恢复验收](../history/log-20261214-summary-batches.md)。
-- 现象与影响见[体素游戏评估第 4.1 节](../reports/20261213-voxelcraft/README.md)。首轮自动摘要在请求发送前超出预算，会话结束时仍无可用摘要。
-- 位置为 `src/coding_agent/core/context.py` 的 `summarize` 与 `SummaryContext.__call__`。使用[原会话回放](../reports/20261213-voxelcraft/replay.txt)可复现。
+- 现象与影响见体素游戏评估第 4.1 节（本地 `docs/reports/20261213-voxelcraft/README.md`）。首轮自动摘要在请求发送前超出预算，会话结束时仍无可用摘要。
+- 位置为 `src/coding_agent/core/context.py` 的 `summarize` 与 `SummaryContext.__call__`。使用原会话回放（本地 `docs/reports/20261213-voxelcraft/replay.txt`）可复现。
 
 <a id="fix-015"></a>
 ## FIX-015 截断后的彩色终端输出经转义仍超过输入预算
 
 - 发现日期为 2026-12-13，状态为已修。见[64,000 输入预算回归及真实端点验收](../history/log-20261214-tool-result-budget.md)。
-- 现象与影响见[体素游戏评估第 4.2 节](../reports/20261213-voxelcraft/README.md)。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
-- 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见[配对组离线复现](../reports/20261213-voxelcraft/replay.txt)。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
+- 现象与影响见体素游戏评估第 4.2 节（本地 `docs/reports/20261213-voxelcraft/README.md`）。Bash 已按字节截断，最新工具组在请求组装时仍超过本地预算，当前执行停止。
+- 位置为 `src/coding_agent/core/tools/output_accumulator.py` 与 `src/coding_agent/core/context.py`。见配对组离线复现（本地 `docs/reports/20261213-voxelcraft/replay.txt`）。本例与 FIX-006 的字节估算有关，已有 FIX-004 对应的显式恢复入口。
 
 <a id="fix-016"></a>
 
@@ -306,7 +306,7 @@
 ## FIX-018 npm 安装命令简写与全称的审批分类不同
 
 - 2026-12-15 发现，已修。见[合并后复验](../history/log-20261222-mcp-approval.md)。位置为 `src/coding_agent/core/safety.py` 的 ASK_PATTERNS。
-- [工厂游戏会话](../reports/20261215-factory/README.md)第 30 步安装测试依赖时未要求批准。首次离线分类下，同一依赖的 npm i 与 npm install 分别为 ALLOW 和 ASK。
+- 工厂游戏会话（本地 `docs/reports/20261215-factory/README.md`）第 30 步安装测试依赖时未要求批准。首次离线分类下，同一依赖的 npm i 与 npm install 分别为 ALLOW 和 ASK。
 
 <a id="fix-019"></a>
 
@@ -385,14 +385,14 @@
 
 ## FIX-031 最终正文为空仍标记成功
 
-- 2026-12-21。工具成功后，模型只返回 stop，主循环仍以 done 结束，用户没有收到最终答复。见 [Agent 主循环](../../src/agent_core/loop.py#L360)。 [复现记录](../tasks/20261221-tasks.md#20261221-10)。状态为已修。
+- 2026-12-21。工具成功后，模型只返回 stop，主循环仍以 done 结束，用户没有收到最终答复。见 [Agent 主循环](../../src/agent_core/loop.py#L360)。 复现记录（本地台账 `20261221-10`）。状态为已修。
 - 空白正文不再写入成功消息。步数允许时仅补答一次，禁用工具并拦截额外调用。补答仍为空或无剩余步数时以 `model_empty_answer` 结束。见[主循环回归](../../tests/agent_core/test_empty_answer.py)和[临时会话回归](../../tests/coding_agent/test_empty_answer_session.py)。
 
 <a id="fix-032"></a>
 
 ## FIX-032 普通 Chat 重复显示工具卡片，最终答复滚出可视区
 
-- 2026-12-21。普通 Chat 将完整记录写入终端历史后，又在输入框上方显示相同工具卡片。见 [Chat 收尾](../../src/coding_agent/cli/chat.py#L496)和[历史提交逻辑](../../src/coding_agent/cli/transcript.py#L60)。 [复现记录](../tasks/20261221-tasks.md#20261221-11)。状态为已修。
+- 2026-12-21。普通 Chat 将完整记录写入终端历史后，又在输入框上方显示相同工具卡片。见 [Chat 收尾](../../src/coding_agent/cli/chat.py#L496)和[历史提交逻辑](../../src/coding_agent/cli/transcript.py#L60)。 复现记录（本地台账 `20261221-11`）。状态为已修。
 - 普通模式提交后移除输入区的卡片副本，F7 仍可查看和展开历史工具。见[102×52 双卡片回归](../../tests/coding_agent/test_transcript.py)和[长答复回归](../../tests/coding_agent/test_chat.py)。
 
 

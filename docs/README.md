@@ -34,6 +34,13 @@
 3. 实现契约变更只改 `spec/`，其他文档用链接指向，不复制细节。
 4. 按日过程只写进 `tasks/YYYYMMDD-tasks.md`；`history/` 与 `reports/` 写完不改。
 
+### 哪些文件随仓库发布
+
+- 新增的每日台账、交接快照和 `docs/Notes/` 下的个人笔记默认留在本地。已收录的历史记录仍可从 Git 查阅。本地材料在导航中用路径标注。
+- 默认会话目录 `.agent-sessions/` 和已安装的项目包 `.coding-agent/packages/` 已忽略。自定义 `AGENT_SESSION_DIR` 或导出会话时，建议放在仓库外或根目录的 `output/` 下。修改会话路径不会自动更新 Git 规则。
+- 评测副本放在 `evals/results/`，未整理的报告放在 `docs/reports/local/`。公开报告的原始数据可放在 `docs/reports/<主题>/raw/`。已有本地实验的路径见[忽略规则](../.gitignore)。
+- 公开报告与必要的图片、脚本、脱敏统计放在 `docs/reports/<主题>/`。提交前用 `git add --dry-run --all` 预览候选文件，核对引用的附件是否齐全。对单个路径用 `git check-ignore -v --no-index 路径` 查看匹配规则。
+
 ## 2. 从哪里开始
 
 | 目的 | 阅读入口 |
@@ -57,6 +64,11 @@
 | 查看 Bash 对齐证据 | [01-A～01-J 映射](reports/20261113-bash-alignment.md) |
 | 查看 Skills 首日证据 | [首日交付报告](reports/20261115-skills-first-day.md) |
 | 查看 Skills 边界回归、真实联验与 12 点映射 | [边界回归](reports/20261122-skills-boundary.md)、[真实联验](reports/20261122-skills-live.md)、[12 点映射](reports/20261122-skills-mapping.md) |
+| 工厂新 v3 与 v2 同供应商复测 | DeepSeek 请求、供煤闭环与 Chrome 验收（本地 `reports/20261217-factory-v3/README.md`） |
+| 工厂旧 v3 归档（同济网关，跨供应商对照） | 真实请求、持续模拟与 Chrome 验收（本地 `reports/20261217-factory-v3-tongji/README.md`） |
+| 对比 Pi、Li 和 DSH 工厂游戏 | 三方结果与重复调用回放（本地 `reports/20261215-factory-pi/README.md`） |
+| 对比 Li 与 DSH 工厂游戏 | 会话用量、审批及成品复测（本地 `reports/20261215-factory/README.md`） |
+| 比较 Pi、Li 与官方 Tokenizer | 离线计量、裁剪与性能（本地 `reports/20261214-tokenizer/README.md`） |
 | 查看上下文耗尽与自动摘要证据 | [上下文耗尽压力测试](reports/20261123-context-exhaustion.md) |
 | 查看 UI/RUN/TOOL/MOD 四项核验结果 | [四项核验记录](reports/20261125-acceptance-ui-run-tool-model.md) |
 | 查已知缺陷与待优化项 | [缺陷记录](fix/README.md) |
@@ -68,11 +80,11 @@
 | 文档 | 内容 |
 | --- | --- |
 | [MCP 审批与合并后复验](history/log-20261222-mcp-approval.md) | [审批契约](spec/approval.md) · [缺陷复核](fix/README.md) |
-| [本地 MCP 接入](history/log-20261221-mcp.md) | [使用说明](product/manual.md#mcp-plugin) · [工具契约](spec/mcp.md) · [离线测试](../tests/coding_agent/test_mcp.py) |
+| [本地 MCP 接入](history/log-20261221-mcp.md) · 当前接续（本地 `history/handoff-20261221-web-mcp.md`） | [使用说明](product/manual.md#mcp-plugin) · [工具契约](spec/mcp.md) · [离线测试](../tests/coding_agent/test_mcp.py) |
 | [网页插件与浏览器联验](history/log-20261221-web-plugins.md) | [使用说明](product/manual.md#web-plugins) · [工具契约](spec/web.md) · [测试](../tests/coding_agent/web/) |
 | [默认模型视觉验收](reports/20261221-vision/README.md) | 双图、会话追问、看图改 CSS、浏览器截图和聊天附图 |
 | [Beta 截图和工具选择](history/log-20261221-beta-vision.md) | 离线请求、权限和会话回归 |
-| [提示词组装](history/log-20261220-prompt-assembly.md) | [真实对照与逐请求计数](reports/20261220-prompt-assembly/README.md) |
+| [提示词组装](history/log-20261220-prompt-assembly.md) | [真实对照与逐请求计数](reports/20261220-prompt-assembly/README.md) · 第一版交接（本地 `history/handoff-20261220-prompt-assembly.md`） · 提示词审核接续（本地 `history/handoff-20261220-dsh-prompts.md`） |
 | [Day 1](history/archive/day01-log.md) | 工程分层与本地工具 |
 | [Day 2](history/archive/day02-log.md) | 模型流适配与最小 Agent 闭环 |
 | [Day 3](history/archive/day03-log.md) | 上下文预算、摘要与会话恢复 |
@@ -138,7 +150,7 @@
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
 
-交接快照只作本地记录，不随仓库提交，因此不列入本表；阶段记录与评测报告随仓库保存。
+历史快照中的部分路径指向当时的本地台账、交接或实验数据，克隆仓库后可能无法打开。
 
 ## 4. 目录
 
@@ -164,7 +176,7 @@ docs/
 │   ├── decisions.md        决策记录（只追加，可带决策日期）
 │   ├── evaluation-plan.md  最终测评方案（功能完成后执行）
 │   └── runtime-events.md   迁移存根，内容见 spec/
-├── tasks/                # 快照：每日台账（本地记录，不入库）
+├── tasks/                # 每日任务规则、历史存档与新增的本地台账
 │   └── README.md
 ├── fix/                  # 活文档：缺陷与待优化项
 │   └── README.md           编号、现象、位置、证据、状态（不含解决方案）

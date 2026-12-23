@@ -1,24 +1,84 @@
+# 模型凭据与本地环境。保留可复制的配置模板。
+.env
+.env.*
+.envrc
+!.env.example
+!.env.*.example
+.secrets/
+.netrc
+.pypirc
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Li-Agent 会话与已安装的项目扩展包。项目设置、Skills 和模板可共享。
+.agent-sessions/
+.coding-agent/packages/
+.coding-agent/storage/
+/output/
+
+# Python、uv 与构建产物。uv.lock 随源码提交。
 __pycache__/
 *.py[cod]
 .venv/
 venv/
-.env
-.pytest_cache/
-.agent-sessions/
-.ruff_cache/
-*.log
-dist/
-build/
-/output/
+.uv-cache/
 *.egg-info/
-evals/results/
-evals/fixtures/*/.git
+.eggs/
+*.whl
+build/
+dist/
+
+# 测试、覆盖率与静态检查
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.pytype/
+.tox/
+.nox/
+.coverage
+.coverage.*
+htmlcov/
+/coverage.xml
+/coverage.json
+
+# 评测副本、原始输出与本地实验。保留题目、fixture 和公开报告。
+/evals/results/
+/evals/fixtures/*/.git
+/docs/reports/local/
+/docs/reports/*/raw/
+
+# 已有的本地实验目录保留原路径，避免移动复现实验依赖的文件。
+/docs/reports/20261213-voxelcraft/
+/docs/reports/20261214-convergence-browser/
+/docs/reports/20261214-pi-context/
+/docs/reports/20261214-tokenizer/
+/docs/reports/20261215-factory/
+/docs/reports/20261215-factory-pi/
+/docs/reports/20261216-factory-comparison/
+/docs/reports/20261216-p1/
+/docs/reports/20261217-factory-v3/
+/docs/reports/20261217-factory-v3-tongji/
+/docs/reports/20261220-prompt-assembly/requests.csv
+/docs/reports/20261220-prompt-assembly/trials.csv
+
+# 新增台账、交接与个人笔记留在本地。已收录的历史档案仍由 Git 跟踪。
+/docs/tasks/2*-tasks.md
+/docs/history/**/handoff-*.md
+/docs/history/**/*-handoff.md
+/docs/Notes/
+
+# 编辑器、日志与跨平台临时文件
+.idea/
+.vscode/settings.json
+.vscode/launch.json
+.vscode/*.local.json
+*.log
+*.swp
+*.swo
+*~
 .DS_Store
-
-# 每日台账是本地记录，不入库；规则文档 docs/tasks/README.md 仍跟踪
-docs/tasks/2*-tasks.md
-
-# 交接快照与本地笔记不入库（旧命名 *-handoff.md，新命名 handoff-*.md）
-*-handoff.md
-handoff-*.md
-docs/Notes/
+._*
+Thumbs.db
+Desktop.ini
