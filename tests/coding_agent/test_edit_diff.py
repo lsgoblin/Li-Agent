@@ -10,7 +10,7 @@ from rich.text import Text
 from agent_core.events import RunEvent
 from coding_agent.cli.chat import new_prompt
 from coding_agent.cli.render import StreamRenderer
-from coding_agent.core.tools.edit import execute
+from coding_agent.tools.filesystem.edit import execute
 
 
 def record_edit(renderer, call_id, result):

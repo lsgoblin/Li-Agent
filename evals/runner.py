@@ -16,7 +16,7 @@ from typing import Any
 from coding_agent import app
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
-from coding_agent.core.tools.bash import execute as execute_command
+from coding_agent.core.shell.execution import execute as execute_command
 
 
 EVAL_ROOT = Path(__file__).resolve().parent

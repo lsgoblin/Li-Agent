@@ -8,7 +8,7 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.builtin.web.browser import Browser, ARGUMENTS
+from coding_agent.tools.web.browser import Browser, ARGUMENTS
 from coding_agent.core.images import validate_tool_images
 from coding_agent.core.session import SessionStore
 from .conftest import build
@@ -115,7 +115,7 @@ async def test_browser_redirect_and_stop(host, sites):
 
 async def test_three_tools_and_screenshot_loop(host, sites, monkeypatch):
     pytest.importorskip("markdownify")
-    from coding_agent.builtin.web.search import DuckDuckGo
+    from coding_agent.tools.web.search import DuckDuckGo
     url, _, _ = sites
     monkeypatch.setattr(DuckDuckGo, "endpoint", url + "/html/")
     settings = {"builtin." + name: {"enabled": True, "local_origins": [url]}

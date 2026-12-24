@@ -8,7 +8,7 @@ import sys
 import pytest
 
 from coding_agent.config import Config
-from coding_agent.core.tools.local_bash import linux_backend
+from coding_agent.core.shell.local_bash import linux_backend
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.plugin_runtime import isolated
 from tests.coding_agent.plugin_runtime.test_discovery import plugin

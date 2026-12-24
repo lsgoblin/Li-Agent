@@ -196,7 +196,7 @@ async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_
         # Keep the Linux owner alive until its pipes fall idle; the legacy
         # Windows bridge otherwise closes when the immediate Linux parent exits.
         source = str(Path(__file__).resolve().parents[3])
-        runner = "import sys;sys.path.insert(0,sys.argv[1]);from coding_agent.core.tools.wsl_supervisor import run;run(sys.argv[2])"
+        runner = "import sys;sys.path.insert(0,sys.argv[1]);from coding_agent.core.shell.wsl_supervisor import run;run(sys.argv[2])"
         encoded = base64.b64encode(command.encode("utf-8")).decode("ascii")
         script = ("command -v python3 >/dev/null || { echo 'Legacy WSL supervision requires python3; use Git Bash or install Python 3 in WSL.' >&2; exit 127; }; "
                   + "python3 -c " + shlex.quote(runner) + ' "$(wslpath -a '

@@ -1,7 +1,7 @@
 from dataclasses import replace
 from functools import partial
 
-from ...core.tools.discovery import FIND, GREP, LS
+from ...tools.search.discovery import FIND, GREP, LS
 
 
 def register(ctx, workspace):

@@ -8,7 +8,7 @@ from urllib.parse import quote, quote_plus
 import pytest
 
 from coding_agent.core.export import OutputFilter, mcp_arguments, redact
-from coding_agent.core.tools import build_default_registry
+from coding_agent.harness.tool_registry import build_default_registry
 
 
 @pytest.mark.parametrize("path", [

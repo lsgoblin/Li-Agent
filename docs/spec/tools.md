@@ -6,9 +6,13 @@
 
 可选的网页抓取、搜索与隔离浏览器使用[网页工具契约](web.md)。
 
+## Python 调用与注册
+
+工具定义放在 [coding_agent.tools](../../src/coding_agent/tools/)。直接调用时由调用方传入受信参数和服务，例如 `create_bash_tool(workspace_root, options=...)`。工具工厂不负责插件授权。向模型发布时，宿主通过 `coding_agent.harness.tool_registry.build_default_registry` 组装内置工具，核对归属和启用条件，限制模型可传字段。每轮再由 ToolScope 复核执行权限。独立分发插件时必须包含它引用的工具、共享模块与对应可选依赖。
+
 ## 默认工具集
 
-coding 默认注册 read、edit、write、bash，当前模型已声明图片能力时增加 read_image并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。
+coding 默认注册 read、edit、write、bash，当前模型已声明图片能力时增加 read_image 并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。
 
 默认情况下，read、edit、write 在访问文件前检查解析后的目标路径，限制在绑定工作区内；read 另允许当前已登记技能的只读资源。write 自动创建父目录，与 edit 共用同目录临时文件和等待磁盘操作收尾的机制。
 
@@ -86,7 +90,7 @@ macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件
 
 Linux 工作区受限模式可设置 sandbox_max_processes、sandbox_file_bytes 和 sandbox_tmp_bytes。分别通过系统 prlimit 限制实际用户的进程数量和单个文件字节数，并用 Bubblewrap 限制 /tmp 的容量。均为可选正整数，临时目录容量需按系统页对齐，变更会影响审批绑定。指定限制但无法应用时拒绝运行。进程计数可能受同 UID 的其他程序影响。单文件限制不能约束整个工作区的总写入量。
 
-`coding_agent.core.tools` 导出 `BashOptions`、`create_bash_tool`、`create_local_bash_operations`；registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂。这不是新的模型参数或环境配置入口。
+`coding_agent.core.tools` 保留 `build_default_registry`、`BashOptions`、`create_bash_tool`、`create_local_bash_operations`；registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂。这不是新的模型参数或环境配置入口。
 
 - `shell_path`：应用指定 Shell；优先于后端默认及普通配置，审批显示实际 Shell。
 - `operations`：可替换的异步执行函数，接收 command/cwd、on_data、timeout、env、shell_path，返回 exit_code/timed_out；必须 await 字节回调以保留有界背压，并遵守超时/取消及上下文契约。这里只提供接口，没有 SSH/容器实现。

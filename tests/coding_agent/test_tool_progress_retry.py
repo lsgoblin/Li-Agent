@@ -6,7 +6,7 @@ from rich.text import Text
 from agent_ai.types import StreamEvent
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
-from coding_agent.core.tools.bash import execute
+from coding_agent.tools.shell.bash import execute
 from coding_agent.cli.transcript import Transcript
 
 
@@ -95,7 +95,7 @@ async def test_retry_wait_can_be_cancelled():
 
 
 async def test_failed_bash_log_paths_do_not_hide_no_progress(tmp_path):
-    from coding_agent.core.tools import build_default_registry
+    from coding_agent.harness.tool_registry import build_default_registry
     async def stream(messages, schemas):
         yield StreamEvent(kind="tool_call",tool_call_id="c",tool_name="bash",tool_args_raw='{"command":"printf error; exit 1"}')
         yield StreamEvent(kind="done",finish_reason="tool_calls")

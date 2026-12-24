@@ -16,8 +16,8 @@ from coding_agent.core.export import OutputFilter, escape
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore
-from coding_agent.core.tools import build_default_registry
-from coding_agent.core.tools.bash_options import BashOptions
+from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.core.shell.bash_options import BashOptions
 from coding_agent.harness.builder import AgentBuilder
 
 

@@ -29,10 +29,14 @@ coding-agent/
 │       ├── __main__.py
 │       ├── config.py
 │       ├── app.py
+│       ├── tools/              # filesystem、search、shell、memory、todo、web、subagent、mcp
+│       ├── builtin/            # 按插件组合并注册
+│       ├── plugin_runtime/     # 发现、授权与生命周期
 │       ├── harness/
 │       │   ├── __init__.py
 │       │   ├── builder.py
 │       │   ├── runtime.py
+│       │   ├── tool_registry.py
 │       │   ├── capabilities.py
 │       │   └── workspace.py
 │       ├── cli/
@@ -63,20 +67,11 @@ coding-agent/
 │           ├── skill_settings.py
 │           ├── skills.py
 │           ├── ui_settings.py
-│           └── tools/
-│               ├── __init__.py
-│               ├── bash.py
-│               ├── bash_input.py
-│               ├── bash_options.py
-│               ├── discovery.py
-│               ├── edit.py
-│               ├── local_bash.py
-│               ├── output_accumulator.py
-│               ├── read.py
-│               ├── registry.py
-│               ├── windows_job.py
-│               ├── write.py
-│               └── wsl_supervisor.py
+│           ├── file_access.py
+│           ├── output_accumulator.py
+│           ├── web.py
+│           ├── shell/          # 参数、执行与平台进程管理
+│           └── tools.py        # 旧公开导出
 ├── tests/
 │   ├── ai/
 │   ├── agent_core/
@@ -129,11 +124,13 @@ CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑�
 
 `AgentRuntime.turn` 为每轮创建工具注册表，复制工具声明，按写入限制、搜索配置和委派资格筛选。输入预检和执行共享工具、技能、规则与提示词。同一聊天借出的扩展由原宿主管理，委派轮次不借入扩展，独立激活的扩展在退出轮次时清理。压缩和分支摘要检查复用同一组装逻辑，独立检查只注册扩展，不激活执行钩子。
 
+**工具与插件**　`tools/` 依赖 `agent_core.tools` 和共享模块，定义模型参数、执行逻辑与结果转换。工具可以直接构造。插件在 `builtin/` 注入工作区、存储或网络服务，补充使用说明并调用 `ctx.tools.register`。`harness/tool_registry.py` 按清单核对归属、过滤配置并绑定权限。应用在会话就绪后为委派工具注入子会话执行回调，继续持有审批与持久化职责。
+
 **插件授权与发布**　`builtin/registry.py` 维护内置清单。用户及项目的 `.coding-agent/plugins/` 由 `plugin_runtime/discovery.py` 读取静态 JSON 描述，支持同名单文件和带 `plugin.json`、`plugin.py` 的目录。宿主确定来源，拒绝重复 ID、伪造来源、非法版本和越界链接。新入口执行前同时要求项目可执行授权及本项目 `Config.plugin_grants` 对来源和 ID 的明确授权。旧项目 `register(registry)` 和已启用的本地 wheel 仍由原入口与索引校验，资源授权不能替代执行授权。所有进程内 Python 代码都必须受信，接口检查无法限制任意 Python 副作用。
 
 `core/extensions.py` 在候选实例中收集注册，激活成功后按项目根、来源、包启用记录和权限复核整批贡献。若其他入口或清理回调撤权，先移除失效实例，再发布剩余工具。聊天空闲时按指纹复用，失败只回退到同根仍获授权的旧实例。实例和清理回调分别逆序释放，借入者不清理宿主。普通事件失败隔离，安全检查 `before_tool` 只接受明确的 True，异常拒绝，取消传播。最终命令仍受原审批与命令策略约束。
 
-**本地 MCP**　`builtin/mcp/` 读取宿主授权，使用可选的官方 Python SDK 管理每轮独立的 stdio 进程。Harness 在扩展加载后发现外部工具，由宿主独占 `mcp__` 前缀，由 ToolScope、Hook 和 ToolRegistry 处理模型提议。应用层持会话锁重验授权与动态声明，记录单次批准后通过独立连接调用。退出轮次时先收回执行权限，再释放客户端。见[工具契约](../spec/mcp.md)。
+**本地 MCP**　`builtin/mcp/` 读取宿主授权，使用可选的官方 Python SDK 管理每轮独立的 stdio 进程。`tools/mcp/` 校验动态声明与参数，生成审批提议并转换结果。Harness 在扩展加载后发现外部工具，由宿主独占 `mcp__` 前缀，由 ToolScope、Hook 和 ToolRegistry 处理模型提议。应用层持会话锁重验授权与动态声明，记录单次批准后通过独立连接调用。退出轮次时先收回执行权限，再释放客户端。见[工具契约](../spec/mcp.md)。
 
 **可选网页工具**　`builtin/web/` 通过内置清单和 `PluginContext.tools` 注册三个独立工具。宿主的 `plugin_runtime/network.py` 按项目读取用户或 SDK 授权，校验地址、固定解析结果并计数。浏览器上下文路由和搜索 Provider 与抓取复用同一传输实现。每轮各自持有网络预算。浏览器关闭回调由工具注册表持有，退出轮次时先关闭执行权限，随后异步释放浏览器资源，再清理本轮拥有的扩展。图片通过现有会话附件路径反馈。详见[网页工具契约](../spec/web.md)。
 
@@ -256,7 +253,7 @@ Chat 的 `delegate_task` 由应用层注册。工具在相同工作区内以实�
 | --- | --- |
 | 模型协议与流式解析 | `src/agent_ai/` |
 | 通用调度、终止、状态逻辑 | `src/agent_core/` |
-| grep、glob 等编程工具 | `src/coding_agent/core/tools/` |
+| grep、find 等编程工具 | `src/coding_agent/tools/` |
 | 编程上下文、安全、会话管理 | `src/coding_agent/core/` |
 | 终端参数和展示 | `src/coding_agent/cli/` |
 | 行为测试 | `tests/` 对应分层 |
@@ -272,4 +269,4 @@ Chat 的 `delegate_task` 由应用层注册。工具在相同工作区内以实�
 
 harness/delegation.py 保存父任务工具、权限、审计和预算的限制，重开时只允许收紧。core/security.py 将模型、工具和审批执行的预留关联至父会话。写入受文件锁和原子替换保护，临时会话仅用内存。取消监控负责通知运行时，实际进程、流和未决状态的收尾仍归各执行层负责。
 
-ToolScope 在工具开始前准备单次回调，执行时复查权限和工作区身份。core/tools/file_access.py 管理普通文件访问与替换。local_bash.py 负责受限进程的操作系统隔离及退出清理，具体限制见[工具契约](../spec/tools.md#project-only)。
+ToolScope 在工具开始前准备单次回调，执行时复查权限和工作区身份。core/file_access.py 管理普通文件访问与替换。local_bash.py 负责受限进程的操作系统隔离及退出清理，具体限制见[工具契约](../spec/tools.md#project-only)。

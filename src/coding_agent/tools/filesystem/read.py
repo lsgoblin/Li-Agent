@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from .file_access import open_regular
+from ...core.file_access import open_regular
 
 from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy, protected

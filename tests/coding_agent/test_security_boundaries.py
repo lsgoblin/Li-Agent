@@ -11,9 +11,11 @@ from coding_agent.config import Config
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.safety import Decision, SafetyPolicy
 from coding_agent.core.session import SessionStore
-from coding_agent.core.tools import build_default_registry
-from coding_agent.core.tools import bash, local_bash, file_access
-from coding_agent.core.tools.bash_options import BashOptions
+from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.tools.shell import bash
+from coding_agent.core.shell import local_bash
+from coding_agent.core import file_access
+from coding_agent.core.shell.bash_options import BashOptions
 from test_approval import paused
 
 

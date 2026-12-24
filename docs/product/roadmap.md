@@ -118,6 +118,8 @@
 | EXT-04 | **EXT-04.1**：用户/可信项目 `ui` 主题、快捷键、展示定制；`/reload` 空闲边界重载 UI、Skills、提示模板和受信扩展入口，按指纹与快照去重，错误配置保留上一份可用状态；[阶段记录](../history/log-20261202-ui-reload.md)、[UI 契约](../spec/ui.md) | [入口重载与回退用例](../../tests/coding_agent/test_extension_runtime.py)待原生终端与跨平台联验 |
 | EXT-05 | **EXT-05.1** 用户及项目级本地 wheel 已支持安装、启停、版本切换、更新、移除和受信入口加载。[包契约](../spec/packages.md) · [测试用例](../../tests/coding_agent/test_packages.py) | 远程安装、依赖解析与多模块包另行规划 |
 
+**独立工具层**　HAR-06、BPL-02～04、EXT-03、LOCAL-02 的工具实现与插件注册已分离。宿主保留权限绑定与会话控制，见[实现与离线验证](../history/log-20261224-tool-layer.md)。
+
 **插件化迁移**　[首日实现与验证](../history/log-20261218-plugin-runtime.md)覆盖默认组合、受信插件、工具过滤、技能和模板提供者、提示预览及预算检查。[第二阶段](../history/log-20261218-plugin-runtime.md#stage-two)已验证 Hook、配置与状态、预设与恢复、交互、管理命令、规划与待办、Review、记忆和委派。跨插件服务待实际消费方出现后排期。EXT-01～05、CTX-02～04、LOCAL-01、LOCAL-02 按[六阶段方案](../design/plugin-harness.md#phases)推进。下文的产品阶段与该方案的迁移阶段分别编号。
 
 ### 4.8 非交互与程序集成

@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.core.tools import bash
-from coding_agent.core.tools.bash_input import MAX_TIMEOUT, execution_arguments
-from coding_agent.core.tools.local_bash import execute_local, shell_command
-from coding_agent.core.tools.output_accumulator import OutputAccumulator, truncate_tail
-from coding_agent.core.tools import output_accumulator as module
+from coding_agent.core.shell import execution as bash, local_bash
+from coding_agent.core.shell.bash_input import MAX_TIMEOUT, execution_arguments
+from coding_agent.core.shell.local_bash import execute_local, shell_command
+from coding_agent.core.output_accumulator import OutputAccumulator, truncate_tail
+from coding_agent.core import output_accumulator as module
 from coding_agent.core.approval import approval_request
 from coding_agent.core.session import SessionStore
 from tests.coding_agent.test_approval import paused
@@ -61,7 +61,7 @@ def test_history_keeps_arguments_and_exact_token(tmp_path, extra, contract, expe
     call["function"]["arguments"] = json.dumps(original)
     if contract:
         state.messages[-2]["approval_contract"] = contract
-    shell = str(bash.resolve_bash(None))
+    shell = str(local_bash.resolve_bash(None))
     payload = {"state": asdict(state), "workspace": str(tmp_path.resolve()), "shell": shell}
     # 旧版审批快照没有前缀校准字段。
     assert payload["state"].pop("prompt_sample") is None
@@ -215,7 +215,7 @@ def test_bom_raw_threshold_and_rolling_unicode_line_boundary():
 async def test_new_ask_contract_survives_store_export_and_request_view(tmp_path):
     from agent_ai.types import StreamEvent
     from agent_core.loop import run
-    from coding_agent.core.tools import build_default_registry
+    from coding_agent.harness.tool_registry import build_default_registry
     from coding_agent.core.context import CompactPolicy, SummaryContext
     async def stream(messages, schemas):
         yield StreamEvent(kind="tool_call", tool_call_id="ask", tool_name="bash",
@@ -228,7 +228,7 @@ async def test_new_ask_contract_survives_store_export_and_request_view(tmp_path)
     sid = store.new_session("task", workspace=tmp_path)
     state.session_id = sid
     store.append_step(sid, state)
-    request = store.approval(sid, str(bash.resolve_bash(None)), check_policy=False)
+    request = store.approval(sid, str(local_bash.resolve_bash(None)), check_policy=False)
     assert request["execution_arguments"] == {"command": "echo safe # rm"}
     imported = store.import_session(store.export(sid, tmp_path / "export.jsonl"))
     restored = store.load(imported)
@@ -292,7 +292,6 @@ def test_shell_transports_and_posix_fallback_construction(monkeypatch):
     assert shell_command("C:/Windows/System32/bash.exe", "echo 中文") == (["C:/Windows/System32/bash.exe", "-s"], "echo 中文".encode())
     assert shell_command("C:/Windows/Sysnative/bash.exe", "printf x")[0][-1] == "-s"
     assert shell_command("C:/Program Files/Git/bin/bash.exe", "echo 中文") == (["C:/Program Files/Git/bin/bash.exe", "-c", "echo 中文"], None)
-    from coding_agent.core.tools import local_bash
     monkeypatch.setattr(local_bash.os, "name", "posix")
     # Resolve Path before patching os.name: pathlib platform class is host-dependent.
     class MissingPath:
@@ -306,7 +305,6 @@ def test_shell_transports_and_posix_fallback_construction(monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows Git cmd PATH discovery")
 def test_windows_git_cmd_path_keeps_native_shell(tmp_path, monkeypatch):
-    from coding_agent.core.tools import local_bash
     git_bin, git_cmd = tmp_path / "Git/bin", tmp_path / "Git/cmd"
     system = tmp_path / "Windows/System32"
     for directory in (git_bin, git_cmd, system):

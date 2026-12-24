@@ -1,6 +1,6 @@
 # 本地 MCP 工具契约
 
-[配置示例和命令](../product/manual.md#mcp-plugin) · [实现](../../src/coding_agent/builtin/mcp/) · [离线测试](../../tests/coding_agent/test_mcp.py)
+[配置示例和命令](../product/manual.md#mcp-plugin) · [连接管理](../../src/coding_agent/builtin/mcp/) · [工具适配](../../src/coding_agent/tools/mcp/) · [离线测试](../../tests/coding_agent/test_mcp.py)
 
 ## 授权
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from agent_core.state import AgentState
 from .safety import Decision, SafetyPolicy
-from .tools.bash_input import validate_arguments, execution_arguments
+from .shell.bash_input import validate_arguments, execution_arguments
 
 
 class StaleApprovalError(ValueError):

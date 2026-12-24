@@ -1,6 +1,6 @@
 # 网页工具契约
 
-[操作手册](../product/manual.md#web-plugins)提供安装方法和配置示例。以下工具共用 Plugin Runtime、工具事件与会话，不依赖 MCP 或 HAR-11。
+[操作手册](../product/manual.md#web-plugins)提供安装方法和配置示例。[网页插件](../../src/coding_agent/builtin/web/)向[工具实现](../../src/coding_agent/tools/web/)注入宿主网络服务，并登记浏览器关闭回调。三个工具共用工具事件与会话，不依赖 MCP 或 HAR-11。
 
 ## 宿主授权
 

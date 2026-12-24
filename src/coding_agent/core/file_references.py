@@ -7,7 +7,7 @@ from html import escape
 from pathlib import Path, PureWindowsPath
 
 from .safety import Decision, SafetyPolicy
-from .tools.output_accumulator import MAX_BYTES
+from .output_accumulator import MAX_BYTES
 
 _REFERENCE = re.compile(r'(?<!\S)@(?:"(?P<quoted>[^"\r\n]*)(?P<closed>"|(?=\r?$))|(?P<bare>[^\s"]*))',
                         re.MULTILINE)
@@ -35,7 +35,7 @@ def _checked_path(policy: SafetyPolicy, path: str) -> Path:
 def _read_file(policy: SafetyPolicy, path: str, target: Path, limit: int) -> str:
     if not stat.S_ISREG(target.stat().st_mode):
         raise ValueError("需要普通文本文件")
-    from .tools.file_access import open_regular
+    from .file_access import open_regular
     with open_regular(target) as stream:
         def current_file():
             return (_checked_path(policy, path) == target

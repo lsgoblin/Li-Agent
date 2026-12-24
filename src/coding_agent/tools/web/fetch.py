@@ -8,7 +8,7 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urljoin
 
-from ...plugin_runtime.network import WebError, url_parts
+from ...core.web import WebError, url_parts
 from . import Output
 
 

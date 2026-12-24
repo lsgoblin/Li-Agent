@@ -5,8 +5,8 @@ import pytest
 
 from coding_agent.app import run_task
 from coding_agent.config import Config
-from coding_agent.core.tools import build_default_registry
-from coding_agent.core.tools import discovery
+from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.tools.search import discovery
 
 
 @pytest.fixture

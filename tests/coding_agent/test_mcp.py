@@ -14,6 +14,7 @@ from coding_agent import app
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.builtin.mcp import ID, servers
 from coding_agent.builtin.mcp import client
+from coding_agent.tools.mcp import _content
 from coding_agent.harness.builder import AgentBuilder
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.test_plugin_commands import script
@@ -258,11 +259,11 @@ async def test_discovery_timeout_reaps_process(host):
 def test_text_and_structured_content_share_budget():
     response = SimpleNamespace(content=[SimpleNamespace(type="text", text='{"ticket":42}')],
                                structured_content={"ticket": 42})
-    assert json.loads(client._content(response, ())) == {"ticket": 42}
+    assert json.loads(_content(response, ())) == {"ticket": 42}
     response.content[0].text = "note"
-    assert client._content(response, ()).splitlines() == ["note", '{"ticket": 42}']
+    assert _content(response, ()).splitlines() == ["note", '{"ticket": 42}']
     response.structured_content = {"result": "note"}
-    assert client._content(response, ()) == "note"
+    assert _content(response, ()) == "note"
 
 
 async def test_cancel_during_start_skips_later_servers(host):

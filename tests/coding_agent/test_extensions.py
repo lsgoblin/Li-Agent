@@ -18,7 +18,7 @@ from coding_agent.cli import main as cli
 from coding_agent.config import Config
 from coding_agent.core.extensions import load_project_extensions
 from coding_agent.core.skill_settings import remember_project_trust
-from coding_agent.core.tools import build_default_registry
+from coding_agent.harness.tool_registry import build_default_registry
 
 SOURCE = '''
 from pathlib import Path

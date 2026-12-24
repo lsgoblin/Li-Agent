@@ -23,7 +23,7 @@ async def test_default_disabled_and_independent(host, name):
 
 
 async def test_missing_packages_and_invalid_provider(host, monkeypatch):
-    from coding_agent.builtin.web import browser
+    from coding_agent.tools.web import browser
     monkeypatch.setattr(browser, "find_spec", lambda _: None)
     agent = await build(host, "browser")
     async with agent.turn([]) as caps:

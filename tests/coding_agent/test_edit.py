@@ -4,8 +4,8 @@ import threading
 
 import pytest
 
-from coding_agent.core.tools import build_default_registry
-from coding_agent.core.tools import edit as edit_module
+from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.tools.filesystem import edit as edit_module
 
 
 async def test_edit_cancel_waits_for_active_write(tmp_path, monkeypatch):
@@ -124,7 +124,7 @@ async def test_edit_write_failure_keeps_original(
     def fail_replace(source, destination):
         raise OSError("模拟写回失败")
 
-    from coding_agent.core.tools import file_access
+    from coding_agent.core import file_access
     monkeypatch.setattr(file_access.os, "replace", fail_replace)
     result = await edit.execute(
         "sample.py", "x = 1", "x = 2"

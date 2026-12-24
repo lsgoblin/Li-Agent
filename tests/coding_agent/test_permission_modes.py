@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from coding_agent.config import Config
-from coding_agent.core.tools.local_bash import linux_backend
+from coding_agent.core.shell.local_bash import linux_backend
 from coding_agent.harness.builder import AgentBuilder
 
 
@@ -193,7 +193,7 @@ def test_cli_json_project_cannot_elevate(tmp_path, monkeypatch):
 
 
 async def test_unavailable_sandbox(tmp_path, monkeypatch):
-    from coding_agent.core.tools import local_bash
+    from coding_agent.core.shell import local_bash
     runtime = await AgentBuilder.build(host(tmp_path, "workspace-write"))
     async with runtime.turn([]) as caps:
         monkeypatch.setattr(local_bash, "linux_backend", lambda: None)
@@ -203,7 +203,7 @@ async def test_unavailable_sandbox(tmp_path, monkeypatch):
 
 
 async def test_default_registry_rejects_host_arguments(tmp_path):
-    from coding_agent.core.tools import build_default_registry
+    from coding_agent.harness.tool_registry import build_default_registry
     registry = build_default_registry(str(tmp_path))
     assert not (await registry.get("read").execute(path="../x", full_access=True)).ok
     assert not (await registry.get("bash").execute(command="echo rm", approval_policy="never",

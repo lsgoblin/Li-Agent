@@ -122,7 +122,7 @@ async def test_http_limits_and_retry(host, sites):
 
 
 async def test_pdf():
-    from coding_agent.builtin.web.fetch import pdf
+    from coding_agent.tools.web.fetch import pdf
     pypdf = pytest.importorskip("pypdf")
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
     doc = pypdf.PdfWriter()
@@ -146,7 +146,7 @@ async def test_pdf():
 
 
 async def test_real_transport_with_pinned_localhost_and_cache_expiry(host, sites, monkeypatch):
-    from coding_agent.builtin.web import fetch
+    from coding_agent.tools.web import fetch
     url, _, hits = sites
     local = url.replace("127.0.0.1", "localhost")
     agent = await build(host, "web_fetch", local_origins=[local], cache_seconds=5, max_requests=2)
@@ -203,7 +203,7 @@ async def test_no_store_is_preserved_across_repeated_headers(host, sites):
 
 @pytest.mark.parametrize("fmt", ["markdown", "text"])
 def test_nested_hidden_content(fmt):
-    from coding_agent.builtin.web.fetch import html
+    from coding_agent.tools.web.fetch import html
     page = """<article><div style="display:none"><p style="color:blue">hidden</p></div>
               <div style="color:green">visible</div></article>"""
     assert html(page, "https://example.org", fmt) == "visible"

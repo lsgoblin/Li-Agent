@@ -12,10 +12,10 @@ from coding_agent import app
 from coding_agent.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
 from coding_agent.core.safety import project_only
-from coding_agent.core.tools.local_bash import linux_backend
+from coding_agent.core.shell.local_bash import linux_backend
 from coding_agent.core.session import SessionStore
-from coding_agent.core.tools import build_default_registry
-from coding_agent.core.tools.bash import execute
+from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.tools.shell.bash import execute
 
 
 async def test_log_and_reread(tmp_path):

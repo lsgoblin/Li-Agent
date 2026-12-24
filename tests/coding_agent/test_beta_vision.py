@@ -14,7 +14,7 @@ from coding_agent import app
 from coding_agent.cli.plugin_view import inspect_turn
 from coding_agent.core.images import MAX_IMAGE_BYTES, image_token_estimate, to_wire_messages
 from coding_agent.core.session import SessionStore
-from coding_agent.core.tools import read_image
+from coding_agent.tools.filesystem import read_image
 from coding_agent.harness.builder import AgentBuilder
 from tests.coding_agent.test_delegation import configuration
 

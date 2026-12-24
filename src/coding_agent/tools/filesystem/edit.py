@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import hashlib
-from .file_access import open_regular, replace_file
+from ...core.file_access import open_regular, replace_file
 from difflib import SequenceMatcher, get_close_matches
 from pathlib import Path
 from coding_agent.core.disk import run_disk

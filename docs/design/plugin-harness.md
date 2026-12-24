@@ -75,6 +75,7 @@ Li-Agent/
 │       │   ├── diagnostics.py      请求诊断
 │       │   ├── images.py           图片输入
 │       │   └── export.py           会话导出
+│       ├── tools/                  独立工具实现与执行适配
 │       ├── builtin/                官方内置插件，详见第 4 节
 │       ├── presets/
 │       │   ├── coding.toml
@@ -144,7 +145,7 @@ Li-Agent/
 |---|---|---|---|
 | 1 统一构建 | HAR-01 | 从 app.py 提取组装逻辑，将 _TurnTools 演进为 AgentCapabilities | run、chat、resume、压缩及分支检查共享能力解析，默认行为回归通过 |
 | 2 插件运行时 | HAR-02～05、HAR-12 | 分拆 core/extensions.py，迁移 core/packages.py，保留旧注册入口 | 内置和受信外部插件共用注册接口，预设与 Hook 在阶段 4 接入，失败回滚与撤权可验证 |
-| 3 工具与提示词 | HAR-06～07、BPL-01～06 | 分离 core/tools/registry.py 的内置清单与组装逻辑，拆分 core/prompt.py 的正文和构建机制 | Coding、Filesystem、Shell、Search、Skills、Templates 能独立贡献能力，英文提示词随启用工具变化 |
+| 3 工具与提示词 | HAR-06～07、BPL-01～06 | 由 builtin/registry.py 维护清单、harness/tool_registry.py 组装工具，拆分 core/prompt.py 的正文和构建机制 | Coding、Filesystem、Shell、Search、Skills、Templates 能独立贡献能力，英文提示词随启用工具变化 |
 | 4 预设和行为控制 | HAR-08～09 | 接入 Hook、权限过滤、会话绑定和 CLI/SDK 预设选择 | 三种 Agent 共用循环，仅调整组合即可切换 |
 | 5 开发体验 | HAR-10、13、14、BPL-12 | 接入配置、存储、UI、管理与诊断，编写开发示例 | 可从示例加载插件，查看来源、状态和失败原因 |
 | 6 实际插件验证 | BPL-07～11、按需 HAR-11 | 用 Todo、Plan、Subagent、Review、Memory 验证接口，出现真实依赖再引入服务管理 | 用真实任务验证多步执行、权限及会话恢复 |
@@ -154,21 +155,21 @@ HAR 编号定义宿主与插件的接口，BPL 编号标识使用接口的内置
 <a id="builtin"></a>
 ## 4. 内置插件目录与迁移清单
 
-路径相对 `src/coding_agent/builtin/`。显式清单放在 `registry.py`，每个插件按需提供 `plugin.py` 和资源文件。表内花括号表示多个文件。现有执行代码可以先由插件调用，后续再移动。
+路径相对 `src/coding_agent/builtin/`。显式清单放在 `registry.py`，每个插件按需提供 `plugin.py` 和资源文件。表内花括号表示多个文件。工具实现统一放在同级的 `tools/` 下，插件入口负责组合、注入和注册。
 
 | 编号 | 目录 | 目标文件和职责 | 迁移起点 | 优先级 |
 |---|---|---|---|---|
 | BPL-01 | coding/ | config.py、prompts/{identity,principles,task_execution,autonomy,coding_guidelines,verification,communication}.md | core/prompt.py 中的角色与行为指令 | P0 |
-| BPL-02 | filesystem/ | read.py、edit.py、write.py 及同名 prompts/*.md，apply_patch.py 为候选 | core/tools/ 中的同名实现 | P0 |
-| BPL-03 | shell/ | bash.py、bash_options.py、local_bash.py、windows_job.py、prompts/bash.md | core/tools/ 中的 Shell 实现 | P0 |
-| BPL-04 | search/ | grep.py、find.py、ls.py、prompts/search.md | core/tools/discovery.py 可先整体迁移 | P0 |
+| BPL-02 | filesystem/ | 注册 read、read_image、edit、write，注入工作区和技能目录 | tools/filesystem/ | P0 |
+| BPL-03 | shell/ | 注入 Shell 配置并注册 Bash | tools/shell/、core/shell/ | P0 |
+| BPL-04 | search/ | 注册 grep、find、ls | tools/search/discovery.py | P0 |
 | BPL-05 | skills/ | discovery.py、loader.py、settings.py、invocation.py、commands.py、resources.py、prompts/skills.md | core/skills.py 及相关模块 | P0 |
 | BPL-06 | templates/ | loader.py、expander.py、commands.py | core/prompt_templates.py | P1 |
-| BPL-07 | subagent/ | delegate.py、tools.py、prompts/delegation.md | app.py 中的 delegate_task，宿主保留会话控制 | P1 |
-| BPL-08 | todo/ | tools.py、state.py、commands.py、prompts/todo.md | 新增候选，追踪任务与进度 | P1 |
+| BPL-07 | subagent/ | 注册 delegate_task，宿主保留会话控制 | tools/subagent/ | P1 |
+| BPL-08 | todo/ | 注册 todo、注入会话存储并提供命令 | tools/todo/ | P1 |
 | BPL-09 | plan/ | commands.py、policy.py、state.py、prompts/plan.md | 新增候选，规划与工具限制 | P1 |
 | BPL-10 | review/ | commands.py、prompts/review.md | 新增候选，代码审查 | P1 |
-| BPL-11 | memory/ | storage.py、retrieval.py、tools.py、prompts/memory.md | 新增候选，记忆检索与注入 | P2 |
+| BPL-11 | memory/ | 注册 memory、复查授权并注入项目存储和提示 | tools/memory/ | P2 |
 | BPL-12 | usage_monitor/ | 用量、耗时及模型统计展示 | 复用 core/metrics.py | P2 |
 
 <a id="requirements"></a>

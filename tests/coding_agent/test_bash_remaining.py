@@ -14,9 +14,9 @@ from agent_core.loop import run
 from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.config import Config
-from coding_agent.core.tools import build_default_registry
-from coding_agent.core.tools.bash import create_bash_tool
-from coding_agent.core.tools.bash_options import BashOptions
+from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.tools.shell.bash import create_bash_tool
+from coding_agent.core.shell.bash_options import BashOptions
 from coding_agent.core.session import SessionStore
 from coding_agent.cli.render import bash_output
 
@@ -133,7 +133,7 @@ def test_application_termination_closes_owned_windows_tree(tmp_path):
     child.write_text("import os,time\nfrom pathlib import Path\nPath('child.pid').write_text(str(os.getpid()))\ntime.sleep(30)\n", encoding="utf-8")
     command = shlex.join([Path(sys.executable).as_posix(), child.as_posix()])
     host = tmp_path / "host.py"
-    host.write_text("import asyncio\nfrom coding_agent.core.tools.local_bash import execute_local\n"
+    host.write_text("import asyncio\nfrom coding_agent.core.shell.local_bash import execute_local\n"
                     f"asyncio.run(execute_local({command!r}, {str(tmp_path)!r}, on_data=lambda b: None))\n", encoding="utf-8")
     process = subprocess.Popen([sys.executable, str(host)], cwd=tmp_path, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -157,7 +157,7 @@ def test_application_termination_closes_owned_windows_tree(tmp_path):
 
 
 async def test_cancel_with_log_close_failure_still_propagates_cancel(tmp_path, monkeypatch):
-    from coding_agent.core.tools.output_accumulator import OutputAccumulator
+    from coding_agent.core.output_accumulator import OutputAccumulator
     started = asyncio.Event()
     async def backend(command, cwd, **kw):
         await kw["on_data"](b"partial")
@@ -204,7 +204,7 @@ def test_no_stream_keeps_log_and_complete_arguments(monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt" or not Path("C:/Windows/System32/bash.exe").is_file(), reason="legacy WSL unavailable")
 async def test_legacy_wsl_supervisor_keeps_continuous_tail(tmp_path):
-    from coding_agent.core.tools.local_bash import execute_local
+    from coding_agent.core.shell.local_bash import execute_local
     child = tmp_path / "wsl_child.py"
     child.write_text("import time\nfor n in range(8):\n print('PART'+str(n),flush=True)\n time.sleep(.04)\n", encoding="utf-8")
     linux_path = subprocess.check_output(["C:/Windows/System32/wsl.exe", "--exec", "wslpath", "-a", str(child)], timeout=10).decode().strip()
@@ -227,7 +227,7 @@ async def test_legacy_wsl_supervisor_keeps_continuous_tail(tmp_path):
 
 async def test_legacy_token_remains_visible_but_cannot_authorize_new_context(tmp_path):
     from tests.coding_agent.test_approval import paused
-    from coding_agent.core.tools.bash import resolve_bash
+    from coding_agent.core.shell.local_bash import resolve_bash
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
     original = store.load(sid)
@@ -242,8 +242,8 @@ async def test_legacy_token_remains_visible_but_cannot_authorize_new_context(tmp
 
 
 async def test_real_injected_local_operations_honors_final_context(tmp_path):
-    from coding_agent.core.tools import create_local_bash_operations
-    from coding_agent.core.tools.bash import resolve_bash
+    from coding_agent.core.shell.local_bash import create_local_bash_operations
+    from coding_agent.core.shell.local_bash import resolve_bash
     cwd = tmp_path / "actual cwd"
     cwd.mkdir()
     def hook(context):

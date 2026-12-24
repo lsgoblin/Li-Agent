@@ -7,7 +7,7 @@ import os
 from typing import Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from ...plugin_runtime.network import Network, Response, WebError, number, url_parts
+from ...core.web import Response, WebError, number, url_parts
 from . import Output, clean
 
 
@@ -19,7 +19,7 @@ class Hit:
 
 
 class Provider(Protocol):
-    async def search(self, net: Network, query: str, count: int) -> list[Hit]: ...
+    async def search(self, net, query: str, count: int) -> list[Hit]: ...
 
 
 def normalize(title, url, snippet, *, secret=""):

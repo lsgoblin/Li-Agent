@@ -2,7 +2,7 @@
 
 import json
 
-from coding_agent.core.tools import build_default_registry
+from coding_agent.harness.tool_registry import build_default_registry
 
 
 def test_registry_has_core_tools() -> None:

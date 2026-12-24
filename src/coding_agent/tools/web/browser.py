@@ -12,7 +12,7 @@ from secrets import token_hex
 from urllib.parse import urlsplit
 
 from ...core.images import image_from_bytes
-from ...plugin_runtime.network import WebError, configured_origin, number, origin, url_parts
+from ...core.web import WebError, configured_origin, number, origin, url_parts
 from . import Output
 
 ACTIONS = [

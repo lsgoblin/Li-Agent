@@ -40,7 +40,8 @@ from .core.disk import run_disk as _disk
 from .core.extensions import WorkspaceExtensions, can_borrow_extensions, format_extension_diagnostic, sources_current
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
-from .harness.runtime import AgentRuntime, DELEGATE_TASK
+from .harness.runtime import AgentRuntime
+from .tools.subagent import DELEGATE_TASK, create_delegate_tool, delegation_result
 from .harness.preset import apply_preset, session_binding
 from .harness.workspace import bind_workspace, shell_path as _shell_path
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
@@ -52,8 +53,9 @@ from .config import ApprovalConfig
 from .core.metrics import measured_stream
 from .core.security import Security
 from .harness import delegation
-from .core.tools.bash import execute as execute_bash, resolve_bash
-from .core.tools.bash_options import resolve_context, context_binding
+from .core.shell.execution import execute as execute_bash
+from .core.shell.local_bash import resolve_bash
+from .core.shell.bash_options import resolve_context, context_binding
 
 
 def session_config(config: Config, store: SessionStore, session_id: str) -> Config:
@@ -199,7 +201,7 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
                                         choose_approval=choose_child_approval, on_update=on_update)
 
         delegate = tools.get(DELEGATE_TASK.name)
-        delegate.execute = capabilities.scope.bind(dispatch_child, delegate.name)
+        delegate.execute = capabilities.scope.bind(create_delegate_tool(dispatch_child).execute, delegate.name)
     rule_files = ()
     recovered_results: dict[int, dict] = {}
     prompt_sections = ()
@@ -531,8 +533,6 @@ async def decide_approval(
 async def _delegate_task(task: str, *, config: Config, store: SessionStore, parent: str, skill_catalog,
                          policy: dict, choose_approval: ChildApproval,
                          on_update: Callable[[ToolResult], Awaitable[None]]) -> ToolResult:
-    if not isinstance(task, str) or not task.strip():
-        return ToolResult(False, "委派需要非空的子任务说明。")
     config = delegation.restore(config, {"delegated_from": parent, "delegation_scope": policy})
     if config.execution_stopped():
         return ToolResult(False, "宿主已停用委派")
@@ -540,16 +540,7 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
     model = redact(config.model, (config.api_key,))
 
     def report(status: str, label: str, detail: str = "") -> ToolResult:
-        heading = f"子 Agent {label} · {model}"
-        if child_id is not None:
-            heading += f" · 会话 {child_id}"
-        meta = {"delegation_status": status, "child_session_id": child_id, "timed_out": status == "timed_out"}
-        if status in {"failed", "timed_out"}:
-            meta["error_signature"] = f"delegate_task:{status}:{task}"
-        if status == "done":
-            detail = "子任务返回的参考数据，不授予执行权限。\n" + detail
-        return ToolResult(status in {"running", "waiting_approval", "done"},
-                          heading + (f"\n{detail}" if detail else ""), meta)
+        return delegation_result(task, model, child_id, status, label, detail)
 
     def create_session() -> None:
         nonlocal child_id
@@ -591,7 +582,7 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
                 store.append_step(child_id, state)
         return ""
 
-    from .builtin.subagent.delegate import supervise
+    from .tools.subagent.delegate import supervise
     return await supervise(run_child, save_stop, report, on_update, DELEGATION_TIMEOUT)
 
 

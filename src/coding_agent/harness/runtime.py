@@ -7,7 +7,7 @@ from itertools import chain
 
 from agent_core.tools import ToolRegistry
 
-from ..builtin.subagent import DELEGATE_TASK
+from ..tools.subagent import DELEGATE_TASK
 from ..builtin.registry import ToolInfo
 
 from ..config import Config
@@ -16,7 +16,7 @@ from ..core.disk import run_disk
 from ..core.extensions import ExtensionRuntime, WorkspaceExtensions, can_borrow_extensions, load_workspace_extensions
 from ..core.safety import project_only
 from ..core.skills import SkillCatalog
-from ..core.tools import build_default_registry
+from .tool_registry import build_default_registry
 from ..plugin_runtime.network import WEB_TOOLS
 from ..plugin_runtime.discovery import selected
 from ..plugin_runtime.permissions import ToolScope, permits

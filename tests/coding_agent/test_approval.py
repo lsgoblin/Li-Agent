@@ -8,7 +8,8 @@ from coding_agent import app
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.tools.bash import BASH, execute, resolve_bash
+from coding_agent.tools.shell.bash import BASH, execute
+from coding_agent.core.shell.local_bash import resolve_bash
 from coding_agent.core.context import CompactPolicy, SummaryContext
 
 

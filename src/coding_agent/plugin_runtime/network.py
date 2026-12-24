@@ -6,11 +6,11 @@ import os
 import re
 import socket
 from copy import deepcopy
-from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import unquote_plus, urljoin, urlsplit
+from urllib.parse import unquote_plus, urljoin
 
 from ..config import read_settings
+from ..core.web import Response, WebError, configured_origin, number, origin, url_parts
 from .context import same_config
 
 WEB_TOOLS = ("web_fetch", "web_search", "browser")
@@ -18,10 +18,6 @@ WEB_PLUGINS = tuple("builtin." + name for name in WEB_TOOLS)
 LOCAL_RANGES = tuple(map(ipaddress.ip_network, (
     "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
 )))
-
-
-class WebError(Exception):
-    """Only fixed, non-sensitive messages may be shown to the model."""
 
 
 def web_settings(config, plugin):
@@ -47,37 +43,6 @@ def enabled(config, plugin):
         return False
 
 
-def number(value, minimum, maximum, name):
-    if type(value) is not int or not minimum <= value <= maximum:
-        raise WebError(f"{name} 应为 {minimum}～{maximum} 的整数。")
-    return value
-
-
-def url_parts(url):
-    if (not isinstance(url, str) or len(url) > 8192 or re.search(r'[\s\\\x00-\x1f\x7f]', url)):
-        raise WebError("网址格式无效。")
-    try:
-        parts = urlsplit(url)
-        if (parts.scheme in ("http", "https") and parts.hostname and not parts.username
-                and "@" not in parts.netloc and "%" not in parts.netloc and parts.port != 0
-                and parts.hostname.isascii() and not parts.hostname.endswith(".")):
-            return parts
-    except ValueError:
-        pass
-    raise WebError("仅允许无凭据的 HTTP(S) 网址，请使用规范域名。")
-
-
-def origin(parts):
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
-
-
-def configured_origin(url):
-    parts = url_parts(url)
-    if parts.path not in ("", "/") or parts.query or parts.fragment:
-        raise WebError("授权来源仅可包含协议、主机和端口。")
-    return origin(parts)
-
-
 def local_origin(url):
     parts = url_parts(url)
     if parts.port is None or parts.path not in ("", "/") or parts.query or parts.fragment:
@@ -101,22 +66,6 @@ def public(address):
         return not (ip.ipv4_mapped or ip.sixtofour or ip.teredo or ip.is_site_local
                     or ip in ipaddress.ip_network("64:ff9b::/96"))
     return True
-
-
-@dataclass(frozen=True)
-class Response:
-    status: int
-    headers: dict
-    data: bytes
-
-    def text(self):
-        charset = re.search(r'charset=["\']?([\w.-]+)', self.headers.get("content-type", ""), re.I)
-        if charset:
-            try:
-                return self.data.decode(charset[1], "replace")
-            except (LookupError, UnicodeError):
-                pass
-        return self.data.decode("utf-8", "replace")
 
 
 class _Pinned:

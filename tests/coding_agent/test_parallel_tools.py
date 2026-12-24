@@ -14,7 +14,7 @@ from coding_agent import app
 from coding_agent.cli.status import ChatStatus
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.core.tools import read
+from coding_agent.tools.filesystem import read
 
 
 def batch_stream(calls, requests=None):

@@ -47,8 +47,8 @@ from coding_agent.core.file_references import FileReferenceError, complete_works
 from coding_agent.core.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
 from coding_agent.core.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
-from coding_agent.core.tools.bash import execute as execute_bash
-from coding_agent.core.tools.local_bash import resolve_bash
+from coding_agent.core.shell.execution import execute as execute_bash
+from coding_agent.core.shell.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 
 from .approval_choice import choose_approval

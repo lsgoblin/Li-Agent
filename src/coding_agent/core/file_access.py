@@ -6,7 +6,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..disk import staged_write
+from .disk import staged_write
 
 
 @contextmanager

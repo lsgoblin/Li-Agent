@@ -1,12 +1,12 @@
-"""文件操作声明，执行实现仍由 core 提供。"""
+"""文件工具注册与工作区绑定。"""
 
 from dataclasses import replace
 from functools import partial
 
-from ...core.tools.edit import EDIT
-from ...core.tools.read import READ
-from ...core.tools.read_image import READ_IMAGE
-from ...core.tools.write import WRITE
+from ...tools.filesystem.edit import EDIT
+from ...tools.filesystem.read import READ
+from ...tools.filesystem.read_image import READ_IMAGE
+from ...tools.filesystem.write import WRITE
 
 
 def register(ctx, workspace, catalog):

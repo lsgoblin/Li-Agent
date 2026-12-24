@@ -121,7 +121,7 @@ async def test_search_citation_is_never_a_partial_url(host, monkeypatch):
 
 
 def test_ranking_preserves_paths_and_queries():
-    from coding_agent.builtin.web.search import Hit, rank
+    from coding_agent.tools.web.search import Hit, rank
     addresses = ["https://docs.test", "https://docs.test/", "https://docs.test/p", "https://docs.test/p/",
                  "https://docs.test/?q=p", "https://docs.test/?q=p/"]
     hits = [Hit("Title", url, "") for url in addresses]

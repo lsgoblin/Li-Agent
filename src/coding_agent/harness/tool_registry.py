@@ -2,11 +2,11 @@
 
 from agent_core.tools import ToolRegistry
 
-from ...builtin.registry import BUILTINS, TOOL_GROUPS, ToolInfo
-from ...plugin_runtime import PluginContext, register_plugins
-from ...plugin_runtime.discovery import selected
-from ...plugin_runtime.registry import Registration
-from ...plugin_runtime.permissions import permits
+from ..builtin.registry import BUILTINS, TOOL_GROUPS, ToolInfo
+from ..plugin_runtime import PluginContext, register_plugins
+from ..plugin_runtime.discovery import selected
+from ..plugin_runtime.registry import Registration
+from ..plugin_runtime.permissions import permits
 
 
 class BuiltinTools(ToolRegistry):
@@ -24,14 +24,14 @@ def build_default_registry(
     workspace_root: str = ".", *, bash_path: str | None = None, bash_fallback_encoding: str | None = None,
     discovery_tools: bool = False, bash_options=None, skill_catalog=None, config=None, delegation=False, scoped=False,
 ) -> ToolRegistry:
-    from ...builtin import filesystem, memory, search, shell, subagent, todo
+    from ..builtin import filesystem, memory, search, shell, subagent, todo
     entries = {
         "builtin.filesystem": lambda ctx: filesystem.register(ctx, workspace_root, skill_catalog),
         "builtin.shell": lambda ctx: shell.register(ctx, workspace_root, bash_options, bash_path, bash_fallback_encoding),
     }
     if config is not None:
-        from ...builtin import web
-        from ...plugin_runtime.network import WEB_PLUGINS
+        from ..builtin import web
+        from ..plugin_runtime.network import WEB_PLUGINS
         for plugin in WEB_PLUGINS:
             entries[plugin] = lambda ctx: web.register(ctx, config, registry.close_callbacks)
         entries["builtin.todo"] = lambda ctx: todo.register(ctx, config)
@@ -53,7 +53,7 @@ def build_default_registry(
 
     register_plugins(((d, entries[d.id]) for d in BUILTINS if d.id in entries and
                       (config is None or selected(config, d.id))), context_factory=context)
-    for name in TOOL_GROUPS:
+    for name, owner in TOOL_GROUPS.items():
         if name in tools:
             tool = tools[name]
             if name == "read_image" and config is None:
@@ -61,11 +61,11 @@ def build_default_registry(
             if config is not None and not permits(config, name):
                 continue
             mode = config.effective_permissions if config else "default"
-            if name == "bash":
-                from ..export import known_keys
+            if owner == "builtin.shell":
+                from ..core.export import known_keys
                 tool.execute = _bind(tool, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
                                      approval_policy=config.approval_policy if config else "ask")
-            elif name in {"read", "read_image", "write", "edit", "grep", "ls", "find"}:
+            elif owner in {"builtin.filesystem", "builtin.search"}:
                 tool.execute = _bind(tool, full_access=mode == "full-access" and not scoped)
             registry.register(tool)
     return registry

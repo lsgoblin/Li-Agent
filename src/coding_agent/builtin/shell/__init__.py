@@ -1,4 +1,4 @@
-from ...core.tools.bash import create_bash_tool
+from ...tools.shell.bash import create_bash_tool
 
 
 def register(ctx, workspace, options, path, encoding):

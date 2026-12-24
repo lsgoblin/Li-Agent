@@ -1,6 +1,6 @@
 """创建或完整覆盖工作区中的 UTF-8 文本文件。"""
 
-from .file_access import replace_file
+from ...core.file_access import replace_file
 from pathlib import Path
 
 from agent_core.tools import Tool, ToolResult

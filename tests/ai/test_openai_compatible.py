@@ -7,7 +7,7 @@ import pytest
 from openai import AuthenticationError, PermissionDeniedError
 
 from agent_ai.openai_compatible import stream_chat
-from coding_agent.core.tools import build_default_registry
+from coding_agent.harness.tool_registry import build_default_registry
 
 
 async def test_live_text_stream_reports_text_usage_and_done(api_config):

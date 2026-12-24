@@ -11,7 +11,7 @@ from agent_core import tools as api
 from ..builtin.registry import TOOL_GROUPS
 from ..config import read_settings
 from ..core.disk import run_disk
-from ..core.tools.local_bash import linux_backend
+from ..core.shell.local_bash import linux_backend
 from .discovery import discover
 
 

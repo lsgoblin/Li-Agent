@@ -1,0 +1,17 @@
+"""旧版 Python 导入兼容入口。运行时和插件直接使用各自的实现模块。"""
+
+from .shell.bash_options import BashOptions
+from .shell.local_bash import create_local_bash_operations
+
+__all__ = ["build_default_registry"]
+
+
+def __getattr__(name):
+    # 共享执行层加载时无需初始化插件或宿主。
+    if name == "create_bash_tool":
+        from ..tools.shell.bash import create_bash_tool
+        return create_bash_tool
+    if name == "build_default_registry":
+        from ..harness.tool_registry import build_default_registry
+        return build_default_registry
+    raise AttributeError(name)
