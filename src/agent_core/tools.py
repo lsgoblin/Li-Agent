@@ -1,11 +1,3 @@
-"""工具层基类与注册表。
-
-一个工具 = 一份 JSON Schema + 一个执行函数 + 统一的返回结构。
-
-错误信息必须可读、可行动：`文件不存在：src/main.py` 比 `Error: ENOENT` 强得多，
-模型是靠这句话决定下一步的。
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field

@@ -1,8 +1,3 @@
-"""CLI 入口 —— 脚手架，可以借 AI 写，但要逐行审。
-
-命令面的东西尽量薄：参数解析、渲染、退出码。
-应用组装在 coding_agent.app，运行逻辑在 agent_core.loop。
-"""
 
 from __future__ import annotations
 
