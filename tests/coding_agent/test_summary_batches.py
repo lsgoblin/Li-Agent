@@ -8,6 +8,7 @@ import json
 import pytest
 
 from agent_ai.types import StreamEvent, Usage
+from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
 from coding_agent import app
 from coding_agent.config import Config
@@ -223,24 +224,89 @@ async def test_auto_partial_failure_reloads_under_larger_budget(tmp_path, monkey
     assert "SECOND" in mains[0][2]["content"]
 
 
-async def test_failed_second_batch_fallback_and_bounded_attempts():
-    messages = history()
+@pytest.mark.parametrize(("failed_batch", "covered"), [(1, 0), (2, 3)])
+async def test_auto_summary_resumes_in_same_run(failed_batch, covered):
+    messages = history(17_000)
+    original = deepcopy(messages)
+    policy = CompactPolicy(32_000)
     attempts = []
 
     async def stream(request, tools):
-        attempts.append(request)
-        if len(attempts) == 1:
-            yield StreamEvent("text_delta", text="FIRST")
+        attempts.append(request[1]["content"])
+        assert not tools and policy.estimate(request, tools) <= policy.input_token_budget
+        if len(attempts) != failed_batch:
+            yield StreamEvent("text_delta", text=f"summary-{len(attempts)}")
+        yield StreamEvent("usage", usage=Usage(11, 2))
         yield StreamEvent("done", finish_reason="stop")
 
-    manager = SummaryContext(CompactPolicy(64_000), stream)
+    manager = SummaryContext(policy, stream)
     first = await manager(messages, [])
-    assert manager.summary_until == 3 and manager.pending_until == 5
-    assert "FIRST" in first[1]["content"] and first[-1] == messages[-1]
+    assert manager.summary_until == covered and manager.pending_until == 5
+    assert first[-1] == messages[-1] and policy.estimate(first, []) <= 32_000
     assert manager.trace["summary"] == "response_error"
-    messages.append({"role": "user", "content": "more" * 8000})
+    state = AgentState(messages=messages)
+    manager.flush(state)
+    assert state.summary_attempted_until == (3 if failed_batch == 1 else 5)
+
+    # 一次工具调用与其结果是一组，重复准备相同历史不应消耗退避间隔。
+    messages.extend([
+        {"role": "assistant", "content": "next", "tool_calls": [
+            {"id": "new", "type": "function", "function": {"name": "read", "arguments": "{}"}}]},
+        {"role": "tool", "tool_call_id": "new", "content": "ok"},
+    ])
+    for _ in range(3):
+        view = await manager(messages, [])
+        assert manager.trace["summary"] == "already_attempted" and len(attempts) == failed_batch
+        assert manager.summary_until == covered and manager.pending_until == 5
+        assert policy.estimate(view, []) <= 32_000 and view[-2:] == messages[-2:]
+        if covered:
+            assert "summary-1" in first[1]["content"] and "summary-1" in view[1]["content"]
+
+    messages.append({"role": "assistant", "content": "y" * 17_000})
+    view = await manager(messages, [])
+    assert manager.trace["summary"] == "applied"
+    assert manager.trace["covered_before"] == covered and manager.summary_until == 6
+    assert not manager.pending_until and not manager.stage and not manager.error
+    assert attempts[failed_batch] == attempts[failed_batch - 1]
+    assert len(attempts) == 4 and "summary-4" in view[1]["content"]
+    assert policy.estimate(view, []) <= 32_000 and view[-3:] == messages[-3:]
+    assert messages[:len(original)] == original
+    manager.flush(state)
+    manager.flush(state)
+    assert (state.tokens_in, state.tokens_out) == (44, 8)
+
+
+async def test_auto_summary_backoff_with_unchanged_target():
+    messages = [{"role": "user", "content": "task"},
+                {"role": "assistant", "content": "x" * 17_000},
+                {"role": "assistant", "content": "y" * 17_000}]
+    attempts = []
+
+    async def stream(request, tools):
+        attempts.append(step)
+        if step == 190:
+            yield StreamEvent("text_delta", text="recovered")
+        yield StreamEvent("done", finish_reason="stop")
+
+    manager = SummaryContext(CompactPolicy(32_000), stream)
+    for step in range(191):
+        if step:
+            messages.append({"role": "assistant", "content": str(step)})
+        await manager(messages, [])
+        assert manager.trace["target"] == 2
+    assert attempts == [0, 2, 6, 14, 30, 62, 126, 190]
+    assert manager.summary_until == 2 and manager.missing_usage == len(attempts)
+
+    # 新一轮失败从最短间隔开始，恢复快照则立即接续待处理组。
+    for step in range(191, 194):
+        messages.append({"role": "assistant", "content": "z" * 17_000 if step == 191 else str(step)})
+        await manager(messages, [])
+    assert attempts[-2:] == [191, 193]
+    state = AgentState(messages=messages)
+    manager.flush(state)
+    manager.restore(state)
     await manager(messages, [])
-    assert manager.trace["summary"] == "already_attempted" and len(attempts) == 2
+    assert attempts[-2:] == [193, 193]
 
 
 async def test_single_large_group_keeps_middle_evidence_and_prior_summary_on_failure():

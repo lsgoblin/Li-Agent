@@ -609,7 +609,7 @@ class SummaryContext:
         self.usage = Usage()
         self.pending_until = self.attempted_until = self.missing_usage = 0
         self.stage = ""
-        self._blocked = False
+        self._retry_at_group = self._retry_interval = 0
         self.on_progress = None
         self.before_compaction = None
         self.after_compaction = None
@@ -728,7 +728,7 @@ class SummaryContext:
             raise
         if not self.enabled:
             return await finish(fallback)
-        if self._blocked:
+        if len(groups) < self._retry_at_group:
             self.trace["summary"] = "already_attempted"
             self.trace["target"] = self.pending_until
             return await finish(fallback)
@@ -760,6 +760,12 @@ class SummaryContext:
             return await finish(fallback)
         before = self.summary_until
         await self._batches(messages, groups, target, kept, tools)
+        # 按完整组退避，重复准备同一历史不触发请求。部分成功也重置连续失败间隔。
+        if self.summary_until > before:
+            self._retry_at_group = self._retry_interval = 0
+        if self.pending_until:
+            self._retry_interval = min(64, max(2, self._retry_interval * 2))
+            self._retry_at_group = len(groups) + self._retry_interval
         if self.summary_until == before:
             return await finish(fallback)
         # 部分成功也使用最近通过预算检查的摘要，未覆盖内容仍留在原始历史中。
@@ -787,7 +793,6 @@ class SummaryContext:
     async def _fail(self, stage, error):
         self.stage = self.trace["summary"] = stage
         self.error = error
-        self._blocked = True
         await self._save_progress()
 
     def _add_usage(self, usage):
@@ -918,7 +923,7 @@ class SummaryContext:
         self.attempted_until = state.summary_attempted_until
         self.stage = state.summary_stage
         self.missing_usage = state.summary_missing_usage
-        self._blocked = False
+        self._retry_at_group = self._retry_interval = 0
         self.overflow_reason = ""
         self.usage = Usage()
         self.main_policy = replace(self.policy, sample=self._restore_sample(state.prompt_sample))

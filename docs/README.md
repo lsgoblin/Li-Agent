@@ -81,6 +81,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [自动摘要失败后的接续](history/log-20261226-summary-retry.md) | FIX-146 事件核对、连续运行与恢复回归 |
 | [独立工具层与内置插件](history/log-20261224-tool-layer.md) | 依赖方向、权限基线与安装包验证 |
 | [CLI 发布入口验收](history/log-20261223-cli-release.md) | 版本、终端入口、配置、补全与 wheel 离线验证 |
 | [安全收尾与平台复验](history/log-20261222-security-acceptance.md) | [跨平台入口](../scripts/check_platform_security.py) · [文件与输出边界](../tests/coding_agent/test_release_boundaries.py) |
