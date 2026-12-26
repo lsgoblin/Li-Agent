@@ -17,7 +17,7 @@ COMMANDS = {
     "/capabilities": "查看当前模型、权限、插件与工具",
     **{name: description for name, (_, description) in PLUGIN_COMMANDS.items()},
     "/model": "查看或切换模型：/model [名称]；/model refresh 刷新目录，切换后用 /resume 继续",
-    "/effort": "查看推理档位，/effort <档位> 调整，/effort default 恢复端点默认",
+    "/effort": "查看推理档位，/effort refresh 探测（可能计费），/effort <档位> 调整，/effort default 恢复端点默认",
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
     "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",

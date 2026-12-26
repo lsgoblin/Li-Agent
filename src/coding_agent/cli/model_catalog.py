@@ -14,6 +14,7 @@ class ChatModels:
     def __init__(self):
         self.catalogs = {}
         self.choices = {}
+        self.probed = {}
 
     @staticmethod
     def _scope(name, provider):
@@ -72,14 +73,19 @@ class ChatModels:
             providers[name] = replace(provider, models=models)
         return replace(config, providers=providers)
 
-    def effort(self, config, args):
+    def effort(self, config, args, *, refreshed=None):
         if len(args) > 1:
-            raise ValueError("用法：/effort [档位或 default]")
+            raise ValueError("用法：/effort [档位、default 或 refresh]")
         profile = config.model_profiles.get(config.model, ModelProfile())
         levels = profile.reasoning_efforts
         provider = config.providers[config.provider_id] if config.providers else self._legacy(config)
         scope = self._scope(config.provider_id, provider)
-        if levels is None:
+        key = (scope, config.wire_model)
+        if refreshed is not None:
+            self.probed[key] = refreshed
+        if key in self.probed:
+            levels = tuple(x for x in self.probed[key] if levels is None or x in levels)
+        elif levels is None:
             levels = self.catalogs.get(scope, {}).get(config.wire_model)
         if config.protocol not in ("openai", "responses"):
             levels = ()
@@ -89,6 +95,11 @@ class ChatModels:
             if value != "default" and (value not in REASONING_EFFORTS or levels is not None and value not in levels):
                 raise ValueError("不支持该推理档位，原设置未变。")
             current = None if value == "default" else value
-            self.choices[scope, config.wire_model] = current
+            self.choices[key] = current
         available = "未知，需向服务商确认" if levels is None else "、".join(levels) or "无可选档位"
-        return f"{config.model} · 推理级别：{current or '沿用端点默认'} · 可用档位：{available}"
+        text = f"{config.model} · 推理级别：{current or '沿用端点默认'} · 可用档位：{available}"
+        if levels is None:
+            text += "。可用 /effort refresh 探测（可能计费）。"
+        elif current and current not in levels:
+            text += "。当前选择不在可用列表中，已保留原设置，请切换档位或用 /effort default。"
+        return text

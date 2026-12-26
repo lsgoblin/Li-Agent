@@ -29,6 +29,7 @@ from . import plugin_view
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.config import Config, PERMISSIONS, project_root
+from coding_agent.app import refresh_efforts
 from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
@@ -933,7 +934,16 @@ async def _chat(
                                 terminal=prompt if rich_terminal else None))
                     continue
                 if command == "/effort":
-                    feedback(models.effort(replace(config, model=current_model()), args))
+                    current = replace(config, model=current_model())
+                    if args == ["refresh"]:
+                        try:
+                            levels = await refresh_efforts(current, store, session_id, extension_runtime)
+                        except (ValueError, OSError, RuntimeError) as exc:
+                            feedback(f"{exc} 原档位和缓存未变。", error=True)
+                        else:
+                            feedback("已刷新 · " + models.effort(current, [], refreshed=levels))
+                        continue
+                    feedback(models.effort(current, args))
                     config = models.apply(config)
                     continue
                 if command == "/model":

@@ -254,6 +254,44 @@ def test_explicit_effort_values_only(payload, expected):
     assert _allowed_efforts(payload) == expected
 
 
+@pytest.mark.parametrize("protocol", ["openai", "responses"])
+async def test_chat_refresh_effort(config, monkeypatch, capsys, protocol):
+    config = replace(config, providers={"demo": replace(config.providers["demo"], protocol=protocol)})
+    calls = []
+
+    async def send(self, req):
+        if req.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "dynamic"}]})
+        body = json.loads(req.content)
+        calls.append(body)
+        assert body["model"] == "dynamic" and "tools" not in body
+        if protocol == "openai":
+            assert req.url.path == "/v1/chat/completions"
+            assert body["messages"] == [{"role": "user", "content": "."}]
+            assert body["reasoning_effort"] == "li_agent_probe" and body["max_tokens"] == 1
+        else:
+            assert req.url.path == "/v1/responses"
+            assert body["input"] == "." and body["store"] is False
+            assert body["reasoning"]["effort"] == "li_agent_probe" and body["max_output_tokens"] == 16
+        if len(calls) == 2:
+            return httpx.Response(403, text="private error content")
+        return httpx.Response(400, json={"error": {"param": "reasoning_effort",
+                                                  "message": "Supported values: low, max. private error content"}})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    script_input(monkeypatch, "/model @demo/dynamic", "/effort high", "/effort refresh", "/effort",
+                 "/effort low", "/effort refresh", "/effort medium", "/model refresh",
+                 "/model @demo/base", "/effort", "/model @demo/dynamic", "/effort", "/exit")
+    await chat.chat(config)
+    output = capsys.readouterr().out
+    assert len(calls) == 2, output
+    assert "已刷新" in output and "不在可用列表" in output
+    assert "HTTP 403" in output and "private error content" not in output
+    assert "不支持该推理档位" in output and "可用档位：low、high" in output
+    assert output.count("推理级别：low · 可用档位：low、max") >= 2
+    assert not SessionStore(config.session_dir).list_sessions()
+
+
 async def test_effort_budget_and_history(config, monkeypatch):
     config = replace(config, max_model_requests=1)
     store = SessionStore(config.session_dir)
