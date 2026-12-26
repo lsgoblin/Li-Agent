@@ -6,7 +6,7 @@ from dataclasses import replace
 import httpx2 as httpx
 import pytest
 
-from agent_ai.catalog import list_models
+from agent_ai.catalog import _allowed_efforts, list_models
 from agent_ai.native import ProviderError
 from agent_ai.responses import response_input, stream_responses
 from coding_agent import app
@@ -234,6 +234,74 @@ def test_image_and_no_foreign_reasoning():
                                                                    reasoning_content="private")])
     assert rows[0]["content"][0]["type"] == "input_image"
     assert "private" not in str(rows)
+
+
+@pytest.mark.parametrize("payload,expected", [
+    ({"error": {"param": "reasoning.effort", "message": "Supported values are: 'low', 'high', and 'xhigh'."}},
+     ("low", "high", "xhigh")),
+    ({"detail": [{"loc": ["body", "reasoning_effort"], "msg": "Input should be 'low' or 'max'"}]},
+     ("low", "max")),
+    ({"error": {"message": "reasoning_effort: invalid value, expected one of low, high"}}, ("low", "high")),
+    ({"error": {"param": "model", "message": "Allowed values: low, high"}}, None),
+    ({"error": {"message": "reasoning_effort high is not supported"}}, None),
+    ({"error": "reasoning_effort invalid values: low, high"}, None),
+    ({"error": {"message": "Unsupported value: li_agent_probe. Supported values are: 'low' and 'high'."}},
+     ("low", "high")),
+    ({"error": {"message": "reasoning_effort must be one of the supported levels, not high"}}, None),
+    ({"error": {"message": "invalid reasoning_effort", "allowed_values": ["low", "custom"]}}, ("low",)),
+])
+def test_explicit_effort_values_only(payload, expected):
+    assert _allowed_efforts(payload) == expected
+
+
+async def test_effort_budget_and_history(config, monkeypatch):
+    config = replace(config, max_model_requests=1)
+    store = SessionStore(config.session_dir)
+    sid = store.new_session("private prompt", workspace=config.workspace, initial_model=config.model,
+                            endpoint_id=config.endpoint_id)
+    calls = []
+
+    async def send(self, req):
+        calls.append(req)
+        assert b"private prompt" not in req.content
+        return httpx.Response(422, json={"error": {"param": "reasoning.effort", "allowed_values": ["high"]}})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    before = store.load(sid)
+    assert await app.refresh_efforts(config, store, sid, None) == ("high",)
+    with pytest.raises(PermissionError, match="耗尽"):
+        await app.refresh_efforts(config, store, sid, None)
+    assert len(calls) == 1 and store.load(sid) == before
+
+
+async def test_effort_denied_before_dispatch(config, monkeypatch):
+    async def forbidden(*args):
+        pytest.fail("probe must not be sent")
+
+    monkeypatch.setattr(app, "probe_efforts", forbidden)
+    store = SessionStore(config.session_dir)
+    with pytest.raises(ValueError, match="预算"):
+        await app.refresh_efforts(replace(config, max_model_requests=1), store, None, None)
+    with pytest.raises(ValueError, match="协议"):
+        native = replace(config, providers={"demo": replace(config.providers["demo"], protocol="gemini")})
+        await app.refresh_efforts(native, store, None, None)
+    monkeypatch.setattr(Config, "execution_stopped", lambda self: True)
+    with pytest.raises(PermissionError):
+        await app.refresh_efforts(config, store, None, None)
+
+
+@pytest.mark.parametrize("status", [200, 302, 401, 429, 500, 400])
+async def test_effort_no_retry_or_error_body(config, monkeypatch, status):
+    seen = []
+
+    async def send(self, req):
+        seen.append(req)
+        return httpx.Response(status, headers={"Location": "https://other.invalid"}, text="private error")
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    with pytest.raises(ValueError) as caught:
+        await app.refresh_efforts(config, SessionStore(config.session_dir), None, None)
+    assert len(seen) == 1 and "private" not in str(caught.value)
 
 
 def test_check_only_after_successful_write():

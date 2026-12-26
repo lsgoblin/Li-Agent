@@ -46,7 +46,7 @@ def _validate(state):
             or not isinstance(state["events"], list) or len(state["events"]) > 2048
             or any(type(state[k]) is not int or state[k] < 0 for k in ("model", "tool"))):
         raise ValueError("安全记录损坏")
-    sources = {"model": {"main", "summary", "branch_summary"},
+    sources = {"model": {"main", "summary", "branch_summary", "effort"},
                "tool": {*TOOL_GROUPS, "approved_bash", "mcp", "extension"}}
     phases = {"proposed", "denied", "dispatch", "revoked", "pending", "success", "failure", "unknown",
               "stopped", "exhausted", "cleanup", "time_exhausted", "parallel_limit", "stop_cancelled", "time_cancelled"}
@@ -168,7 +168,7 @@ class Security:
 
     async def _record(self, kind, source, phase, request, *, reserve=False):
         from ..builtin.registry import TOOL_GROUPS
-        if kind == "model" and source not in {"main", "summary", "branch_summary"}:
+        if kind == "model" and source not in {"main", "summary", "branch_summary", "effort"}:
             source = "summary"
         if kind == "tool" and source not in TOOL_GROUPS and source != "approved_bash":
             source = "mcp" if source.startswith("mcp__") else "extension"

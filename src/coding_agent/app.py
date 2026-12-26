@@ -19,6 +19,7 @@ import json
 from copy import deepcopy
 
 from agent_ai.tokenization import FLASH, FlashCounter
+from agent_ai.catalog import probe_efforts
 from agent_ai.native import history, stream_native
 from agent_ai.openai_compatible import stream_chat
 from agent_ai.responses import response_input, stream_responses
@@ -27,7 +28,7 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState, PROTECTED_STOPS
 from agent_core.tools import ToolResult
 
-from .config import Config
+from .config import Config, valid_provider_url
 from .core.safety import project_only
 from .plugin_runtime.permissions import check_tool
 from .plugin_runtime.events import PluginEvents
@@ -784,11 +785,46 @@ async def submit_turn(
 
 
 @asynccontextmanager
-async def _summary_turn(config, state, header, extensions, delegation):
+async def _model_turn(config, state, header, extensions, delegation):
     runtime = await AgentBuilder.build(config, extensions)
     delegated = bool(header.get("delegated_from"))
     async with runtime.turn(state.messages, delegation=delegation, delegated=delegated, discover_mcp=False) as caps:
         yield caps, PluginEvents(caps.extensions, caps.config, state, protected=caps.protected)
+
+
+async def refresh_efforts(config, store, session_id, extensions):
+    """Validate the selected model without sending the session to the provider."""
+    with store.claim(session_id) if session_id else nullcontext():
+        if session_id:
+            snapshot = await _disk(store.snapshot, session_id)
+            header, state = snapshot.header, snapshot.load()
+            if state.stop_reason in PROTECTED_STOPS:
+                raise ValueError(f"当前停止原因禁止探测：{state.stop_reason}。")
+            bound = await _disk(_session_config, config, header)
+            if bound.model != config.model or bound.endpoint_id != config.endpoint_id:
+                raise ValueError("当前模型已变化，请重新查看 /model。")
+            config = bound
+        else:
+            state, header = AgentState(), {}
+        if config.protocol not in ("openai", "responses") or not valid_provider_url(config.base_url):
+            raise ValueError("当前协议或地址不支持刷新推理档位。")
+        security = Security(store, session_id, config)
+        if security.enabled and not session_id:
+            raise ValueError("启用了会话预算或审计，请先打开会话再刷新档位。")
+        async with _model_turn(config, state, header, extensions, False) as (_, plugins):
+            if not await plugins.allow("before_model_request", purpose="effort"):
+                raise PermissionError("宿主或插件拒绝刷新推理档位。")
+            async with security.guard("model", "effort") as request:
+                phase = "unknown"
+                try:
+                    async with asyncio.timeout(10):
+                        levels = await probe_efforts(config.protocol, config.base_url, config.api_key, config.wire_model)
+                    phase = "success"
+                    return levels
+                except TimeoutError:
+                    raise ValueError("刷新推理档位超时。") from None
+                finally:
+                    await security.record("model", "effort", phase, request)
 
 
 class CompactSummaryBudgetError(ValueError):
@@ -818,7 +854,7 @@ async def compact_session(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
         config = await _disk(bind_workspace, config, workspace)
-        async with _summary_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
+        async with _model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
             context = _summary_context(config, store, plugins)
             context.restore(state)
             context.branch_summaries = header["branch_summaries"]
@@ -878,7 +914,7 @@ async def summarize_branch(
             if not source:
                 item.update(error="no_new_history", usage_known=True)
             else:
-                async with _summary_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
+                async with _model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
                     result = await summarize(source, policy, stream=_summary_stream(
                         config, store, plugins, "branch_summary"), on_usage=usage_reported)
                     item.update(text=result.text, error=result.error)
