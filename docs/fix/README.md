@@ -1338,3 +1338,4 @@
 - 2026-12-26，已修待验证。原先 `/model` 显示本地配置的推理级别或“沿用端点默认”。聊天中无法直接调整当前模型的思考强度，也无法查看该服务商为此模型开放的档位。
 - 两个中转站的模型目录均未列出推理档位。实测传入无效值时，两个端点返回的允许列表不同。例如，`gpt-6.1-sol` 的列表包含 `medium`，`DeepSeek-V4.1-Flash` 的列表不含该值。见本地台账 `20261226-14`。
 - 位置为[聊天命令](../../src/coding_agent/cli/chat.py)的 `/model` 分支和[模型配置](../../src/coding_agent/config.py)的 `_model_profiles`、`Config.reasoning_effort`。见[档位离线核验](../history/log-20261226-model-catalog.md)，真实档位映射仍未知。
+- 2026-12-26，`@deepseek/deepseek-flash` 的界面显示已选 high、可用档位未知，本地未声明列表。见[手动刷新离线核验](../history/log-20261226-effort-refresh.md)，该端点实际返回值未复验。

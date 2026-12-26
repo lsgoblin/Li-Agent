@@ -23,6 +23,10 @@
 
 聊天在进入欢迎页前和收到 `/model refresh` 时读取可用端点的模型目录。地址与认证方式沿用各自协议。每个服务商在启动时最多等待 1.5 秒，手动刷新时最多等待 5 秒，单页上限 2,000,000 字节、10 页、合并后最多 4,096 个远端候选。Anthropic 使用 after_id，Gemini 使用 pageToken。只合并可用名称和显式推理档位，保留手工配置、当前选择和此前已发现的候选。网络失败或数据无效不清空目录。目录数据不会改写工作区、端点、凭据和授权。
 
+`/effort refresh` 只在用户显式输入时向当前端点提交一次校验请求。Chat Completions 使用 `reasoning_effort` 和 `max_tokens=1`，Responses 使用 `reasoning.effort`、`store=false` 和 `max_output_tokens=16`。输入仅为一个句点。不跟随重定向，10 秒总时限，最多读取 64 KiB 错误正文。仅解析 HTTP 400 或 422 中明确对应推理档位的允许列表。未知值不作为客户端可选档位，响应原文不进入提示和历史。普通查询和目录刷新都不会自动发起探测。
+
+探测沿用会话端点绑定、`before_model_request`（`purpose=effort`）、宿主停用和预算保护，审计来源为 `effort`。不新增会话消息、主循环步数或模型生成用量记录。真实计费以服务商为准。
+
 主请求与摘要共享协议分派。Chat Completions 维持原消息结构。Responses 使用 `store=false`、`stream=true`、`input`、扁平函数声明和可选 `max_output_tokens`、`reasoning.effort`。工具通过 `function_call` 和 `function_call_output` 的 call_id 配对。只有完成帧确认的完整调用才可执行，断流、失败、长度截断或调用不一致时不执行。用量读取 input_tokens、output_tokens 和 input_tokens_details.cached_tokens。
 
 工具调用关联的[加密推理内容](https://developers.openai.com/api/docs/guides/reasoning)随本地历史保存，仅同端点同模型的 Responses 请求回传。摘要归档与其他协议不转发该字段。会话文件和导出仍需按敏感材料保管。历史确认继续以服务商、协议和地址为边界。重启后动态档位选择失效，重新使用用户配置。
