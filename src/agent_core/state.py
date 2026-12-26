@@ -5,10 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from copy import deepcopy
 from hashlib import sha256
+import json
 from typing import Any
 
 
 PROTECTED_STOPS = frozenset({"requires_approval", "no_progress", "interrupted_tools"})
+
+
+def _digest(signature: str) -> str:
+    return "sha256:" + sha256(signature.encode("utf-8", errors="surrogatepass")).hexdigest()
 
 
 @dataclass
@@ -60,11 +65,34 @@ class AgentState:
 
     def record_action(self, signature: str, limit: int) -> bool:
         """记录一次动作签名，返回是否已构成“无进展”。"""
-        digest = "sha256:" + sha256(signature.encode("utf-8", errors="surrogatepass")).hexdigest()
+        digest = _digest(signature)
         self.recent_actions.append(digest)
         window = self.recent_actions[-limit:]
         # 旧会话保留原始签名，避免改变既有审批记录绑定的状态。
         return len(window) == limit and all(item in (digest, signature) for item in window)
+
+    def repeated_error(self, name: str, error: str, limit: int) -> bool:
+        """用当前错误与各轮原参数重算签名，只比较连续的单调用组。"""
+        if len(self.recent_actions) < limit or len(self.messages) < 2 * limit:
+            return False
+        for offset in range(1, limit + 1):
+            head, result = self.messages[-2 * offset], self.messages[-2 * offset + 1]
+            calls = head.get("tool_calls") or ()
+            if (head.get("role") != "assistant" or len(calls) != 1
+                    or result.get("role") != "tool" or result.get("approval_required")
+                    or calls[0]["id"] != result.get("tool_call_id")):
+                return False
+            fn = calls[0]["function"]
+            if fn["name"] != name:
+                return False
+            try:
+                args = json.loads(fn["arguments"])
+            except (ValueError, TypeError, RecursionError):
+                return False
+            signature = json.dumps([name, args, error], ensure_ascii=False, sort_keys=True)
+            if self.recent_actions[-offset] != _digest(signature):
+                return False
+        return True
 
     def repeated_failure_batch(self, size: int, limit: int) -> bool:
         """按消息边界核对最近几批调用，避免把不同轮次的零散失败拼成一次重试。"""

@@ -16,7 +16,7 @@ from time import monotonic
 from agent_core.tools import ToolResult
 from coding_agent.core.disk import run_disk
 from coding_agent.core.safety import Decision, SafetyPolicy
-from .bash_input import validate_arguments
+from .bash_input import DEFAULT_TIMEOUT, validate_arguments
 from .bash_options import BashOptions, resolve_context
 from .local_bash import execute_local
 from ..output_accumulator import OutputAccumulator, truncate_tail
@@ -42,7 +42,6 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
         validate_arguments(arguments)
     except ValueError as exc:
         return ToolResult(False, str(exc))
-    duration = arguments.get("timeout")
     decision = SafetyPolicy(workspace_root).check_command(command)
     if decision is Decision.DENY:
         return ToolResult(False, "命令被安全策略拒绝。", meta={"decision": "deny"})
@@ -55,13 +54,15 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
         return ToolResult(False, "实际命令被安全策略拒绝。", meta={"decision": "deny"})
     approved = approved_command in ((context["command"], context["cwd"]),
                                     (command, str(Path(workspace_root).resolve())))
+    # 新审批由契约 5 显式补齐秒数，历史契约 2/3 的省略值仍为 None。
+    duration = arguments.get("timeout", None if approved else DEFAULT_TIMEOUT)
     if approval_policy == "never" and Decision.ASK in (decision, actual_decision):
         if permissions != "full-access" or project_only:
             return ToolResult(False, "当前策略拒绝需要审批的命令。", meta={"decision": "deny"})
         approved = True
     if (decision is Decision.ASK or actual_decision is Decision.ASK) and not approved:
         return ToolResult(False, "该命令需要人工审批，尚未执行。",
-                          meta={"decision": "ask", "requires_approval": True, "approval_contract": 3,
+                          meta={"decision": "ask", "requires_approval": True, "approval_contract": 5,
                                 **({"approval_permissions": permissions} if permissions != "default" else {})})
 
     limits = options.sandbox_limits if options is not None else {}
@@ -88,7 +89,7 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
             if status.get("cancelled"):
                 content += "\n命令已中止，结果未确认，禁止自动重放。"
             if status["timed_out"]:
-                content += f"\n命令执行超时（{duration} 秒）"
+                content += f"\n命令执行超时（{duration} 秒）。请先核对已有副作用，再缩小范围或调整 timeout。"
             content += f"\n耗时：{monotonic() - started:.2f}s"
         if snapshot["truncation"]["truncated"]:
             truncation = snapshot["truncation"]
@@ -100,6 +101,11 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
         if status is not None:
             meta.update(status)
             meta["error_signature"] = f"{status}\n{output}"
+            # 空输出、截断尾部和超时不能证明不同尝试遇到了同一个错误。
+            meta["compare_across_arguments"] = bool(
+                status["exit_code"] and not status["timed_out"] and output.strip()
+                and not snapshot["truncation"]["truncated"]
+            )
         return ToolResult(status is None or (not status["timed_out"] and status["exit_code"] == 0),
                           content, meta)
 

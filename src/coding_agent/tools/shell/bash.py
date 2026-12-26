@@ -5,14 +5,14 @@ from dataclasses import replace
 from functools import partial
 
 from agent_core.tools import Tool
-from ...core.shell.bash_input import MAX_TIMEOUT
+from ...core.shell.bash_input import DEFAULT_TIMEOUT, MAX_TIMEOUT
 from ...core.shell.execution import execute
 
 SCHEMA = {
     "type": "object",
     "properties": {
         "command": {"type": "string", "description": "要执行的 Bash 命令", "minLength": 1},
-        "timeout": {"type": "number", "description": "超时秒数，可为小数；省略时无超时",
+        "timeout": {"type": "number", "description": f"超时秒数，可为小数；省略时为 {DEFAULT_TIMEOUT} 秒",
                     "exclusiveMinimum": 0, "maximum": MAX_TIMEOUT},
     },
     "required": ["command"],

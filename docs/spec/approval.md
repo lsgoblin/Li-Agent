@@ -23,8 +23,9 @@
 | 契约 2 | 省略超时不设超时 |
 | 契约 3 | 省略超时不设超时，且强制实际上下文绑定 |
 | 契约 4 | [本地 MCP](mcp.md) 每次单独审批，禁止自动放行 |
+| 契约 5 | Bash 省略超时按 120 秒，强制实际上下文绑定，原始参数保持不变 |
 
-Bash 新请求使用 `approval_contract=3`。旧 0～2 待批请求缺少完整环境基线，原 token 在详情中以 `legacy_token` 只读保留，不能授权新的执行上下文；用户须重新核对 command/cwd/shell/环境差异，使用当前 `approval_token` 正式决定。不会重写旧请求或自动执行。
+Bash 新请求使用 `approval_contract=5`。旧 0～2 待批请求缺少完整环境基线，原 token 在详情中以 `legacy_token` 只读保留，不能授权新的执行上下文；用户须重新核对 command/cwd/shell/环境差异，使用当前 `approval_token` 正式决定。不会重写旧请求或自动执行。
 
 ## MCP 执行绑定
 

@@ -81,6 +81,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [长任务与工具回归](history/log-20261226-runtime-checks.md) | FIX-145～150 内存对照、超时清理、变参失败与交付核对 |
 | [自动摘要失败后的接续](history/log-20261226-summary-retry.md) | FIX-146 事件核对、连续运行与恢复回归 |
 | [独立工具层与内置插件](history/log-20261224-tool-layer.md) | 依赖方向、权限基线与安装包验证 |
 | [CLI 发布入口验收](history/log-20261223-cli-release.md) | 版本、终端入口、配置、补全与 wheel 离线验证 |

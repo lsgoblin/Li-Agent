@@ -166,11 +166,13 @@ def child_command(tmp_path):
     )
 
 
-async def test_bash_timeout_kills_child_tree(tmp_path):
+@pytest.mark.parametrize("omitted", [True, False])
+async def test_bash_timeout_kills_child_tree(tmp_path, monkeypatch, omitted):
+    monkeypatch.setattr("coding_agent.core.shell.execution.DEFAULT_TIMEOUT", 2)
     command = child_command(tmp_path)
     bash = build_default_registry(str(tmp_path)).get("bash")
 
-    result = await bash.execute(command, timeout=2)
+    result = await bash.execute(command, **({} if omitted else {"timeout": 2}))
 
     assert not result.ok
     assert result.meta["timed_out"]

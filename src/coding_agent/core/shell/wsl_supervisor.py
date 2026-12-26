@@ -18,7 +18,8 @@ async def main(command):
     from .local_bash import execute_local
     async def on_data(data):
         await asyncio.to_thread(write_all, data)
-    result = await execute_local(command, os.getcwd(), on_data=on_data)
+    # 外层宿主管理用户指定的时限，内层不能提前截断长命令。
+    result = await execute_local(command, os.getcwd(), on_data=on_data, timeout=None)
     code = result["exit_code"]
     return code if code is not None and code >= 0 else 128 - (code or 0)
 

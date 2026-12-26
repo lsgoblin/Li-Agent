@@ -36,9 +36,9 @@ async def test_unknown_and_bad_commands_never_start(tmp_path, monkeypatch, argum
     assert not (await bash.execute(**arguments, workspace_root=str(tmp_path))).ok
 
 
-@pytest.mark.parametrize("arguments,expected", [({}, None), ({"timeout": .01}, .01),
+@pytest.mark.parametrize("arguments,expected", [({}, 120), ({"timeout": .01}, .01),
     ({"timeout": MAX_TIMEOUT}, MAX_TIMEOUT), ({"timeout": MAX_TIMEOUT - .001}, MAX_TIMEOUT - .001)])
-async def test_timeout_is_forwarded_without_hidden_default(tmp_path, monkeypatch, arguments, expected):
+async def test_timeout_default_and_explicit_override(tmp_path, monkeypatch, arguments, expected):
     calls = []
     async def backend(command, cwd, **options):
         calls.append(options["timeout"])
@@ -48,6 +48,22 @@ async def test_timeout_is_forwarded_without_hidden_default(tmp_path, monkeypatch
     result = await bash.execute("echo ok", workspace_root=str(tmp_path), **arguments)
     assert result.ok and calls == [expected]
     assert result.meta["full_output_path"] is None
+
+
+@pytest.mark.parametrize("contract,expected", [(2, None), (3, None), (5, 120)])
+async def test_approved_timeout_by_contract(tmp_path, monkeypatch, contract, expected):
+    calls = []
+
+    async def backend(command, cwd, **options):
+        calls.append(options["timeout"])
+        return {"exit_code": 0, "timed_out": False}
+
+    monkeypatch.setattr(bash, "execute_local", backend)
+    command = "echo safe # rm"
+    args = execution_arguments({"command": command}, contract=contract)
+    result = await bash.execute(**args, workspace_root=str(tmp_path),
+                                approved_command=(command, str(tmp_path.resolve())))
+    assert result.ok and calls == [expected]
 
 
 @pytest.mark.parametrize("extra,contract,expected", [({}, None, 60), ({"timeout_sec": 3}, None, 3),
@@ -212,6 +228,35 @@ def test_bom_raw_threshold_and_rolling_unicode_line_boundary():
     assert a.total_lines == 2 and a.last_line_bytes == 0
 
 
+@pytest.mark.parametrize("mode", ["same", "changed", "success", "empty"])
+async def test_varied_commands_require_stable_failure_evidence(tmp_path, mode):
+    from agent_ai.types import StreamEvent
+    from agent_core.loop import run
+    from coding_agent.harness.tool_registry import build_default_registry
+    tools = build_default_registry(str(tmp_path))
+
+    async def stream(messages, schemas):
+        n = len(messages)
+        command = "false" if mode == "empty" else "echo missing; false"
+        if n == 5 and mode == "changed":
+            command = "echo different; false"
+        if n == 5 and mode == "success":
+            command = "echo ok"
+        yield StreamEvent("tool_call", tool_call_id=str(n), tool_name="bash",
+                          tool_args_raw=json.dumps({"command": f"{command} # {n}"}))
+        yield StreamEvent("done", finish_reason="tool_calls")
+
+    first = await run("task", stream=stream, tools=tools, max_steps=3)
+    assert first.stop_reason == "max_steps"
+    state = await run("task", stream=stream, tools=tools, initial_state=first, max_steps=6)
+    if mode == "same":
+        assert state.step == 5 and state.stop_reason == "no_progress"
+        with pytest.raises(ValueError, match="no_progress"):
+            await run("task", stream=stream, tools=tools, initial_state=state)
+    else:
+        assert state.stop_reason == "max_steps"
+
+
 async def test_new_ask_contract_survives_store_export_and_request_view(tmp_path):
     from agent_ai.types import StreamEvent
     from agent_core.loop import run
@@ -223,16 +268,18 @@ async def test_new_ask_contract_survives_store_export_and_request_view(tmp_path)
         yield StreamEvent(kind="done", finish_reason="tool_calls")
     state = await run("task", stream=stream, tools=build_default_registry(str(tmp_path)))
     assert state.stop_reason == "requires_approval"
-    assert state.messages[-1]["approval_contract"] == 3
+    assert state.messages[-1]["approval_contract"] == 5
     store = SessionStore(tmp_path / "sessions")
     sid = store.new_session("task", workspace=tmp_path)
     state.session_id = sid
     store.append_step(sid, state)
     request = store.approval(sid, str(local_bash.resolve_bash(None)), check_policy=False)
-    assert request["execution_arguments"] == {"command": "echo safe # rm"}
+    assert request["execution_arguments"] == {"command": "echo safe # rm", "timeout": 120}
+    with pytest.raises(ValueError, match="绑定"):
+        store.approval(sid, request["shell"])
     imported = store.import_session(store.export(sid, tmp_path / "export.jsonl"))
     restored = store.load(imported)
-    assert restored.messages[-1]["approval_contract"] == 3
+    assert restored.messages[-1]["approval_contract"] == 5
     view = await SummaryContext(CompactPolicy(32000), None, enabled=False)(restored.messages, [])
     assert all("approval_contract" not in m for m in view)
 

@@ -37,6 +37,8 @@ async def test_matrix(host, case):
         names = [s["function"]["name"] for s in caps.registry.schemas()]
         assert names == [s.name[5:] for s in preview.sections if s.name.startswith("tool:")]
         assert caps.prompt[0] == preview.text
+        if case == "coding":
+            assert "Check final outputs against each requirement and edge case" in preview.text
         assert ("Bash:" in preview.text or "Bash unavailable" in preview.text) == ("bash" in names)
         assert any(s.name == "evidence" and s.order == 11 and "observed" in s.text for s in preview.sections)
         if case in ("minimal", "review"):

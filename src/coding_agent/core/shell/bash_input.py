@@ -3,6 +3,7 @@
 import math
 
 MAX_TIMEOUT = 2147483.647
+DEFAULT_TIMEOUT = 120
 
 
 def validate_arguments(arguments: dict, *, allow_legacy: bool = False) -> None:
@@ -29,6 +30,8 @@ def execution_arguments(arguments: dict, *, contract: int | None = None) -> dict
     validate_arguments(arguments, allow_legacy=True)
     if "timeout_sec" in arguments:
         return {"command": arguments["command"], "timeout": arguments["timeout_sec"]}
+    if "timeout" not in arguments and contract == 5:
+        return {**arguments, "timeout": DEFAULT_TIMEOUT}
     if "timeout" not in arguments and contract not in (2, 3):
         return {**arguments, "timeout": 60}  # 旧版省略参数的实际含义
     return dict(arguments)

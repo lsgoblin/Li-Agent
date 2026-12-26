@@ -48,9 +48,9 @@ def approval_request(state: AgentState, workspace: str | None, shell: str | None
     args = json.loads(call["function"]["arguments"])
     validate_arguments(args, allow_legacy=True)
     if "approval_contract" in results[0] and (type(results[0]["approval_contract"]) is not int
-                                             or results[0]["approval_contract"] not in (2, 3)):
+                                             or results[0]["approval_contract"] not in (2, 3, 5)):
         raise ValueError("未知的审批参数契约，请人工核对请求。")
-    if results[0].get("approval_contract") in (2, 3):
+    if results[0].get("approval_contract") in (2, 3, 5):
         validate_arguments(args)
     if execution_binding is not None:
         if (not isinstance(execution_binding, dict) or set(execution_binding) != {"command", "cwd", "shell", "env_sha256", "operations"}
@@ -59,7 +59,7 @@ def approval_request(state: AgentState, workspace: str | None, shell: str | None
             or len(execution_binding["env_sha256"]) != 64):
             raise ValueError("实际执行绑定无效。")
         validate_arguments({"command": execution_binding["command"]})
-    if results[0].get("approval_contract") == 3 and execution_binding is None and not allow_unbound:
+    if results[0].get("approval_contract") in (3, 5) and execution_binding is None and not allow_unbound:
         raise ValueError("新版审批必须绑定实际执行上下文。")
     workspace = str(Path(workspace).resolve())
     if check_policy:

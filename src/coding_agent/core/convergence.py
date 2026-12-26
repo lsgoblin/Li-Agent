@@ -8,6 +8,27 @@ import re
 from .diagnostics import check_kind
 
 
+def delivery_hint(used: int, limit: int | None, messages: list) -> str | None:
+    """按本轮累计步数提醒，恢复后沿用原预算。"""
+    remaining = None if limit is None else limit - used
+    if remaining in (1, 3):
+        return (f"本轮还可请求模型 {remaining} 次（含本次）。"
+                + ("请根据已有证据答复，说明未完成项。" if remaining == 1 else
+                   "优先完成必要交付和检查，留出最后一次答复。"))
+    if used and used % 16 == 0:
+        return (f"本轮已用 {used} 步。对照用户要求核对实际交付物和验证证据。"
+                "优先补齐缺项。若近期尝试没有新信息，请换方法或说明阻塞；已满足要求就交付。")
+    # 错误各不相同时也提示复盘。消息前缀仅用于建议，不作为停止或审批依据。
+    if len(messages) >= 6 and all(
+        head.get("role") == "assistant" and len(head.get("tool_calls") or ()) == 1
+        and result.get("role") == "tool" and not result.get("approval_required")
+        and str(result.get("content")).startswith("工具执行失败：")
+        for head, result in zip(messages[-6::2], messages[-5::2])
+    ):
+        return "近期连续三轮工具返回失败。请比较错误，先验证关键假设，避免只换参数重试。"
+    return None
+
+
 def _digest(value):
     return sha256(value.encode("utf-8", "surrogatepass")).digest()
 

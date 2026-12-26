@@ -31,7 +31,7 @@ from .core.safety import project_only
 from .plugin_runtime.permissions import check_tool
 from .plugin_runtime.events import PluginEvents
 from .plugin_runtime.hooks import filter_result
-from .core.convergence import Convergence
+from .core.convergence import Convergence, delivery_hint
 from .core.approval import StaleApprovalError
 from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
                            shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown, sections_match)
@@ -242,7 +242,8 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
         )
         if input_estimate > config.input_token_budget:
             raise OverflowError("扩展变换后的发送视图超出输入预算。")
-        hint = convergence.update(messages) if convergence else None
+        repeated = convergence.update(messages) if convergence else None
+        hint = delivery_hint(baseline.step - baseline.turn_start_step, config.max_steps, messages) or repeated
         if hint and view and view[-1]["role"] == "tool":
             candidate = [*view[:-1], {**view[-1], "content": view[-1]["content"] + "\n\n" + hint}]
             estimate, source = await context.main_policy.calculate(
@@ -405,7 +406,7 @@ async def approval_details(session_id: str, config: Config | ApprovalConfig, *, 
         details = await _disk(store.approval, session_id, request["shell"], execution_binding=binding)
         import os
         import re
-        if request["approval_contract"] != 3:
+        if request["approval_contract"] not in (3, 5):
             details["legacy_token"] = request["token"]
             details["legacy_review_required"] = True
         details["env_overrides"] = {k: ("[REDACTED]" if re.search("KEY|TOKEN|SECRET|PASSWORD|AUTH|COOKIE", k, re.I) else v)

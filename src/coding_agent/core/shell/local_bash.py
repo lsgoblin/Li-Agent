@@ -16,7 +16,7 @@ import base64
 from inspect import isawaitable
 from pathlib import Path
 
-from .bash_input import validate_arguments
+from .bash_input import DEFAULT_TIMEOUT, validate_arguments
 
 _groups = set()
 _active = set()
@@ -169,7 +169,7 @@ def _isolated_command(root, workspace, argv, env, limits=None):
     return launch, isolated_environment(env or {})
 
 
-async def execute_local(command, cwd, *, on_data, timeout=None, env=None, shell_path=None,
+async def execute_local(command, cwd, *, on_data, timeout=DEFAULT_TIMEOUT, env=None, shell_path=None,
                         write_root=None, sandbox_limits=None):
     """Deliver both streams in callback receipt order; callbacks may be async.
 

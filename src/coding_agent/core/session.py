@@ -141,7 +141,7 @@ class SessionStore:
                for m in state.messages):
             raise ValueError("无效的审批权限标记。")
         if any("approval_contract" in m and (m.get("approval_required") is not True
-                or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3, 4))
+                or type(m["approval_contract"]) is not int or m["approval_contract"] not in (2, 3, 4, 5))
                for m in state.messages):
             raise ValueError("无效的审批参数契约。")
         if any("workspace_files" in m and (m["role"] != "user" or m["workspace_files"] is not True)

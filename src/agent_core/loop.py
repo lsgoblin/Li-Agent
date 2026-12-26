@@ -188,6 +188,12 @@ async def run(
                 if key in result.meta:
                     message[key] = result.meta[key]
         state.messages.append(message)
+        if (not state.stop_reason and not result.ok and len(calls) == 1
+                and result.meta.get("compare_across_arguments")
+                and result.meta.get("error_signature")
+                and state.repeated_error(call.tool_name, str(result.meta["error_signature"]),
+                                         no_progress_limit + 2)):
+            state.stop_reason = "no_progress"
 
     async def end_tool(call: StreamEvent, result: ToolResult, elapsed: float, *, skipped: bool = False) -> None:
         del active_tools[call.tool_call_id]

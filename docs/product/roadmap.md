@@ -44,7 +44,7 @@
 
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
-| RUN-01 | [多工具失败与截图重试回归](../history/log-20261221-beta-vision.md#截图路径与重复失败)。[持续运行验收样例](../history/log-20261216-p1.md)。**RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
+| RUN-01 | [长任务、变参失败与交付核对](../history/log-20261226-runtime-checks.md)。[多工具失败与截图重试回归](../history/log-20261221-beta-vision.md#截图路径与重复失败)。[持续运行验收样例](../history/log-20261216-p1.md)。**RUN-01.1**：模型、工具、回灌与停止的单次循环；[Day 2](../history/archive/day02-log.md)。**RUN-01.2** 默认不限步数，显式设置上限后可从保存进度接续。[Issue #8](https://github.com/lsgoblin/Li-Agent/issues/8) · [验收记录](../history/log-20261212-default-unlimited-steps.md) · [收敛提示与浏览器验收](../history/log-20261214-convergence-browser.md) | 实际编程长任务的对照评估 |
 | RUN-02 | **RUN-02.1**：共享应用入口、多轮提交与保存后追问；[Day 5](../history/archive/day05-log.md) | — |
 | RUN-03 | **RUN-03.1**：正文/reasoning、工具开始/结束、轮次与运行结束通知；[Day 5](../history/archive/day05-log.md)、[事件协议](../spec/runtime-events.md) | **RUN-03.2** 已实现并获审核（本机范围）：工具中途更新事件及关联、顺序和结束语义；与 TOOL-06.2 联合验收 |
 | RUN-04 | **RUN-04.1**：Ctrl+C 清理模型、子进程与在途操作后返回输入；[Day 5](../history/archive/day05-log.md) | — |
@@ -59,7 +59,7 @@
 | TOOL-01 | **TOOL-01.1**：文本 read、范围、行号、截断及路径检查；[Day 1](../history/archive/day01-log.md) | —；图片由 MOD-05.1 单独追踪 |
 | TOOL-02 | **TOOL-02.1**：精确匹配 edit 与安全写入；[Day 1](../history/archive/day01-log.md) | — |
 | TOOL-03 | **TOOL-03.1**：write 创建/覆盖文件及父目录、安全替换和取消收尾；[Day 6](../history/archive/day06-log.md)，`838200a` | — |
-| TOOL-04 | **TOOL-04.1**：Bash 语义、shell 配置、自动查找和缺失提示；[Day 6](../history/archive/day06-log.md)，`01b4aa8` | — |
+| TOOL-04 | [默认超时、进程清理与历史审批](../history/log-20261226-runtime-checks.md)。**TOOL-04.1**：Bash 语义、shell 配置、自动查找和缺失提示；[Day 6](../history/archive/day06-log.md)，`01b4aa8` | — |
 | TOOL-05 | **TOOL-05.1**：可选 grep / find / ls 及结果边界；[Day 6](../history/archive/day06-log.md)，`12b4ccb` | — |
 | TOOL-06 | [长日志与重复读取](../history/log-20261216-p1.md)。**TOOL-06.1**：有界头尾输出、UTF-8 优先与回退、超时/取消清理；[Day 1](../history/archive/day01-log.md)、[Day 6](../history/archive/day06-log.md) | **TOOL-06.2** 已实现并获审核（本机范围）：执行中持续输出、有界展示及取消收尾；依赖 RUN-03.2 |
 
