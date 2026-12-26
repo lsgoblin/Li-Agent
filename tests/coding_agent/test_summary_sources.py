@@ -43,6 +43,7 @@ def test_incremental_archive_preserves_source_and_prevents_extra_records():
 
 def test_branch_archive_strips_internal_fields_and_keeps_pending_status():
     messages = history()
+    messages[1]["tool_calls"][0]["responses"] = {"scope": "internal-endpoint", "reasoning": ["internal-opaque"]}
     messages[-1].update(approval_required=True, approval_contract=3, approval_permissions="internal-policy",
                         approval_created_ns=333, approval_binding="internal-binding")
     before = deepcopy(messages)

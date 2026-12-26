@@ -469,7 +469,7 @@ uv run li-agent resume SESSION_ID
 uv run li-agent resume SESSION_ID --max-steps 60
 ```
 
-每用满 16 步，或显式上限还剩 3 次、1 次请求时，若末条是工具结果且预算允许，模型会收到交付提醒。可写编程提示要求逐项核对最终产物并说明未验证项。`done` 只表示模型结束答复。Bash 连续单调用即使参数变化，若退出状态和完整非空输出相同，默认第 5 次失败触发无进展保护。
+每用满 16 步，或显式上限还剩 3 次、1 次请求时，若末条是工具结果且预算允许，模型会收到交付提醒。本次运行成功使用 edit 或 write 后，下一次请求也会提醒核对最终文件、边界条件和未验证项，步数提醒优先。`done` 只表示模型结束答复。Bash 连续单调用即使参数变化，若退出状态和完整非空输出相同，默认第 5 次失败触发无进展保护。
 
 若原轮已使用 40 步，`--max-steps 60` 还可执行 20 步。`diagnose` 显示停止原因、累计步数、本轮步数及保存的步数设置，不限步数显示为 `max_steps=unlimited`。`resume` 和 chat 中的 `/resume` 都拒绝直接续跑审批暂停、无进展或工具结果未确认的会话。
 
@@ -962,23 +962,27 @@ Bash 不再自动获得 Li-Agent 的模型、搜索和 RPC 凭据变量，也会
 
 ## 12. 模型切换与运行指标
 
-输入 `/model` 可查看当前模型及已配置目录，每项显示图片输入状态和推理级别。单端点目录由当前启动模型、已有 `AGENT_FALLBACK_MODELS`／`fallbackModels`，以及用户 `~/.coding-agent/settings.json` 的顶层 `models` 组成。候选共用启动时的端点和凭据。以下用示例模型 ID 展示配置。
+输入 `/model` 可查看当前模型和候选，每项显示图片输入状态和推理级别。聊天启动时，客户端并发向已配置且凭据可用的服务商发送 `GET /models`，只携带各自的认证信息，不发送会话或工具。地址须为 HTTPS 或回环 HTTP，不跟随重定向。启动最多等待 1.5 秒，目录不可用时保留原有选项。输入 `/model refresh` 可再次拉取，随后用 `/model` 选择新增模型。刷新只合并候选，不会自动切换或改写用户设置，也不会推断图片能力。
+
+单端点的本地目录由当前启动模型、已有 `AGENT_FALLBACK_MODELS`／`fallbackModels`，以及用户 `~/.coding-agent/settings.json` 的顶层 `models` 组成。候选共用启动时的端点和凭据。以下用示例模型 ID 展示配置。
 
 ```json
 {
   "models": {
-    "reasoning-model": {"reasoningEffort": "high"},
+    "reasoning-model": {"reasoningEffort": "high", "reasoningEfforts": ["low", "high"]},
     "vision-model": {"imageInput": true},
     "backup-model": {}
   }
 }
 ```
 
-`reasoningEffort` 支持 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`。省略或填 `null` 时沿用端点默认。为选中模型显式设置后，主请求与摘要请求均发送兼容协议的 `reasoning_effort`。按账号和端点确认可用级别与图片能力。用户设置只声明模型和参数，实际能力由端点决定。
+`reasoningEffort` 支持 `none`、`minimal`、`low`、`medium`、`high`、`xhigh`、`max`。省略或填 `null` 时沿用端点默认。在聊天中用 `/effort` 查看当前模型的选择和已知档位，用 `/effort high` 调整。`/effort default` 清除显式值，主请求和摘要请求都会省略该参数。`none` 是显式档位。选择按服务商和模型区分，只在当前聊天进程生效，`/model` 同步显示。
+
+用户设置 `reasoningEfforts` 优先于目录中的 `supported_reasoning_efforts`、`reasoning_efforts` 或 `reasoningEfforts`。已知范围外的选择被拒绝，原设置保留。没有声明时显示未知，允许显式尝试客户端支持的值，服务商可能拒绝。客户端不会发送试探性生成请求。
 
 403 后可用 `/model backup-model` 显式切换，再用 `/resume` 继续原轮。切换会保存用户选择，恢复或后续输入会触发请求。中转站整体拒绝访问时，同站模型也可能失败，请求照常计入本轮步数。
 
-模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择。启动配置必须仍包含这个模型，历史请求保留当时使用的模型。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换。模型切换后的恢复遵循[步数配置规则](#3-配置参考)，新追问使用新轮的设置。
+模型选择保存在会话追加日志中，重开或普通 resume 使用已保存选择。重开时该模型必须仍在目录中。`run` 和非交互 `resume` 不自动拉取目录，要跨进程稳定复用动态发现的模型，请将它加入用户设置。历史请求保留当时使用的模型。模型错误会话可用 `chat --session ID` 打开后切换。审批、无进展和未决工具状态禁止切换。模型切换后的恢复遵循[步数配置规则](#3-配置参考)，新追问使用新轮的设置。
 
 含图片的会话在发送前会按实际请求模型复查图片能力：切到不在生效的图片白名单的模型时，`resume` 和 chat 追问都会明确报错，不请求模型，也不改动已保存会话或消费待提交输入；切回已确认模型后继续沿用原轮与图片。纯查看、取消和无需模型的恢复不受影响。
 
@@ -1020,7 +1024,8 @@ Bash 不再自动获得 Li-Agent 的模型、搜索和 RPC 凭据变量，也会
 
 每项 `apiKeyEnv` 填环境变量名，在进程环境或启动目录的 `.env` 单独赋值。只保留要用的条目，缺失、空白或重复的凭据会禁用对应服务商，其他可用模型仍可使用。`/model` 会显示原因。若默认模型不可用，请先补齐凭据或修改默认模型再启动。地址需包含版本路径，不含凭据、查询参数或请求方法。使用 HTTPS，本地回环可用 HTTP。客户端不跟随重定向。`credentials` 仍只检查旧连接。
 
-- 仅用新配置时，移除旧 `AGENT_MODEL` 行或改为完整的 `@服务商/模型`，显式空值会覆盖用户默认。保留旧三项并以普通模型名启动时，旧目录与新增的限定名同时可选。相同模型名按服务商区分。独立目录只看各自的 `models`，原生协议不接受 `reasoningEffort`。
+- 仅用新配置时，移除旧 `AGENT_MODEL` 行或改为完整的 `@服务商/模型`，显式空值会覆盖用户默认。保留旧三项并以普通模型名启动时，旧目录与新增的限定名同时可选。相同模型名按服务商区分。每个服务商的本地 `models` 与其远端目录合并。Anthropic 和 Gemini 不开放推理档位调整。
+- 使用 [Responses API](https://developers.openai.com/api/docs/guides/function-calling) 时，把对应服务商的 `protocol` 设为 `responses`，保留以版本号结尾的 `baseUrl`。主请求与摘要使用 `/responses` 和 `reasoning.effort`。`openai` 与旧单端点继续使用 `/chat/completions` 和 `reasoning_effort`。切换协议也需确认历史传输。具体支持范围见[实现契约](../spec/context.md#模型目录与协议)。
 - 在聊天中输入 `/model` 查看目录，输入 `/model @google/your-gemini-model` 选择。已有会话跨端点时先核对提示中的目标和历史范围，愿意传送再输入 `/model @google/your-gemini-model --confirm-history`。不愿传送就保留当前选择，或用 `/new` 新建会话再选。切换操作本身不发请求，下一次追问、恢复或摘要使用新端点。运行中不能切换，不会自动重放工具。
 - 新会话保存服务商、协议和地址的摘要，单端点配置也会绑定。多服务商还保存限定名。旧单端点会话没有原始地址可供比对。重开时重新匹配本地配置，缺失或地址变化会阻止发送。启用多服务商后，旧会话首次发送前也需明确绑定。跨端点分支摘要会被阻止。历史用户图片不兼容、工具参数无法转换时保留原选择，历史工具截图在纯文本模型上沿用省略规则。
 - [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) 使用 [SSE 分块](https://platform.claude.com/docs/en/build-with-claude/streaming)，未指定输出上限时请求 8192 token。[Gemini streamGenerateContent](https://ai.google.dev/api/generate-content) 使用 SSE 中完整的 `functionCall` 和对应的 `functionResponse`，同端点同模型续接时回传工具签名。未启用可选的增量参数模式，遇到不完整参数会停止。两者复用原工具权限、审批和事件循环。仅完成模拟测试，未验证真实账号、模型限制和计费。

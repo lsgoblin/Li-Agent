@@ -525,7 +525,7 @@ class SummaryResult:
 def _archive_request(messages, focus):
     source = [
         attachment_sources(message) | {
-            key: ([{k: v for k, v in call.items() if k != "gemini"} for call in value]
+            key: ([{k: v for k, v in call.items() if k not in ("gemini", "responses")} for call in value]
                   if key == "tool_calls" and value else value)
             for key, value in message.items()
             if key not in {"reasoning_content", "workspace_files", "approval_created_ns", "approval_contract",

@@ -81,6 +81,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [模型目录、协议与交付核对](history/log-20261226-model-catalog.md) | FIX-150～153 写入后自验、模型刷新、Responses 与推理档位 |
 | [长任务与工具回归](history/log-20261226-runtime-checks.md) | FIX-145～150 内存对照、超时清理、变参失败与交付核对 |
 | [自动摘要失败后的接续](history/log-20261226-summary-retry.md) | FIX-146 事件核对、连续运行与恢复回归 |
 | [独立工具层与内置插件](history/log-20261224-tool-layer.md) | 依赖方向、权限基线与安装包验证 |

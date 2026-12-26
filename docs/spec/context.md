@@ -19,6 +19,14 @@
 
 系统提示是主请求的固定内容，规则文本与历史共用预算，摘要覆盖范围仍按会话历史索引计算。
 
+## 模型目录与协议
+
+聊天在进入欢迎页前和收到 `/model refresh` 时读取可用端点的模型目录。地址与认证方式沿用各自协议。每个服务商在启动时最多等待 1.5 秒，手动刷新时最多等待 5 秒，单页上限 2,000,000 字节、10 页、合并后最多 4,096 个远端候选。Anthropic 使用 after_id，Gemini 使用 pageToken。只合并可用名称和显式推理档位，保留手工配置、当前选择和此前已发现的候选。网络失败或数据无效不清空目录。目录数据不会改写工作区、端点、凭据和授权。
+
+主请求与摘要共享协议分派。Chat Completions 维持原消息结构。Responses 使用 `store=false`、`stream=true`、`input`、扁平函数声明和可选 `max_output_tokens`、`reasoning.effort`。工具通过 `function_call` 和 `function_call_output` 的 call_id 配对。只有完成帧确认的完整调用才可执行，断流、失败、长度截断或调用不一致时不执行。用量读取 input_tokens、output_tokens 和 input_tokens_details.cached_tokens。
+
+工具调用关联的[加密推理内容](https://developers.openai.com/api/docs/guides/reasoning)随本地历史保存，仅同端点同模型的 Responses 请求回传。摘要归档与其他协议不转发该字段。会话文件和导出仍需按敏感材料保管。历史确认继续以服务商、协议和地址为边界。重启后动态档位选择失效，重新使用用户配置。
+
 ## 项目资源信任
 
 项目运行设置和项目 [Skills](skills.md#项目信任) 默认跳过。交互和非交互入口使用同一判定，均无自动提示。启动时带 `--trust-project` 允许，带 `--no-trust-project` 拒绝，仅对当前命令选中的项目根生效。也可以使用 `trust-project --workspace PATH --allow|--deny` 把决定写入用户 `~/.coding-agent/settings.json` 的 `trustedProjectResources`，键为真实 Git 根的绝对路径。无 Git 根时用真实工作区。只有相同根匹配，规范化后相同根的多条决定以拒绝为准。

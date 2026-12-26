@@ -8,7 +8,7 @@ import re
 from .diagnostics import check_kind
 
 
-def delivery_hint(used: int, limit: int | None, messages: list) -> str | None:
+def delivery_hint(used: int, limit: int | None, messages: list, *, include_tool_hints: bool = True) -> str | None:
     """按本轮累计步数提醒，恢复后沿用原预算。"""
     remaining = None if limit is None else limit - used
     if remaining in (1, 3):
@@ -18,6 +18,18 @@ def delivery_hint(used: int, limit: int | None, messages: list) -> str | None:
     if used and used % 16 == 0:
         return (f"本轮已用 {used} 步。对照用户要求核对实际交付物和验证证据。"
                 "优先补齐缺项。若近期尝试没有新信息，请换方法或说明阻塞；已满足要求就交付。")
+    if not include_tool_hints:
+        return None
+    # 仅检查刚完成的一批工具。写入成功本身不能证明交付物满足要求。
+    writes = set()
+    for message in reversed(messages):
+        if message.get("role") != "tool":
+            if writes and any(call["id"] in writes and call["function"]["name"] in ("edit", "write")
+                              for call in message.get("tool_calls") or ()):
+                return "交付前请按用户要求逐项检查最终文件，复验最近改动和边界条件，明确列出未验证项。"
+            break
+        if str(message.get("content")).startswith(("已修改：", "已创建 ", "已覆盖 ")):
+            writes.add(message.get("tool_call_id"))
     # 错误各不相同时也提示复盘。消息前缀仅用于建议，不作为停止或审批依据。
     if len(messages) >= 6 and all(
         head.get("role") == "assistant" and len(head.get("tool_calls") or ()) == 1

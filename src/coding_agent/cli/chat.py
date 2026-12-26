@@ -61,6 +61,7 @@ from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
 from .sidebar import ChatSidebar, viewport_mouse
 from .welcome import chat_banner, choose_start
+from .model_catalog import ChatModels
 from prompt_toolkit.application.current import get_app
 
 
@@ -332,12 +333,15 @@ async def _chat(
     if full_screen and not rich_terminal:
         raise ValueError("全屏 chat 需要支持终端交互的 TTY。")
     # 欢迎页和会话回调可以重建工作区配置，但不能解除入口宿主施加的限制。
+    models = ChatModels()
+    await models.refresh(config, startup=True)
+    config = models.apply(config)
     initial_host_plan = config.host_plan_mode
     initial_host = config
     startup_workspace = None
     default_model = config.model
     if session_id is None and rich_terminal and configure_workspace is not None:
-        selection = await choose_start(config, configure_workspace)
+        selection = await choose_start(config, lambda path: models.apply(configure_workspace(path)))
         if selection is None:
             return
         config, model = selection
@@ -428,7 +432,7 @@ async def _chat(
             updated = base_config
         # Reopening a session must neither restore an earlier grant nor carry a
         # chat-only elevation beyond the new host configuration.
-        updated = replace(updated, model=config.model, fallback_models=config.fallback_models,
+        updated = replace(models.apply(updated), model=config.model, fallback_models=config.fallback_models,
                           permissions=min(updated.permissions, config.permissions, key=PERMISSIONS.index),
                           approval_policy="never" if updated.approval_policy == config.approval_policy == "never" else "ask")
         if selected is not None and session_id is None and disabled_here:
@@ -928,7 +932,15 @@ async def _chat(
                                 view, current, extension_runtime, store, session_id,
                                 terminal=prompt if rich_terminal else None))
                     continue
+                if command == "/effort":
+                    feedback(models.effort(replace(config, model=current_model()), args))
+                    config = models.apply(config)
+                    continue
                 if command == "/model":
+                    if args == ["refresh"]:
+                        feedback(await models.refresh(config))
+                        config = models.apply(config)
+                        continue
                     confirmed = len(args) == 2 and args[1] == "--confirm-history"
                     if len(args) > 1 and not confirmed:
                         raise ValueError("用法：/model [已配置名称 [--confirm-history]]")
@@ -941,10 +953,11 @@ async def _chat(
                             except ValueError as exc:
                                 feedback(f"{name} · {exc}")
                                 continue
-                            selected = replace(config, model=name)
-                            image = "图片已启用" if selected.image_input_supported else "图片未启用"
-                            effort = selected.reasoning_effort or "沿用端点默认"
-                            suffix = f" · {selected.protocol}" if config.providers else ""
+                            profile = config.model_profiles.get(name)
+                            image = "图片已启用" if name in config.image_models else "图片未启用"
+                            effort = (profile.reasoning_effort if profile else None) or "沿用端点默认"
+                            provider = name[1:].partition("/")[0] if name.startswith("@") else ""
+                            suffix = f" · {config.providers[provider].protocol}" if config.providers else ""
                             feedback(f"{name} · {image} · 推理级别：{effort}{suffix}")
                     elif session_id:
                         await switch_model(session_id, args[0], config, store=store, confirm_history=confirmed)

@@ -116,7 +116,7 @@ class StreamResponse:
             message["tool_calls"] = [
                 {
                     "id": call.tool_call_id,
-                    **({"gemini": call.raw["gemini"]} if "gemini" in call.raw else {}),
+                    **{key: call.raw[key] for key in ("gemini", "responses") if key in call.raw},
                     "type": "function",
                     "function": {"name": call.tool_name, "arguments": call.tool_args_raw},
                 }

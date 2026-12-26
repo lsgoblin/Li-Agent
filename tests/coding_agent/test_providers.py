@@ -160,6 +160,11 @@ async def test_chat_confirmation_and_image_guard(setup, monkeypatch, capsys):
     from coding_agent.cli import chat as cli
     from coding_agent.core.images import load_image, ImageCapabilityError
 
+    async def offline(self, request):
+        assert request.method == "GET" and request.url.path == "/v1/models"
+        return httpx.Response(404)
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", offline)
     config = Config.from_env()
     store = SessionStore(config.session_dir)
     sid = store.new_session("synthetic", workspace=config.workspace, initial_model=config.model,

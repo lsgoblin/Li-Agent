@@ -76,7 +76,7 @@ async def stream_chat(
     tool_calls: dict[int, StreamEvent] = {}
 
     # Provider-specific round-trip metadata must never reach a different API.
-    messages = [dict(m, tool_calls=[{k: v for k, v in c.items() if k != "gemini"}
+    messages = [dict(m, tool_calls=[{k: v for k, v in c.items() if k not in ("gemini", "responses")}
                                     for c in m["tool_calls"]]) if m.get("tool_calls") else m for m in messages]
     async with (
         AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=0,

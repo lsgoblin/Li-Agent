@@ -167,6 +167,9 @@
 | [FIX-148](#fix-148) | 缺陷 | Bash 省略超时参数时，单条命令可阻塞主循环数小时 | 2026-12-24 | 已修 |
 | [FIX-149](#fix-149) | 优化项 | 无进展检测无法仅凭参数不同的连续失败判定停滞 | 2026-12-24 | 已知限制 |
 | [FIX-150](#fix-150) | 缺陷 | 交付前自验未覆盖全部要求，正常结束后仍有检查失败 | 2026-12-24 | 已修待验证 |
+| [FIX-151](#fix-151) | 优化项 | 服务商模型目录缺少启动时自动发现和会话内手动刷新 | 2026-12-26 | 已修待验证 |
+| [FIX-152](#fix-152) | 优化项 | OpenAI 兼容服务商无法选择 Responses API | 2026-12-26 | 已修待验证 |
+| [FIX-153](#fix-153) | 优化项 | 模型思考强度动态调整与可用档位识别 | 2026-12-26 | 已修待验证 |
 
 ---
 
@@ -1310,4 +1313,28 @@
 ## FIX-150 交付前自验未覆盖全部要求，正常结束后仍有检查失败
 
 - 2026-12-24，已修待验证。`session-window-debug`、`wal-recovery-ordering` 均以 done、退出码 0 结束，独立检查分别通过 6/9、95/97，reward 均为 0。无法据此断言从未自测。
-- 位置为[编程提示](../../src/coding_agent/builtin/coding/__init__.py)和[结束判断](../../src/agent_core/loop.py)。[离线检查](../history/log-20261226-runtime-checks.md)不覆盖实际验收结果。
+- 位置为[编程提示](../../src/coding_agent/builtin/coding/__init__.py)和[结束判断](../../src/agent_core/loop.py)。[离线检查](../history/log-20261226-runtime-checks.md)不覆盖实际验收结果。补充[写入后请求及恢复检查](../history/log-20261226-model-catalog.md)，原题未复验。
+
+<a id="fix-151"></a>
+
+## FIX-151 服务商模型目录缺少启动时自动发现和会话内手动刷新
+
+- 2026-12-26，已修待验证。原先启动聊天时只加载本地配置的模型，`/model` 没有 `/model refresh` 刷新命令。中转站新增模型后，用户需要手动更新本地目录才能选择。
+- 实测中转站的 `/v1/models` 返回 12 个模型，`/model` 起初只列出该服务商的 1 个模型。手动补入其余 11 个后，新会话才列出全部 12 个。见本地台账 `20261226-10`。
+- 位置为[模型目录](../../src/coding_agent/config.py)的 `Config.model_catalog` 和[聊天命令](../../src/coding_agent/cli/chat.py)的 `/model` 分支。见[目录离线核验](../history/log-20261226-model-catalog.md)，真实服务商未复验。
+
+<a id="fix-152"></a>
+
+## FIX-152 OpenAI 兼容服务商无法选择 Responses API
+
+- 2026-12-26，已修待验证。原先 Li-Agent 的 `openai` 服务商固定使用 Chat Completions，无法按服务商选择 `/v1/responses`。仅提供 Responses API 的端点无法通过该适配器接入。
+- 同一网关的 `/v1/responses` 独立文本请求成功。用 Li-Agent 本地拦截 `gpt-6.1-sol` 的请求时，默认推理强度和显式 `high` 两种情况均为 `POST /v1/chat/completions`。见本地台账 `20261226-09`、`20261226-12`。
+- 位置为[服务商配置校验](../../src/coding_agent/config.py)的 `_providers`、[请求分派](../../src/coding_agent/app.py)的 `_configured_stream` 和 [OpenAI 兼容适配器](../../src/agent_ai/openai_compatible.py)的 `stream_chat`。见[双协议离线核验](../history/log-20261226-model-catalog.md)，未核对真实网关。
+
+<a id="fix-153"></a>
+
+## FIX-153 模型思考强度动态调整与可用档位识别
+
+- 2026-12-26，已修待验证。原先 `/model` 显示本地配置的推理级别或“沿用端点默认”。聊天中无法直接调整当前模型的思考强度，也无法查看该服务商为此模型开放的档位。
+- 两个中转站的模型目录均未列出推理档位。实测传入无效值时，两个端点返回的允许列表不同。例如，`gpt-6.1-sol` 的列表包含 `medium`，`DeepSeek-V4.1-Flash` 的列表不含该值。见本地台账 `20261226-14`。
+- 位置为[聊天命令](../../src/coding_agent/cli/chat.py)的 `/model` 分支和[模型配置](../../src/coding_agent/config.py)的 `_model_profiles`、`Config.reasoning_effort`。见[档位离线核验](../history/log-20261226-model-catalog.md)，真实档位映射仍未知。

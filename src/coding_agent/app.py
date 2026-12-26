@@ -21,6 +21,7 @@ from copy import deepcopy
 from agent_ai.tokenization import FLASH, FlashCounter
 from agent_ai.native import history, stream_native
 from agent_ai.openai_compatible import stream_chat
+from agent_ai.responses import response_input, stream_responses
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState, PROTECTED_STOPS
@@ -94,7 +95,10 @@ async def switch_model(session_id: str, model: str, config: Config, *, store: Se
             _check_session_images(state, target)
             view = model_view(state.messages, supported=target.image_input_supported)
             try:
-                history(to_wire_messages(view), target.protocol, target.endpoint_id + "/" + target.wire_model)
+                if target.protocol == "responses":
+                    response_input(to_wire_messages(view), target.endpoint_id + "/" + target.wire_model)
+                else:
+                    history(to_wire_messages(view), target.protocol, target.endpoint_id + "/" + target.wire_model)
             except (ValueError, TypeError, AttributeError, KeyError):
                 raise ValueError("历史工具调用不兼容，无法切换。") from None
             if previous != target.endpoint_id and confirm_history is not True:
@@ -119,14 +123,17 @@ def _check_session_images(state, config):
 
 
 def _configured_stream(config: Config):
-    if config.protocol != "openai":
+    if config.protocol not in ("openai", "responses"):
         return partial(stream_native, protocol=config.protocol, api_key=config.api_key,
                        base_url=config.base_url, model=config.wire_model, max_tokens=config.max_output_tokens,
                        scope=config.endpoint_id + "/" + config.wire_model)
     level = config.reasoning_effort
-    effort = {"reasoning_effort": level} if level is not None else {}
-    return partial(stream_chat, api_key=config.api_key, base_url=config.base_url,
-                   model=config.wire_model, max_tokens=config.max_output_tokens, **effort)
+    options = {"reasoning_effort": level} if level is not None else {}
+    adapter = stream_responses if config.protocol == "responses" else stream_chat
+    if config.protocol == "responses":
+        options["scope"] = config.endpoint_id + "/" + config.wire_model
+    return partial(adapter, api_key=config.api_key, base_url=config.base_url,
+                   model=config.wire_model, max_tokens=config.max_output_tokens, **options)
 
 
 def _summary_stream(config, store, plugins, purpose="summary"):
@@ -243,7 +250,10 @@ async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_ev
         if input_estimate > config.input_token_budget:
             raise OverflowError("扩展变换后的发送视图超出输入预算。")
         repeated = convergence.update(messages) if convergence else None
-        hint = delivery_hint(baseline.step - baseline.turn_start_step, config.max_steps, messages) or repeated
+        # 达到步数上限时尚未发送最后的结果。失败请求续跑则需复用同一提示视图。
+        after_cap = initial.stop_reason == "max_steps" and baseline.step == initial.step
+        hint = delivery_hint(baseline.step - baseline.turn_start_step, config.max_steps, messages,
+                             include_tool_hints=not after_cap) or repeated
         if hint and view and view[-1]["role"] == "tool":
             candidate = [*view[:-1], {**view[-1], "content": view[-1]["content"] + "\n\n" + hint}]
             estimate, source = await context.main_policy.calculate(

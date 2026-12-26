@@ -240,6 +240,7 @@ class _ConfigError(ValueError):
 class ModelProfile:
     image_input: bool = False
     reasoning_effort: str | None = None
+    reasoning_efforts: tuple[str, ...] | None = None
 
 
 def _model_profiles(path: Path, settings: dict) -> dict[str, ModelProfile]:
@@ -251,15 +252,21 @@ def _model_profiles(path: Path, settings: dict) -> dict[str, ModelProfile]:
         source = f"{path} [models 第 {index} 项]"
         if not model or any(c.isspace() or not c.isprintable() for c in model):
             raise ValueError(f"{source} 模型名称必须非空且不含空白或控制字符。")
-        if not isinstance(options, dict) or options.keys() - {"imageInput", "reasoningEffort", "pricing"}:
-            raise ValueError(f"{source} 只支持 imageInput、reasoningEffort 和 pricing。")
+        if not isinstance(options, dict) or options.keys() - {"imageInput", "reasoningEffort", "reasoningEfforts", "pricing"}:
+            raise ValueError(f"{source} 只支持 imageInput、reasoningEffort、reasoningEfforts 和 pricing。")
         image_input = options.get("imageInput", False)
         if type(image_input) is not bool:
             raise ValueError(f"{source} [imageInput] 必须是布尔值。")
         effort = options.get("reasoningEffort")
         if effort is not None and effort not in REASONING_EFFORTS:
             raise ValueError(f"{source} [reasoningEffort] 必须是 {'、'.join(REASONING_EFFORTS)} 或 null。")
-        profiles[model] = ModelProfile(image_input, effort)
+        levels = options.get("reasoningEfforts")
+        if levels is not None:
+            if (not isinstance(levels, list) or any(x not in REASONING_EFFORTS for x in levels)
+                    or effort is not None and effort not in levels):
+                raise ValueError(f"{source} reasoningEfforts 档位列表无效或与 reasoningEffort 冲突。")
+            levels = tuple(dict.fromkeys(levels))
+        profiles[model] = ModelProfile(image_input, effort, levels)
     return profiles
 
 
@@ -275,6 +282,18 @@ class Provider:
     unavailable: str = ""
 
 
+def valid_provider_url(url):
+    try:
+        parts = urlsplit(url)
+        valid = (parts.hostname and parts.username is None and not parts.query and not parts.fragment
+                 and (parts.scheme == "https" or parts.scheme == "http" and parts.hostname in
+                      {"localhost", "127.0.0.1", "::1"}) and url.isprintable() and not re.search(r"[\\\s?#]", url))
+        _ = parts.port
+    except ValueError:
+        valid = False
+    return bool(valid)
+
+
 def _providers(path, settings):
     raw = settings.get("providers", {})
     if not isinstance(raw, dict):
@@ -288,17 +307,9 @@ def _providers(path, settings):
                 or not all(isinstance(item[k], str) for k in ("protocol", "baseUrl", "apiKeyEnv"))):
             raise ValueError("服务商必须配置 protocol、baseUrl、apiKeyEnv、models。")
         protocol, url, ref = item["protocol"], item["baseUrl"].rstrip("/"), item["apiKeyEnv"]
-        if protocol not in ("openai", "anthropic", "gemini"):
+        if protocol not in ("openai", "responses", "anthropic", "gemini"):
             raise ValueError("服务商协议不支持。")
-        try:
-            parts = urlsplit(url)
-            valid = (parts.hostname and parts.username is None and not parts.query and not parts.fragment
-                     and (parts.scheme == "https" or parts.scheme == "http" and parts.hostname in
-                          {"localhost", "127.0.0.1", "::1"}) and url.isprintable() and not re.search(r"[\\\s?#]", url))
-            _ = parts.port
-        except ValueError:
-            valid = False
-        if not valid:
+        if not valid_provider_url(url):
             raise ValueError("服务商 baseUrl 必须是无认证、查询或片段的 HTTPS 地址，回环可用 HTTP。")
         if not re.fullmatch("[A-Za-z_][A-Za-z_0-9]*", ref):
             raise ValueError(f"服务商 {name} 的 apiKeyEnv 必须是环境变量名。")
@@ -318,7 +329,8 @@ def _providers(path, settings):
         models = _model_profiles(path, item)
         if not models or any(k in (".", "..") or len(k)+len(name)>254 for k in models):
             raise ValueError("服务商模型列表为空或名称无效。")
-        if protocol != "openai" and any(m.reasoning_effort for m in models.values()):
+        if protocol not in ("openai", "responses") and any(
+                m.reasoning_effort or m.reasoning_efforts for m in models.values()):
             raise ValueError("原生协议暂不支持 reasoningEffort。")
         result[name] = Provider(protocol, url, "" if problem else key, models, problem)
     return result
@@ -928,7 +940,7 @@ class Config(PermissionOptions):
                 if any(n.startswith("@") for n in names):
                     raise ValueError("多服务商模式中 @ 前缀保留给服务商。")
                 providers[""] = Provider("openai", legacy["AGENT_BASE_URL"], legacy["AGENT_API_KEY"],
-                    {n: ModelProfile(n in values["image_models"], profiles.get(n, ModelProfile()).reasoning_effort)
+                    {n: replace(profiles.get(n, ModelProfile()), image_input=n in values["image_models"])
                      for n in names})
             values["providers"] = providers
         try:
