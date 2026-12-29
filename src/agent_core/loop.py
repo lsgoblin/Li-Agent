@@ -18,7 +18,7 @@ from agent_ai.retry import retry_delay
 
 from .state import AgentState, PROTECTED_STOPS
 from .events import EventHook, RunEvent, event_emitter
-from .tools import ToolRegistry, ToolResult
+from .tools import ToolPersistenceError, ToolRegistry, ToolResult, current_tool_call_id
 
 StreamFn = Callable[
     [list[dict[str, Any]], list[dict[str, Any]]], AsyncIterator[StreamEvent]
@@ -152,10 +152,15 @@ async def run(
             if skipped:
                 result = ToolResult(False, f"调用未执行：运行已停止（{state.stop_reason}）。")
             elif result is None:
+                token = current_tool_call_id.set(call.tool_call_id)
                 try:
                     result = await execute(on_update=update) if tool.supports_updates else await execute()
+                except ToolPersistenceError:
+                    raise
                 except Exception as exc:
                     result = ToolResult(False, f"{type(exc).__name__}: {exc}")
+                finally:
+                    current_tool_call_id.reset(token)
             return call, arguments, result, monotonic() - started
 
         return execute_tool

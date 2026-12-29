@@ -18,6 +18,7 @@ async def run_delegation(
     save_stop: Callable[[], str],
     notify: Callable[[DelegationUpdate], Awaitable[None]],
     timeout: float,
+    control=None,
 ) -> DelegationUpdate:
     """每次审批均重新读取绑定的请求，失效的批准不能用于下一次请求。"""
     async def run_child() -> AgentState:
@@ -28,6 +29,9 @@ async def run_delegation(
             choice = await choose_approval(details)
             # 面板可能在清理时吞掉 CancelledError 并返回旧选择。
             if asyncio.current_task().cancelling():
+                raise asyncio.CancelledError
+            if choice == "stop_child" and control is not None:
+                control.requested = True
                 raise asyncio.CancelledError
             if choice is None:
                 break
@@ -40,4 +44,4 @@ async def run_delegation(
                 continue
         return state
 
-    return await supervise(run_child, save_stop, notify, timeout)
+    return await supervise(run_child, save_stop, notify, timeout, control)

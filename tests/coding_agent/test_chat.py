@@ -146,6 +146,27 @@ async def test_model_catalog_lists_and_switches_configured_models_offline(monkey
     assert SessionStore(config.session_dir).list_sessions() == []
 
 
+async def test_subagents_shows_copyable_id_and_masks_environment_secrets(monkeypatch, tmp_path, capsys):
+    store = SessionStore(tmp_path / "sessions")
+    parent = store.new_session("parent", workspace=tmp_path)
+    done = store.load(parent)
+    done.messages.append({"role": "assistant", "content": "ok"})
+    done.step, done.finished, done.stop_reason = 1, True, "done"
+    store.append_step(parent, done)
+    child = store.new_session("child", workspace=tmp_path, delegated_from=parent)
+    state = store.load(child)
+    state.stop_reason = "PRIVATE_TOKEN"
+    store.append_step(child, state)
+    monkeypatch.setenv("AGENT_API_KEY", "PRIVATE_TOKEN")
+    config = Config(base_url="http://127.0.0.1:1", model="local", api_key=child[0],
+                    workspace=str(tmp_path), session_dir=str(store.root))
+    script_input(monkeypatch, "/subagents", f"/subagents {child}", "/exit")
+    await cli.chat(config, session_id=parent)
+    output = capsys.readouterr().out
+    assert output.count(child + " · ") == 2
+    assert "PRIVATE_TOKEN" not in output and "停止原因 [REDACTED]" in output
+
+
 async def test_new_session_and_refused_open_leave_history_intact(monkeypatch, tmp_path, capsys):
     config = Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path), session_dir=str(tmp_path / "sessions"),
                     context_token_budget=8001)
@@ -307,7 +328,8 @@ def test_command_completions_have_metadata_and_scope():
     for text in ("中文", "/model A", "/mo\n", "/unknown", "/session"):
         assert names(text) == []
     assert all(c.display_meta_text for c in completer.get_completions(Document("/"), CompleteEvent()))
-    assert [c.text for c in cli.CommandCompleter(lambda: True).get_completions(Document("/"), CompleteEvent())] == ["/steer", "/follow", "/pending", "/exit"]
+    assert [c.text for c in cli.CommandCompleter(lambda: True).get_completions(Document("/"), CompleteEvent())] == [
+        "/steer", "/follow", "/pending", "/subagents", "/exit"]
 
 
 async def test_menu_enter_confirms_before_submit(monkeypatch):

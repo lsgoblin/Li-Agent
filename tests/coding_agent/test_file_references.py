@@ -107,7 +107,7 @@ def test_file_candidates_coexist_with_commands_and_skills(tmp_path):
     assert choices('查看 @"项目 目录/笔记.txt"') == []
     assert choices("/skill:receipt @项") == ['@"项目 目录/']
     running = True
-    assert choices("/") == ["/steer", "/follow", "/pending", "/exit"]
+    assert choices("/") == ["/steer", "/follow", "/pending", "/subagents", "/exit"]
     assert choices("/follow @项") == ['@"项目 目录/']
 
 

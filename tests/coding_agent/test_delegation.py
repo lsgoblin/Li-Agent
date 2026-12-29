@@ -42,6 +42,57 @@ async def unexpected_approval(*_):
     pytest.fail("本子任务不应要求审批")
 
 
+@pytest.mark.parametrize("full_screen", [False, True])
+async def test_chat_lists_and_stops_only_the_active_child(tmp_path, monkeypatch, full_screen):
+    cfg = configuration(tmp_path)
+    store = SessionStore(cfg.session_dir)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    screen, scrollback = StringIO(), StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=scrollback, width=120, force_terminal=True, color_system=None))
+    output = Vt100_Output(screen, lambda: Size(rows=32, columns=120), term="xterm-256color", enable_cpr=False)
+    ready, closed = asyncio.Event(), asyncio.Event()
+
+    async def stream(messages, schemas, **_):
+        if user_task(messages) == "child":
+            try:
+                ready.set()
+                await asyncio.Future()
+            finally:
+                closed.set()
+        elif not results(messages):
+            yield tool("delegate_task", task="child")
+            yield StreamEvent("done", finish_reason="tool_calls")
+        else:
+            yield StreamEvent("text_delta", text="parent_completed")
+            yield StreamEvent("done", finish_reason="stop")
+
+    async def shown(text):
+        async with asyncio.timeout(6):
+            while text not in screen.getvalue() and text not in scrollback.getvalue():
+                await asyncio.sleep(.02)
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        chat = asyncio.create_task(cli.chat(cfg, full_screen=full_screen))
+        try:
+            pipe.send_text("parent\r")
+            await asyncio.wait_for(ready.wait(), 6)
+            parent, child = sorted(store.list_sessions(), key=lambda sid: bool(store.delegated_from(sid)))
+            pipe.send_text("/subagents\r")
+            await shown("未交付")
+            pipe.send_text(f"/subagents stop {child}\r")
+            await shown("parent_completed")
+            assert closed.is_set()
+            pipe.send_text(f"/subagents {child}\r")
+            await shown("停止原因 cancelled")
+            pipe.send_text("/exit\r")
+            await asyncio.wait_for(chat, 5)
+            assert store.load(parent).finished and store.load(child).stop_reason == "cancelled"
+        finally:
+            chat.cancel()
+            await asyncio.gather(chat, return_exceptions=True)
+
+
 @pytest.mark.parametrize("store_type", (SessionStore, MemorySessionStore))
 async def test_delegation_uses_isolated_session_and_returns_actual_tool_output(tmp_path, monkeypatch, store_type):
     workspace = tmp_path / "repo"
@@ -181,7 +232,7 @@ async def test_stopping_parent_terminates_the_child_bash_process(tmp_path, monke
 
 
 @pytest.mark.parametrize(("full_screen", "choice"), [
-    (False, "approve"), (True, "reject"), (True, "stop"), (False, "timeout"),
+    (False, "approve"), (True, "reject"), (True, "stop"), (False, "timeout"), (True, "child_stop"),
 ])
 async def test_chat_uses_current_terminal_for_child_approval(tmp_path, monkeypatch, full_screen, choice):
     config = configuration(tmp_path)
@@ -225,9 +276,10 @@ async def test_chat_uses_current_terminal_for_child_approval(tmp_path, monkeypat
             assert store.load(child).stop_reason == "requires_approval"
             assert store.pending(parent) is not None
             if choice != "timeout":
-                pipe.send_text({"approve": "\x1b[A\r", "reject": "\x1b[B\r", "stop": "\x03"}[choice])
-            if choice in ("stop", "timeout"):
-                await find_text("已停止当前任务" if choice == "stop" else "子 Agent 超时")
+                pipe.send_text({"approve": "\x1b[A\r", "reject": "\x1b[B\r", "stop": "\x03", "child_stop": "\x18"}[choice])
+            if choice in ("stop", "timeout", "child_stop"):
+                await find_text({"stop": "已停止当前任务", "timeout": "子 Agent 超时",
+                                 "child_stop": "审批路径已完成"}[choice])
                 assert store.load(child).stop_reason == "cancelled"
                 with pytest.raises(ValueError):
                     await app.approval_details(child, config, store=store)
@@ -240,6 +292,8 @@ async def test_chat_uses_current_terminal_for_child_approval(tmp_path, monkeypat
                         await asyncio.sleep(0.02)
                 if choice == "timeout":
                     assert "子 Agent 超时" in results(store.load(parent).messages)[-1]
+                if choice == "child_stop":
+                    assert "已单独停止" in results(store.load(parent).messages)[-1]
             assert marker.exists() == (choice == "approve")
             pipe.send_text("/exit\r")
             await asyncio.wait_for(turn, 5)

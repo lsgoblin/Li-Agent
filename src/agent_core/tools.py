@@ -1,7 +1,16 @@
 from __future__ import annotations
 
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
+
+
+# 由循环绑定，不允许模型用工具参数指定当前调用的归属。
+current_tool_call_id: ContextVar[str] = ContextVar("current_tool_call_id")
+
+
+class ToolPersistenceError(RuntimeError):
+    """工具日志无法确认时中断当前批次，不能按普通工具失败继续。"""
 
 
 @dataclass

@@ -18,6 +18,7 @@ class RunInput:
         self.draft = ""
         self.exit_requested = False
         self.notify = console.print
+        self.subagents = None
 
     def has_steering(self):
         return bool(self.steering)
@@ -65,7 +66,7 @@ class RunInput:
             label = "提示模板" if text.startswith(PROMPT_PREFIX) else "技能"
             self.notify(f"{label}调用已排队，将在安全边界验证并展开。")
         elif text.startswith("/"):
-            self.notify("运行中可输入 /steer、/follow、/pending 或 /exit；技能列表与刷新请在空闲时使用；/reload 也在空闲时生效。")
+            self.notify("运行中可输入 /steer、/follow、/pending、/subagents 或 /exit；技能列表与刷新请在空闲时使用；/reload 也在空闲时生效。")
         else:
             self.steering.append(message)
             self.notify("方向调整已排队，将在安全边界进入。")
@@ -91,7 +92,12 @@ class RunInput:
                     done, _ = await asyncio.wait((worker, reading), return_when=asyncio.FIRST_COMPLETED)
                     if reading in done:
                         try:
-                            self.accept(reading.result())
+                            message = reading.result()
+                            parts = message.split() if isinstance(message, str) else []
+                            if self.subagents and parts[:1] == ["/subagents"]:
+                                await self.subagents(parts[1:], running=True)
+                            else:
+                                self.accept(message)
                         except EOFError:
                             self.exit_requested = True
                         reading = None

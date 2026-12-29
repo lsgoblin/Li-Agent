@@ -25,7 +25,7 @@ from agent_ai.responses import response_input, stream_responses
 from agent_core.loop import run
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState, PROTECTED_STOPS
-from agent_core.tools import ToolResult
+from agent_core.tools import ToolPersistenceError, ToolResult, current_tool_call_id
 
 from .config import Config, valid_provider_url
 from .core.safety import project_only
@@ -34,9 +34,10 @@ from .plugin_runtime.events import PluginEvents
 from .plugin_runtime.hooks import filter_result
 from .core.approval import StaleApprovalError
 from .core.context import CompactPolicy, SummaryContext, summarize, should_compact, request_view
-from .core.export import redact
+from .core.export import known_keys, redact
 from .core.disk import run_disk as _disk
 from .core.extensions import WorkspaceExtensions, can_borrow_extensions, sources_current
+from .features import subagent
 from .features.subagent import DelegationUpdate, run_delegation
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
@@ -194,7 +195,10 @@ async def _execute(
                 skill_catalog=capabilities.catalog, policy=delegation.capture(config, capabilities.registry.names()),
                 choose_approval=choose_child_approval,
             )
-        tools = capabilities.execution_tools(Security(store, initial.session_id, config), dispatch_child=dispatch)
+        tools = capabilities.execution_tools(
+            Security(store, initial.session_id, config), dispatch_child=dispatch,
+            on_child_result=partial(_save_child_result, store, initial.session_id),
+        )
         return await run_turn(
             task, store, initial, capabilities, tools=tools, run_loop=run, raw_stream=_configured_stream(config),
             plugins=plugins, context=_summary_context(config, store, plugins, enabled=config.use_summary),
@@ -353,6 +357,18 @@ async def decide_approval(
                               on_event=on_event, extension_runtime=extension_runtime, **options)
 
 
+async def _save_child_result(store, parent, result, *, hidden):
+    record = result.meta.get("delegation_result")
+    if record is None:
+        return
+    if hidden:
+        record = result.meta["delegation_result"] = subagent.hide_content(record)
+    try:
+        await _disk(store.record_delegation, parent, result.meta["child_session_id"], result=record)
+    except (OSError, ValueError, RuntimeError):
+        raise ToolPersistenceError("无法保存委派结果，请核对未决工具。") from None
+
+
 async def _delegate_task(task: str, *, config: Config, store: SessionStore, parent: str, skill_catalog,
                          policy: dict, choose_approval: ChildApproval,
                          on_update: Callable[[ToolResult], Awaitable[None]]) -> ToolResult:
@@ -360,22 +376,50 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
     if config.execution_stopped():
         return ToolResult(False, "宿主已停用委派")
     child_id = None
+    call_id = current_tool_call_id.get()
+    control = subagent.Control()
+    secrets = (config.api_key, *known_keys(config))
     model = redact(config.model, (config.api_key,))
 
     def report(update: DelegationUpdate) -> ToolResult:
         return delegation_result(task, model, child_id, update.status, update.label, update.detail)
 
+    def finish(update: DelegationUpdate):
+        result = report(replace(update, detail=redact(update.detail, secrets)))
+        if child_id:
+            saved = subagent.result_record(store.snapshot(child_id), update.status, update.detail,
+                                           control.elapsed_ms, secrets)
+            result.meta["delegation_result"] = saved
+        return result
+
     async def notify(update: DelegationUpdate):
-        await on_update(report(update))
+        control.status = update.status
+        if update.status == "cancelled":
+            try:
+                result = await _disk(finish, update)
+                await _save_child_result(store, parent, result, hidden=True)
+            except (OSError, ValueError, RuntimeError) as exc:
+                # 父级取消必须继续传播，不能因记录失败转为可继续执行的普通工具错误。
+                result = report(replace(update, detail=f"无法保存委派结果（{type(exc).__name__}）。"))
+        else:
+            result = report(update)
+        await on_update(result)
 
     def create_session() -> None:
         nonlocal child_id
-        child_id = store.new_session(task, workspace=config.workspace, initial_model=config.model,
-                                     endpoint_id=config.endpoint_id,
-                                     delegated_from=parent, delegation_scope=policy, preset=session_binding(config))
+        pending = store.pending(parent)
+        sid = store.new_session(task, workspace=config.workspace, initial_model=config.model,
+                                endpoint_id=config.endpoint_id, delegation_call=[pending["step"], call_id],
+                                delegated_from=parent, delegation_scope=policy, preset=session_binding(config))
+        try:
+            store.record_delegation(parent, sid, call_id=call_id)
+        except (OSError, ValueError, RuntimeError):
+            raise ToolPersistenceError("无法关联委派调用，请核对未决工具。") from None
+        child_id = sid
 
     async def start() -> AgentState:
         await _disk(create_session)
+        subagent.register(store, parent, child_id, control)
         with store.claim(child_id):
             await notify(DelegationUpdate("running", "运行中"))
             snapshot = await _disk(store.snapshot, child_id)
@@ -394,13 +438,61 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
                 store.append_step(child_id, state)
         return ""
 
-    result = await run_delegation(
-        start=start, save_stop=save_stop, notify=notify, timeout=DELEGATION_TIMEOUT,
-        approval_details=lambda: approval_details(child_id, config, store=store),
-        choose_approval=lambda details: choose_approval(child_id, details),
-        decide_approval=lambda token, choice: decide_approval(child_id, token, choice, config, store=store),
-    )
-    return report(result)
+    try:
+        result = await run_delegation(
+            start=start, save_stop=save_stop, notify=notify, timeout=DELEGATION_TIMEOUT, control=control,
+            approval_details=lambda: approval_details(child_id, config, store=store),
+            choose_approval=lambda details: choose_approval(child_id, details),
+            decide_approval=lambda token, choice: decide_approval(child_id, token, choice, config, store=store),
+        )
+        try:
+            return await _disk(finish, result)
+        except (OSError, ValueError, RuntimeError):
+            raise ToolPersistenceError("无法确认子会话结果，请核对未决工具。") from None
+    finally:
+        subagent.unregister(store, parent, child_id)
+
+
+async def deliver_child(parent: str, child: str, config: Config, *, store: SessionStore,
+                        extension_runtime: WorkspaceExtensions | None = None) -> bool:
+    """显式补交成功结果，不调用模型或重新执行工具。"""
+    with store.claim(parent):
+        source = await _disk(store.snapshot, parent)
+        args = subagent.delivery_request(source, child)
+        if args is None:
+            return False
+        bound = await _disk(_session_config, config, source.header)
+        runtime = await AgentBuilder.build(bound, extension_runtime)
+        async with runtime.turn(source.state.messages, delegation=True, discover_mcp=False) as caps:
+            if ("delegate_task" not in caps.registry.names() or caps.scoped
+                    or not await check_tool(caps.config, caps.extensions, "delegate_task", deepcopy(args))):
+                raise PermissionError("当前权限不允许交付委派结果。")
+            with store.claim(child):
+                snapshot = await _disk(store.snapshot, child)
+                link = subagent.verify_completion(source, snapshot, args)
+                child_config = await _disk(_session_config, bound, snapshot.header)
+                if child_config.model != bound.model or child_config.execution_stopped():
+                    raise PermissionError("委派模型已变化或权限已撤销。")
+                secrets = (config.api_key, *known_keys(config))
+                body = snapshot.state.messages[-1].get("content") or "子会话没有返回正文。"
+                saved = link.get("result")
+                if saved is None:
+                    elapsed = sum(item["elapsed"] for item in snapshot.header["execution_metrics"])
+                    saved = subagent.result_record(snapshot, "done", body, int(elapsed * 1000), secrets)
+                if saved["body"] is not None and saved["body"] != redact(body, secrets):
+                    raise ValueError("子任务结果与已保存正文不一致。")
+                result = delegation_result(args["task"], redact(bound.model, secrets), child,
+                                           "done", "已完成", saved["body"] or "")
+                if saved["body"] is None:
+                    result.content = "工具结果已由插件策略隐藏"
+                result.meta["delegation_result"] = saved
+            save = partial(_save_child_result, store, parent) if "result" not in link else None
+            filtered = await filter_result(caps.extensions, "delegate_task", result, on_result=save)
+            message = {"role": "tool", "tool_call_id": link["call_id"], "content": filtered.to_message()}
+            if child_config.execution_stopped():
+                raise PermissionError("委派权限已撤销。")
+            await _disk(subagent.append_delivery, store, source, args, message, bound.no_progress_limit)
+            return True
 
 
 def _turn_options(has_steering, choose_child_approval, prepared_tools=None):

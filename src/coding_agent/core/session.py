@@ -23,6 +23,7 @@ from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
 from .diagnostics import check_context_trace, tool_evidence
+from .delegation_log import apply_delegation
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
@@ -340,6 +341,7 @@ class SessionStore:
                     "branch_summary_result", "request_info", "request_info_usage", "selected_model", "endpoint_id"):
             header.pop(key, None)
         header["mcp_calls"] = {}
+        header["delegations"] = {}
         for key in ("timeline", "approved_nodes", "request_metrics", "execution_metrics", "branch_summaries"):
             header[key] = []
         if (
@@ -383,7 +385,9 @@ class SessionStore:
             if records is not None:
                 records.append(record)
             keys = record.keys()
-            if keys == {"name"}:
+            if keys == {"delegation"}:
+                apply_delegation(header, pending, len(state.messages), record["delegation"])
+            elif keys == {"name"}:
                 header["name"] = self._validate_name(record["name"])
             elif keys == {"plan_mode"}:
                 if type(record["plan_mode"]) is not bool or pending is not None:
@@ -551,7 +555,7 @@ class SessionStore:
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
         initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False, endpoint_id=None,
-        delegation_scope=None,
+        delegation_scope=None, delegation_call=None,
     ) -> str:
         session_id = uuid4().hex
         if not isinstance(task, str) or not task.strip():
@@ -573,6 +577,8 @@ class SessionStore:
         if delegated_from is not None:
             SessionStore._validate_delegated_from(session_id, delegated_from)
             header["delegated_from"] = delegated_from
+            if delegation_call is not None:
+                header["delegation_call"] = delegation_call
             if delegation_scope is not None:
                 header["delegation_scope"] = delegation_scope
         if endpoint_id is not None and initial_model is None:
@@ -601,6 +607,14 @@ class SessionStore:
     def _validate_delegated_from(session_id: str, parent: str) -> None:
         if not isinstance(parent, str) or re.fullmatch(r"[0-9a-f]{32}", parent) is None or parent == session_id:
             raise ValueError("委派来源会话 ID 无效。")
+
+    def record_delegation(self, session_id, child, **fields):
+        state, end, header, pending = self._write_head(session_id)
+        entry = {"version": 1, "child_session_id": child, **fields}
+        # 在副本上校验，持锁写缓存仅在 _append_record 中推进一次。
+        check = {**header, "delegations": {k: v.copy() for k, v in header["delegations"].items()}}
+        apply_delegation(check, pending, len(state.messages), entry)
+        self._append_record(session_id, end, {"delegation": entry})
 
     def append_step(self, session_id: str, state: AgentState) -> None:
         old, valid_end, header, pending = self._write_head(session_id)
@@ -1068,6 +1082,17 @@ class SessionStore:
 
     def delegated_from(self, session_id: str) -> str | None:
         return self._read(session_id)[2].get("delegated_from")
+
+    def delegation_candidates(self, parent: str):
+        """旧日志只有单向关联。先查首行，避免为列任务回放其他会话的完整历史。"""
+        for sid in self.list_sessions():
+            try:
+                with self._open_log(sid) as stream:
+                    header = json.loads(stream.readline())
+                if isinstance(header, dict) and header.get("delegated_from") == parent:
+                    yield sid
+            except (OSError, ValueError, RuntimeError):
+                continue
 
     @staticmethod
     def _validate_name(name: str) -> str:

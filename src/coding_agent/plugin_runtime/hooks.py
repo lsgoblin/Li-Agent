@@ -49,7 +49,10 @@ async def decide(extensions, kind, **data):
     return True
 
 
-async def filter_result(extensions, name, result):
-    if await decide(extensions, "after_tool_call", tool_name=name, result=result):
-        return result
-    return ToolResult(result.ok, "工具结果已由插件策略隐藏", result.meta)
+async def filter_result(extensions, name, result, *, on_result=None):
+    allowed = await decide(extensions, "after_tool_call", tool_name=name, result=result)
+    if not allowed:
+        result = ToolResult(result.ok, "工具结果已由插件策略隐藏", result.meta)
+    if on_result is not None:
+        await on_result(result, hidden=not allowed)
+    return result

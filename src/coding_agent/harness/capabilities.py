@@ -33,7 +33,7 @@ class AgentCapabilities:
     tool_info: dict = field(default_factory=dict)
     delegated: bool = False
 
-    def execution_tools(self, security: Security, *, dispatch_child=None) -> ToolRegistry:
+    def execution_tools(self, security: Security, *, dispatch_child=None, on_child_result=None) -> ToolRegistry:
         """在会话锁内完成绑定，保留预检的声明、顺序、提示词及已激活的资源。"""
         self.scope.bind_session(security)
         tools = ToolRegistry()
@@ -42,7 +42,7 @@ class AgentCapabilities:
                 if self.delegated or self.scoped or not callable(dispatch_child):
                     raise PermissionError("缺少本轮委派权限或执行入口")
                 execute = create_delegate_tool(dispatch_child).execute
-                tool = replace(tool, execute=self.scope.bind(execute, tool.name))
+                tool = replace(tool, execute=self.scope.bind(execute, tool.name, on_result=on_child_result))
             elif not callable(tool.execute):
                 tool = replace(tool, execute=_unavailable_tool)
             tools.register(tool)

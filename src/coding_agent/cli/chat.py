@@ -58,6 +58,7 @@ from .clipboard_text import copy_text
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, model_length_notice, terminal_text
 from .keys import build_keybindings
 from .run_input import RunInput
+from .subagents import manage as manage_children
 from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
 from .sidebar import ChatSidebar, viewport_mouse
@@ -110,7 +111,7 @@ class CommandCompleter(Completer):
         if text in available or not text.startswith("/") or any(c.isspace() for c in text):
             return
         for name, description in available.items():
-            if self.running() and name not in ("/steer", "/follow", "/pending", "/exit"):
+            if self.running() and name not in ("/steer", "/follow", "/pending", "/subagents", "/exit"):
                 continue
             if name.startswith(text) and name != text:
                 yield Completion(name, start_position=-len(text), display_meta=description)
@@ -256,9 +257,14 @@ def _create_prompt(ui, *, full_screen=False):
 
 def check_open(store: SessionStore, session_id: str) -> AgentState:
     with store.claim(session_id):
-        state = store.load(session_id)
+        snapshot = store.snapshot(session_id)
+        inspect_delegation = any(
+            item["step"] == (snapshot.pending["step"] if snapshot.pending else snapshot.state.step)
+            for item in snapshot.header["delegations"].values())
+        state = snapshot.load(allow_pending=inspect_delegation)
         workspace = store.workspace(session_id)
-        if (not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id)
+        if (not (inspect_delegation and state.stop_reason in ("", "interrupted_tools"))
+                and not state.finished and store.draft_prompt(session_id) is None and not store.navigation_pending(session_id)
                 and state.stop_reason not in {"requires_approval", "model_length"}
                 and not state.stop_reason.startswith("model_error:")):
             raise ValueError(f"会话尚未完成（{state.stop_reason or 'ready'}），请用 resume 恢复适用的会话。")
@@ -509,7 +515,10 @@ async def _chat(
                                          sessions_dir=store.root, temporary=temporary, in_chat=True))
 
     def feedback(text: str, *, error: bool = False) -> None:
-        text = terminal_text(redact(text, (config.api_key, *Config.export_secrets_from_env())))
+        show_notice(redact(text, (config.api_key, *Config.export_secrets_from_env())), error=error)
+
+    def show_notice(text: str, *, error: bool = False) -> None:
+        text = terminal_text(text)
         view = getattr(status, "transcript", None)
         if view is not None:
             view.notice(text)
@@ -532,6 +541,15 @@ async def _chat(
         display(console.print, *args, **kwargs)
 
     inputs.notify = print_chat
+
+    async def subagents(args, *, running=False):
+        try:
+            # 子任务已按字段脱敏。再次全文替换会破坏可复制的会话 ID。
+            show_notice(await manage_children(args, store, session_id, config, extension_runtime, running=running))
+        except (ValueError, RuntimeError, OSError) as exc:
+            feedback(str(exc), error=True)
+
+    inputs.subagents = subagents
 
     async def child_approval(child_id: str, details: dict) -> str | None:
         if not rich_terminal or not isinstance(prompt, PromptSession):
@@ -1019,6 +1037,9 @@ async def _chat(
                     pending_images.append(attachment)
                     feedback(f"已附加图片 {attachment.name}（{attachment.mime}，{attachment.size}B）；"
                              f"共 {len(pending_images)} 张，随下一次普通消息发送。")
+                    continue
+                if command == "/subagents":
+                    await subagents(args)
                     continue
                 if command in ("/steer", "/follow", "/pending"):
                     inputs.accept(stripped)

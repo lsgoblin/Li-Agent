@@ -60,6 +60,11 @@ async def choose_approval(details: str, status: Callable[[int], str], *, child: 
     def exit_chat(event):
         event.app.exit(exception=EOFError())
 
+    if child:
+        @keys.add("c-x")
+        def stop_child(event):
+            event.app.exit(result="stop_child")
+
     pane = Window(FormattedTextControl(lambda: "\n".join(wrapped_details(width())),
                                        get_cursor_position=lambda: Point(x=0, y=min(top, len(wrapped_details(width())) - 1))),
                   get_vertical_scroll=lambda window: top, dont_extend_height=True, wrap_lines=False)
@@ -78,7 +83,7 @@ async def choose_approval(details: str, status: Callable[[int], str], *, child: 
     def hint():
         text = "↑/↓ 选择 · Enter 确认 · Esc 拒绝"
         if child:
-            text += " · Ctrl+C 停止任务"
+            text += " · Ctrl+X 只停子任务 · Ctrl+C 停止任务"
         else:
             text += " · Ctrl+C 暂停退出"
         if pane.render_info is not None and pane.render_info.content_height > pane.render_info.window_height:

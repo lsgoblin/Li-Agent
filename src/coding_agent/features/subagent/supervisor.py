@@ -3,6 +3,8 @@
 import asyncio
 from dataclasses import dataclass
 
+from agent_core.tools import ToolPersistenceError
+
 from ...core.disk import run_disk
 
 
@@ -13,7 +15,7 @@ class DelegationUpdate:
     detail: str = ""
 
 
-async def supervise(run_child, save_stop, notify, timeout: float) -> DelegationUpdate:
+async def supervise(run_child, save_stop, notify, timeout: float, control=None) -> DelegationUpdate:
     child = asyncio.create_task(run_child())
     cleanup = None
 
@@ -39,8 +41,13 @@ async def supervise(run_child, save_stop, notify, timeout: float) -> DelegationU
         if not done:
             detail = await asyncio.shield(stop_child())
             return DelegationUpdate("timed_out", f"超时（{timeout:g} 秒）", detail)
+        if control and control.requested:
+            detail = await asyncio.shield(stop_child())
+            return DelegationUpdate("cancelled", "已单独停止", detail)
         try:
             state = child.result()
+        except ToolPersistenceError:
+            raise
         except Exception as exc:
             detail = await asyncio.shield(stop_child())
             return DelegationUpdate("failed", "失败", f"{type(exc).__name__}。{detail}")

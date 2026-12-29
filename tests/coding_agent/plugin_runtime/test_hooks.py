@@ -8,6 +8,8 @@ import pytest
 
 from coding_agent import app
 from coding_agent.core.session import SessionStore
+from coding_agent.features.subagent import list_children
+from tests.coding_agent.test_delegation import unexpected_approval
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.plugin_runtime import hooks
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
@@ -33,6 +35,43 @@ def register(ctx):
         return _config(tmp_path, url, trust_project_extensions=True, plugin_grants={"project:demo": grants})
 
     return install, log
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+async def test_hidden_delegation_stays_hidden_in_parent_records(host, monkeypatch, interrupt):
+    install, _ = host
+    events = []
+    with LoopbackModel([tool_response("id", "delegate_task", '{"task":"child"}'),
+                        text_response("private-child-body"), text_response("done")]) as server:
+        config = install("""
+    ctx.hooks.register("after_tool_call", lambda data: False)
+""", server.base_url)
+        store = SessionStore(config.session_dir)
+        original = store.record_delegation
+
+        def record(*args, **kwargs):
+            if interrupt and "result" in kwargs:
+                raise asyncio.CancelledError
+            original(*args, **kwargs)
+
+        monkeypatch.setattr(store, "record_delegation", record)
+        turn = app.run_task("parent", config, store=store, choose_child_approval=unexpected_approval,
+                            on_event=events.append)
+        if interrupt:
+            with pytest.raises(asyncio.CancelledError):
+                await turn
+        else:
+            assert (await turn).finished
+        parent, child = sorted(store.list_sessions(), key=lambda sid: bool(store.delegated_from(sid)))
+        assert "private-child-body" in str(store.load(child).messages)
+        assert "private-child-body" not in str(await list_children(store, parent))
+        if interrupt:
+            monkeypatch.setattr(store, "record_delegation", original)
+            assert await app.deliver_child(parent, child, config, store=store)
+        assert "隐藏" in str(store.load(parent).messages)
+        assert "private-child-body" not in str(events)
+        assert "private-child-body" not in str(store.snapshot(parent))
+        assert "private-child-body" not in str(await list_children(store, parent))
 
 
 async def test_order_and_denied_pair(host, tmp_path):

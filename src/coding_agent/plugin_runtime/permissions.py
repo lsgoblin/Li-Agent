@@ -87,7 +87,7 @@ class ToolScope:
         from ..core.extensions import can_borrow_extensions, sources_current
         if not self._available() or bound not in self._bindings:
             return None
-        name, execute = self._bindings[bound]
+        name, execute, on_result = self._bindings[bound]
         request = await self._record(name, "proposed")
         arguments = deepcopy(arguments)
         if not await check_tool(self.config, self.extensions, name, arguments):
@@ -151,16 +151,16 @@ class ToolScope:
                 name == "browser" and arguments.get("action") == "screenshot" and self.config.image_input_supported
             ):
                 return ToolResult(False, "该工具无权返回图片。")
-            return clean(await filter_result(self.extensions, name, clean(result)))
+            return clean(await filter_result(self.extensions, name, clean(result), on_result=on_result))
 
         return checked
 
-    def bind(self, execute, name):
+    def bind(self, execute, name, *, on_result=None):
         async def bound(**kwargs):
             update = kwargs.pop("on_update", None)
             checked = await self.prepare(bound, kwargs)
             if checked is None:
                 return ToolResult(False, "轮次未激活、已结束或安全策略拒绝执行")
             return await checked(on_update=update)
-        self._bindings[bound] = name, execute
+        self._bindings[bound] = name, execute, on_result
         return bound
