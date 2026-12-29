@@ -170,6 +170,11 @@
 | [FIX-151](#fix-151) | 优化项 | 服务商模型目录缺少启动时自动发现和会话内手动刷新 | 2026-12-26 | 已修待验证 |
 | [FIX-152](#fix-152) | 优化项 | OpenAI 兼容服务商无法选择 Responses API | 2026-12-26 | 已修待验证 |
 | [FIX-153](#fix-153) | 优化项 | 模型思考强度动态调整与可用档位识别 | 2026-12-26 | 已修待验证 |
+| [FIX-154](#fix-154) | 缺陷 | 子任务等待审批时撤权无响应，取消后迟到选择仍能执行 | 2026-12-29 | 已修 |
+| [FIX-155](#fix-155) | 缺陷 | 短占位凭据会破坏委派结果字段和查询标识 | 2026-12-29 | 已修 |
+| [FIX-156](#fix-156) | 缺陷 | 模型流吞掉取消后，迟到的子任务工具仍可执行 | 2026-12-29 | 已修 |
+| [FIX-157](#fix-157) | 缺陷 | 插件屏蔽的委派正文仍出现在父级记录与查询 | 2026-12-29 | 已修 |
+| [FIX-158](#fix-158) | 缺陷 | 委派结果未能写入时父会话仍继续请求模型 | 2026-12-29 | 已修 |
 
 ---
 
@@ -1339,3 +1344,35 @@
 - 两个中转站的模型目录均未列出推理档位。实测传入无效值时，两个端点返回的允许列表不同。例如，`gpt-6.1-sol` 的列表包含 `medium`，`DeepSeek-V4.1-Flash` 的列表不含该值。见本地台账 `20261226-14`。
 - 位置为[聊天命令](../../src/coding_agent/cli/chat.py)的 `/model` 分支和[模型配置](../../src/coding_agent/config.py)的 `_model_profiles`、`Config.reasoning_effort`。见[档位离线核验](../history/log-20261226-model-catalog.md)，真实档位映射仍未知。
 - 2026-12-26，`@deepseek/deepseek-flash` 的界面显示已选 high、可用档位未知，本地未声明列表。见[手动刷新离线核验](../history/log-20261226-effort-refresh.md)，该端点实际返回值未复验。
+
+<a id="fix-154"></a>
+
+## FIX-154 子任务等待审批时撤权无响应，取消后迟到选择仍能执行
+
+- 2026-12-29，已修。委派审批等待期间设置父级 STOP 后 3 秒仍未结束。超时或取消时面板捕获取消并返回批准，临时文件被写入。复验见[离线回归](../history/log-20261229-subagent.md)。
+- 位置为 [Security.guard](../../src/coding_agent/core/security.py) 与[委派审批](../../src/coding_agent/features/subagent/service.py)。见 [test_stop_while_waiting_rejects_late_approval](../../tests/coding_agent/test_child_limits.py)。
+
+<a id="fix-155"></a>
+
+## FIX-155 短占位凭据会破坏委派结果字段和查询标识
+
+- 2026-12-29，已修。使用本地模型常见的短占位配置时，[委派结果与查询](../../src/coding_agent/features/subagent/tasks.py)会改写 `tests` 等键名或会话 ID。结果写入失败，详情查询可触发 KeyError。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。
+- 复审时另在 [Chat](../../src/coding_agent/cli/chat.py) 复现列表及详情中的子会话 ID 被替换，无法直接复制。见[界面回归](../../tests/coding_agent/test_chat.py)。
+
+<a id="fix-156"></a>
+
+## FIX-156 模型流吞掉取消后，迟到的子任务工具仍可执行
+
+- 2026-12-29，已修。[请求流](../../src/coding_agent/core/metrics.py)在取消后继续返回写入指令时，临时文件被写入，子快照完成但管理状态显示已取消。见[中止回归](../../tests/coding_agent/features/subagent/test_interrupt.py)。
+
+<a id="fix-157"></a>
+
+## FIX-157 插件屏蔽的委派正文仍出现在父级记录与查询
+
+- 2026-12-29，已修。[应用委派](../../src/coding_agent/app.py)在 after_tool_call 拒绝后仍可从事件元数据、父会话日志和子任务详情读取正文。见[插件回归](../../tests/coding_agent/plugin_runtime/test_hooks.py)。
+
+<a id="fix-158"></a>
+
+## FIX-158 委派结果未能写入时父会话仍继续请求模型
+
+- 2026-12-29，已修。[委派落盘](../../src/coding_agent/app.py)出现 OSError 后，父模型收到错误文本，查询却显示已交付，无法补回原结果。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。

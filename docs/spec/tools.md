@@ -18,6 +18,23 @@
 
 `ToolResult.meta` 中的 `delegation_status` 表示运行中、等待审批、完成、失败、超时或取消，对应 `running`、`waiting_approval`、`done`、`failed`、`timed_out`、`cancelled`。`child_session_id` 在尚未创建子会话时为空，`timed_out` 只在超时时为真。审批决定绑定子会话的当前请求，过期后重新获取并选择。超时与取消等待同一次清理，未决工具禁止自动重放。
 
+### 委派日志和补交
+
+父会话在 `pending` 和工具批次快照之间追加两类 `delegation` 记录，均含 `version=1` 和 `child_session_id`。开始记录含 `call_id`，必须匹配当前未决的 `delegate_task`。子会话头的 `delegation_call` 保存父级步数与调用 ID 组成的数组。相同步数内每个调用只能关联一次。结果记录含 `result`，成功保存后也可从 `ToolResult.meta.delegation_result` 读取。模型仍收到文本工具消息。
+
+| 结果字段 | 含义 |
+| --- | --- |
+| `status`、`stop_reason` | 委派终态与子会话停止原因。超时可对应子会话取消，工具结果不明时标为 `interrupted_tools` |
+| `body`、`elapsed_ms` | 脱敏正文或失败详情、委派耗时。异常退出后补建记录时按已记执行耗时求和 |
+| `changes`、`tests` | 最近一次成功文件工具变更与最近可识别的独立检查及退出码。不能推断完整 diff、Bash 引起的修改或全套测试结论 |
+| `evidence`、`unresolved` | 子会话 ID 和消息节点引用、未决提示或未完成原因。缺失证据用 `null` 表示未知 |
+
+正常交付和补交均经过 `after_tool_call`。插件屏蔽委派结果时，父级消息使用隐藏提示，结果记录与查询中的 `body`、`changes`、`tests` 和 `unresolved` 均为 `null`。仅有关联而尚无父级结果记录时，查询同样隐藏这四项。已经屏蔽的结果不会因补交重新展示正文。脱敏保留协议字段、状态和会话标识。
+
+关联或结果写入失败时中断父级执行，保留未决保护，不能将存储异常作为普通工具回复交给模型。缺少可核实的关联时不能补交。
+
+父级工具快照才确认交付。显式补交只允许原批次仅有一条委派、子会话原轮已完成、没有未决工具且双方绑定匹配的情况。核对当前工作区、模型、端点、预设、工具策略和 STOP，按原执行前记录补齐消息、步数与用量，并更新无进展计数。重复请求不追加，不自动运行模型或工具。旧日志仅凭 `delegated_from` 可以查询，无法补交。导入、分叉不取得原任务的交付权。
+
 ## 默认工具集
 
 coding 默认注册 read、edit、write、bash，当前模型已声明图片能力时增加 read_image 并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。

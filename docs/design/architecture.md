@@ -220,6 +220,8 @@ CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别�
 
 Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创建、执行、审批与保存回调。`features.subagent.run_delegation` 负责等待子任务、接续审批、处理超时和取消，`tools/subagent` 将状态转换成工具结果。父子会话共用工作区，分别持锁并使用同一套单轮执行流程。子会话只接收任务说明，不能继续委派。详见[工具契约](../spec/tools.md#delegate_task)。
 
+通用循环用 `current_tool_call_id` 在执行期间绑定原调用。应用层将该标识和会话关系写入日志，`core/delegation_log.py` 在回放时核对未决请求。`features/subagent/tasks.py` 负责结果、查询、活动任务定位和补交条件。`cli/subagents.py` 为两种 Chat 界面提供同一套命令。单项停止只作用于当前存储实例中匹配的父子会话，不能通过读取日志重新取得活动句柄。
+
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
 ## Skills 的实现边界
