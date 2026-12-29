@@ -105,7 +105,7 @@ RPC 与 `run/resume --json` 共享事件载荷、`version: 1`、脱敏和 `data`
 
 `skipped=True` 的工具开始/结束通知表示该调用因前面已停止而未执行。参数不合法或未知工具也会产生失败的 `tool_end`。`elapsed` 是从开始通知到工具返回或中断的耗时，可包含开始回调及调度时间。
 
-Chat 的 `delegate_task` 在主会话发出工具事件。结果元数据使用 `child_session_id` 和 `delegation_status`，状态为 `running`、`waiting_approval`、`done`、`failed`、`timed_out` 或 `cancelled`。状态为 `timed_out` 时同时设置 `timed_out=true`。停止主任务时，清理完成后以 `tool_update` 报告 `cancelled`，随后按通用中断约定发出 `tool_end`，并保留未确认批次的保护。单独停止子任务时，父级收到带 `cancelled` 结果的 `tool_end` 并继续原循环。关联字段、结构化结果及交付判定见[委派日志](tools.md#委派日志和补交)。
+Chat 的 `delegate_task` 在主会话发出工具事件。结果元数据使用 `child_session_id` 和 `delegation_status`，状态为 `running`、`waiting_approval`、`done`、`failed`、`timed_out` 或 `cancelled`。状态为 `timed_out` 时同时设置 `timed_out=true`。停止主任务时，清理完成后以 `tool_update` 报告 `cancelled`，随后按通用中断约定发出 `tool_end`，并保留未确认批次的保护。单独停止子任务时，父级收到带 `cancelled` 结果的 `tool_end` 并继续原循环。子会话确定后，委派进度及结果的元数据用 `delegation_turn` 区分同一子会话的不同轮次，从 1 开始。手动追问通过委派工具的进度回调及返回值展示结果，不生成父模型流。关联字段、结构化结果及交付判定见[委派日志](tools.md#委派日志和补交)。
 
 应用在主请求的 `turn_start.data.request` 附加步数、模型、输入估算、预算和分类等请求诊断，在 `message_end` 与 `turn_end` 附加 `request_usage`。后者为接口用量字段或 `null`。全屏侧栏按请求更新两份数据，摘要请求的用量独立。核心循环直接调用时不附加这些应用字段。
 

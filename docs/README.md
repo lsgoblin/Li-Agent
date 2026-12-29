@@ -161,6 +161,7 @@
 | [1M 输入预算与端点实测](history/log-20261214-context-boundary.md) | CTX-05.2 本地边界、首尾取回及超时记录 |
 | [会话诊断与检查证据](history/log-20261214-session-diagnostics.md) | SES-05.1 请求回放、自动摘要阶段和审批结果验收 |
 | [Chat 子 Agent 委派](history/log-20261213-chat-delegation.md) | LOCAL-02.1 独立会话、真实模型结果回传、审批及停止验收 |
+| [子会话复用与持续对话](history/log-20261230-subagent-reuse.md) | LOCAL-02.6 的逐轮交付、定向消息与真实模型验收 |
 | [子会话隔离与任务管理](history/log-20261229-subagent.md) | LOCAL-02.2、LOCAL-01.26 与 LOCAL-02.3 的隔离回归、真实模型和终端验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
