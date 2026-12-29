@@ -1,13 +1,13 @@
 # 项目架构
 
-目标是用 Python 复刻 Pi Coding Agent 的终端产品。本文描述当前代码结构（含 Skills、审批、分支与会话导出）。规划功能与验收目标见 [功能清单](../product/features.md)，交付顺序见 [路线图](../product/roadmap.md)。
+Li-Agent 是用 Python 实现的终端编程 Agent，采用模块化单体架构，通过插件组合可选能力。模型适配、通用运行时和编程应用一起发布。功能与验收目标见[功能清单](../product/features.md)，交付顺序见[路线图](../product/roadmap.md)。
 
 阶段过程见 [文档导航](../README.md#3-阶段历史)。
 
 ## 目录
 
 ```text
-coding-agent/
+Li-Agent/
 ├── pyproject.toml
 ├── README.md
 ├── .env.example
@@ -28,14 +28,21 @@ coding-agent/
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── config.py
-│       ├── app.py
+│       ├── app.py             # 应用组装与会话入口
+│       ├── sdk.py
+│       ├── features/
+│       │   └── subagent/      # 单层委派、审批接续与取消收尾
+│       ├── prompts/           # 提示词组装与预览
 │       ├── tools/              # filesystem、search、shell、memory、todo、web、subagent、mcp
 │       ├── builtin/            # 按插件组合并注册
 │       ├── plugin_runtime/     # 发现、授权与生命周期
 │       ├── harness/
 │       │   ├── __init__.py
 │       │   ├── builder.py
-│       │   ├── runtime.py
+│       │   ├── runtime.py     # 每轮能力与资源所有权
+│       │   ├── runner.py      # 请求、事件与检查点
+│       │   ├── preset.py
+│       │   ├── delegation.py  # 父会话约束的保存与恢复
 │       │   ├── tool_registry.py
 │       │   ├── capabilities.py
 │       │   └── workspace.py
@@ -60,7 +67,9 @@ coding-agent/
 │           ├── ignore.py
 │           ├── memory_session.py
 │           ├── metrics.py
-│           ├── prompt.py
+│           ├── extensions.py   # 工作区扩展的加载、复用与替换
+│           ├── project_rules.py
+│           ├── prompt.py       # 旧提示词接口
 │           ├── safety.py
 │           ├── session.py
 │           ├── skill_message.py
@@ -75,6 +84,7 @@ coding-agent/
 ├── tests/
 │   ├── ai/
 │   ├── agent_core/
+│   ├── architecture/
 │   ├── coding_agent/
 │   └── evals/
 ├── evals/
@@ -105,30 +115,32 @@ coding_agent -> agent_core -> agent_ai
 
 `coding_agent/core` 表示编程应用的核心能力；`agent_core` 表示通用 Agent 运行时。两个目录的使用范围不同。
 
-三个源码包通过 setuptools 的 `src` 包发现机制一并安装，共用版本和依赖。`uv sync --extra dev` 安装项目与测试依赖；启动入口为 `python -m coding_agent` 或 `coding-agent`。旧的 `python -m agent` 入口已移除。
+三个源码包通过 setuptools 的 `src` 包发现机制一并安装，共用版本和依赖。`uv sync --extra dev` 安装项目与测试依赖，启动入口为 `python -m coding_agent` 或 `li-agent`。
 
 ## 入口与数据流
 
 当前已接通的调用链为：
 
 ```text
-__main__ / coding-agent
+__main__ / li-agent
     -> cli.main：解析 run / resume / chat / sessions / show
     -> config：读取应用配置
     -> app.run_task / submit_turn / resume_task：绑定会话、模型与上下文策略
-    -> harness.builder.AgentBuilder 构建 AgentRuntime，每轮提供 AgentCapabilities
+    -> harness.builder.AgentBuilder 构建 AgentRuntime，turn 提供预检和执行共享的 AgentCapabilities
+    -> AgentCapabilities.execution_tools 在会话锁内绑定执行权限
+    -> harness.runner.run_turn 连接消息准备、模型流、插件事件、计量和会话检查点
     -> agent_core.loop.run：恢复状态、准备发送视图、工具前写日志、稳定边界保存
 ```
 
 CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑定工作区和技能目录。恢复、追问、压缩与分支摘要检查以会话保存的工作区为准。`Config.from_env` 保留用户运行设置和环境覆盖信息，跨工作区时重新应用目标项目获准的运行设置。直接构造的 `Config` 使用宿主提供的值。跨项目撤掉一次性许可，保留显式禁止。配置记录解析时的工作区和项目根。若项目根在构建后改变，旧运行时在加载扩展前拒绝开始下一轮，须按新项目重新构建。
 
-`AgentRuntime.turn` 为每轮创建工具注册表，复制工具声明，按写入限制、搜索配置和委派资格筛选。输入预检和执行共享工具、技能、规则与提示词。同一聊天借出的扩展由原宿主管理，委派轮次不借入扩展，独立激活的扩展在退出轮次时清理。压缩和分支摘要检查复用同一组装逻辑，独立检查只注册扩展，不激活执行钩子。
+`AgentRuntime.turn` 复制并筛选工具声明，输入预检和执行共享技能目录、规则、工具顺序与提示词。`AgentCapabilities.execution_tools` 从这份声明生成执行表，绑定同一轮的会话权限和已声明的委派回调。独立预览、已结束或已绑定的轮次不能再绑定会话。退出时先关闭 `ToolScope`，随后释放本轮资源。借入的聊天扩展由原宿主清理，子会话不加载用户或项目扩展。
 
-**工具与插件**　`tools/` 依赖 `agent_core.tools` 和共享模块，定义模型参数、执行逻辑与结果转换。工具可以直接构造。插件在 `builtin/` 注入工作区、存储或网络服务，补充使用说明并调用 `ctx.tools.register`。`harness/tool_registry.py` 按清单核对归属、过滤配置并绑定权限。应用在会话就绪后为委派工具注入子会话执行回调，继续持有审批与持久化职责。
+**工具与插件**　`tools/` 提供可独立构造的工具，负责参数、执行和结果转换。`builtin/registry.py` 保存静态清单与工具归属，`builtin/policy.py` 核验启用条件，`builtin/contributions.py` 为工具、提示段和资源提供者注入依赖。`harness/tool_registry.py` 核对注册贡献的归属和配置，`harness/runtime.py` 按当前权限、委派身份等条件筛选并绑定工具。
 
-**插件授权与发布**　`builtin/registry.py` 维护内置清单。用户及项目的 `.coding-agent/plugins/` 由 `plugin_runtime/discovery.py` 读取静态 JSON 描述，支持同名单文件和带 `plugin.json`、`plugin.py` 的目录。宿主确定来源，拒绝重复 ID、伪造来源、非法版本和越界链接。新入口执行前同时要求项目可执行授权及本项目 `Config.plugin_grants` 对来源和 ID 的明确授权。旧项目 `register(registry)` 和已启用的本地 wheel 仍由原入口与索引校验，资源授权不能替代执行授权。所有进程内 Python 代码都必须受信，接口检查无法限制任意 Python 副作用。
+**插件授权与发布**　用户及项目的 `.coding-agent/plugins/` 由 `plugin_runtime/discovery.py` 读取静态 JSON 描述，支持同名单文件和带 `plugin.json`、`plugin.py` 的目录。宿主确定来源，拒绝重复 ID、伪造来源、非法版本和越界链接。新入口执行前同时要求项目可执行授权及本项目 `Config.plugin_grants` 对来源和 ID 的明确授权。旧项目 `register(registry)` 和已启用的本地 wheel 仍由原入口与索引校验，资源授权不能替代执行授权。所有进程内 Python 代码都必须受信，接口检查无法限制任意 Python 副作用。
 
-`core/extensions.py` 在候选实例中收集注册，激活成功后按项目根、来源、包启用记录和权限复核整批贡献。若其他入口或清理回调撤权，先移除失效实例，再发布剩余工具。聊天空闲时按指纹复用，失败只回退到同根仍获授权的旧实例。实例和清理回调分别逆序释放，借入者不清理宿主。普通事件失败隔离，安全检查 `before_tool` 只接受明确的 True，异常拒绝，取消传播。最终命令仍受原审批与命令策略约束。
+`plugin_runtime/trust.py` 校验授权和配置快照，`loader.py` 执行入口注册，`instance.py` 管理单个实例的贡献、激活、事件与清理。`core/extensions.py` 组合工作区中的多个来源，激活后按项目根、来源、包启用记录和权限复核整批贡献，移除失效实例再发布。聊天按指纹复用，失败只回退到同根仍获授权的实例。实例和清理回调分别逆序释放。普通事件失败隔离，安全检查 `before_tool` 只接受明确的 True，异常拒绝，取消传播。最终命令仍受原审批与命令策略约束。
 
 **本地 MCP**　`builtin/mcp/` 读取宿主授权，使用可选的官方 Python SDK 管理每轮独立的 stdio 进程。`tools/mcp/` 校验动态声明与参数，生成审批提议并转换结果。Harness 在扩展加载后发现外部工具，由宿主独占 `mcp__` 前缀，由 ToolScope、Hook 和 ToolRegistry 处理模型提议。应用层持会话锁重验授权与动态声明，记录单次批准后通过独立连接调用。退出轮次时先收回执行权限，再释放客户端。见[工具契约](../spec/mcp.md)。
 
@@ -206,7 +218,7 @@ core/approval.py 从暂停快照提取唯一的 Bash 审批请求，校验 ASK �
 
 CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别维护方向调整与后续消息队列。队列项在新用户消息保存后移除，取消发生在写入收尾时会核对实际快照。Ctrl+C 保留未消费队列与编辑草稿，后续消息仅在正常完成后提交。消息级历史的轮次编号以完成状态转换为准，方向调整属于原轮次。
 
-Chat 的 `delegate_task` 由应用层注册。工具在相同工作区内以实际选定模型启动独立会话，日志头保存 `delegated_from`，会话树显示主从关联。子会话复用 `_execute`、工具规则和会话锁，接收单独的任务说明。应用等待子会话完成，再把正文或终止原因作为主会话的工具结果。子会话审批用子会话生成的 token 绑定，原聊天暂时交给现有审批面板。停止与超时都会等待同一次子任务清理，正在执行的工具仍由未决日志保护。
+Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创建、执行、审批与保存回调。`features.subagent.run_delegation` 负责等待子任务、接续审批、处理超时和取消，`tools/subagent` 将状态转换成工具结果。父子会话共用工作区，分别持锁并使用同一套单轮执行流程。子会话只接收任务说明，不能继续委派。详见[工具契约](../spec/tools.md#delegate_task)。
 
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
@@ -238,14 +250,14 @@ Chat 的 `delegate_task` 由应用层注册。工具在相同工作区内以实�
 以下是会话与上下文相关模块的当前边界。
 
 - `session.py` 实现 v2 快照与执行前日志，校验状态类型、原始任务、工具配对、摘要边界和状态不倒退。完整 pending 记录未被对应请求和结果快照结束时拒绝自动恢复。旧 v1 快照只保留读取兼容，不能作为新式工具执行日志使用。Windows 使用 msvcrt、POSIX 使用 flock 的非阻塞进程锁；Windows 已实测，POSIX 分支未在本环境实测。
-- `core/prompt.py` 发现工作区规则，`prompts/builder.py` 通过 PromptRegistry 合并插件与宿主片段，`cli/plugin_view.py` 负责独立检查。`AgentCapabilities` 在一轮首次预检或准备模型请求时读取并缓存，流式终端通过 `turn_start` 显示路径。规则发现与预算口径见 [上下文契约](../spec/context.md)。
+- `core/project_rules.py` 发现工作区规则，`core/prompt.py` 保留旧导出，`prompts/builder.py` 通过 PromptRegistry 合并插件与宿主片段，`cli/plugin_view.py` 负责独立检查。`AgentCapabilities` 在一轮首次预检或准备模型请求时读取并缓存，流式终端通过 `turn_start` 显示路径。规则发现与预算口径见 [上下文契约](../spec/context.md)。
 - `context.py` 实现预算估算、完整消息组截断和增量摘要缓存。系统提示是主请求的固定内容，规则文本与历史共用预算，摘要覆盖范围仍按会话历史索引计算。
 - `safety.py` 在具体工具执行前接入路径和命令检查；人工审批见 [审批契约](../spec/approval.md)。
 - `cli/welcome.py` 在新会话开始前收集工作区与模型。CLI 先根据选定目录解析设置，再初始化聊天编辑器、Skills 和扩展。`cli/chat.py` 把同一套字标一次性打印到终端历史，实时聊天布局只绘制消息和输入区。启动时明确选择的非默认模型通过已有选模记录和新会话一起写入。
 - 普通 chat 在已完成轮次的实时输入区退出后一次性打印未提交的 `Transcript` 内容，终端负责保存滚动历史。输入区保留本轮工具卡片，F7 使用同一记录区浏览包括已提交轮次在内的会话历史。普通与全屏 chat 都按当前渲染帧的卡片标题定位鼠标点击，展开状态随各次工具调用保留在展示层。
 - 全屏 chat 复用 `PromptSession` 编辑器和 `Transcript`，由 `cli/sidebar.py` 管理分栏、焦点及独立视口。实时状态来自运行事件，打开持久会话时回放已保存消息和最近主请求诊断。日志回放在遇到新的主请求时清空前次用量，防止把缓存命中率配给失败的重试或另一次请求。
 - `edit.py` 计算单次编辑的差异，并通过 `tool_end` 交给聊天的 Transcript。`cli/edit_diff.py` 保留每次调用的展开状态与浏览位置，由输入区和 Transcript 切换键盘焦点。折叠和滚动只更新视图。
-- `config.py` 解析预算和来源，`app.py` 用同一配置预检输入、构建发送视图和传递可选的模型请求输出上限。各入口默认使用本地输出预留计算输入预算，由服务端决定单次输出上限。预算口径见[上下文契约](../spec/context.md)。新任务调用 `run_task`，后续追问调用 `submit_turn`，每轮复用 `StreamRenderer`。打开会话时检查锁、快照、完成状态及工作区，截断会话打开后由用户输入 `/resume` 接续。运行时将 SIGINT 转给当前轮次，等待模型、工具和文件操作清理后再显示输入。工具中止可能留下 pending，阻止自动续跑。
+- `config.py` 解析预算和来源，`app.py` 预检输入并配置模型请求，`harness/runner.py` 使用同一配置构建发送视图、计量并保存检查点。各入口默认使用本地输出预留计算输入预算，由服务端决定单次输出上限。预算口径见[上下文契约](../spec/context.md)。新任务调用 `run_task`，后续追问调用 `submit_turn`，每轮复用 `StreamRenderer`。打开会话时检查锁、快照、完成状态及工作区，截断会话打开后由用户输入 `/resume` 接续。运行时将 SIGINT 转给当前轮次，等待模型、工具和文件操作清理后再显示输入。工具中止可能留下 pending，阻止自动续跑。
 
 ## 新功能放在哪里
 
@@ -253,20 +265,30 @@ Chat 的 `delegate_task` 由应用层注册。工具在相同工作区内以实�
 | --- | --- |
 | 模型协议与流式解析 | `src/agent_ai/` |
 | 通用调度、终止、状态逻辑 | `src/agent_core/` |
+| 应用入口、会话绑定与依赖注入 | `src/coding_agent/app.py` |
+| 预设、单轮能力、模型请求与检查点编排 | `src/coding_agent/harness/` |
+| 通用插件协议、发现、授权与生命周期 | `src/coding_agent/plugin_runtime/` |
+| 内置清单、启用条件与注册 | `src/coding_agent/builtin/` |
+| 有独立流程和状态的业务功能 | `src/coding_agent/features/<功能名>/` |
+| 提示词片段组装、预览与计量输入 | `src/coding_agent/prompts/` |
 | grep、find 等编程工具 | `src/coding_agent/tools/` |
 | 编程上下文、安全、会话管理 | `src/coding_agent/core/` |
 | 终端参数和展示 | `src/coding_agent/cli/` |
 | 行为测试 | `tests/` 对应分层 |
 | 评测任务和独立样例仓库 | `evals/tasks/`、`evals/fixtures/` |
 
-按职责扩展现有模块，出现实际复杂度后再增加目录。终端继续使用现有库，暂不自建 TUI 框架或多包发布流程。
+### 接入约定
 
-当前接口：应用通过 `agent_ai.openai_compatible` 绑定模型请求，通用模块不提供默认地址/模型，也不读取配置。Config 必须显式提供 api_key、base_url、model；from_env 只读取 AGENT_API_KEY、AGENT_BASE_URL、AGENT_MODEL，三项均必填。旧模块和旧配置别名已删除，导出收集 AGENT_API_KEY 的环境/.env 来源脱敏。该整理不引入提供商注册表，不代表非兼容协议已接入。
+1. 先确定入口、需要的权限和关闭后的行为。单一工具、命令或提示段直接扩展对应目录。遇到需要独立协调多步操作的功能，再在 `features/` 建模块，例如委派要跨越执行、审批和取消三个阶段。
+2. 功能模块从包入口公开操作和结果类型，独立维护自身状态和测试。宿主通过参数传入具体操作。功能模块不导入应用入口、CLI、工具、插件注册、运行编排或其他功能模块。共享的会话、审批与存储规则由 `core/` 维护。
+3. 内置插件登记 ID、能力和归属，通过 `register(ctx)` 发布贡献。通用开关和预设限制由 `plugin_runtime.discovery.configured` 判断，专属启用条件放在 `builtin/policy.py`。按需在 `builtin/contributions.py` 或命令分发处接入依赖。配置和存储按来源、插件 ID 与作用域隔离。
+4. 在宿主组装处注入会话相关回调。预检和执行沿用同一轮能力，禁用后不得通过回调补回工具。执行时重新检查授权，涉及外部副作用的操作保留审批、执行前日志和未决保护。通用循环不识别功能名。
+5. 分别验证功能逻辑、注册与禁用、权限收紧和清理。涉及持久化时覆盖恢复及配置变化。用[架构测试](../../tests/architecture/test_dependencies.py)检查静态导入方向和跨模块循环，动态加载、撤权和真实资源释放由运行测试验证。
 
 ### 工具执行边界
 
 隔离插件由 plugin_runtime/isolated.py 在静态发现阶段核对用户按项目固定的来源、入口摘要和工具声明。工具分发前后复核文件和授权。仅在 Linux 子进程内由 isolated_worker.py 载入工具代码，工具只收 JSON 参数，宿主只接收布尔结果与正文。进程内扩展属于独立的完全信任模式，两种加载模式互斥。见[隔离配置](../product/manual.md#linux-工具插件隔离)。
 
-harness/delegation.py 保存父任务工具、权限、审计和预算的限制，重开时只允许收紧。core/security.py 将模型、工具和审批执行的预留关联至父会话。写入受文件锁和原子替换保护，临时会话仅用内存。取消监控负责通知运行时，实际进程、流和未决状态的收尾仍归各执行层负责。
+`harness/delegation.py` 保存父任务的工具、权限、审计和预算限制，重开时只允许收紧。`core/security.py` 将模型、工具和审批执行的预留关联至父会话。写入受文件锁和原子替换保护，临时会话仅用内存。`features/subagent/supervisor.py` 让超时和取消等待同一次清理，实际进程、流和未决状态的收尾仍归各执行层负责。
 
 ToolScope 在工具开始前准备单次回调，执行时复查权限和工作区身份。core/file_access.py 管理普通文件访问与替换。local_bash.py 负责受限进程的操作系统隔离及退出清理，具体限制见[工具契约](../spec/tools.md#project-only)。

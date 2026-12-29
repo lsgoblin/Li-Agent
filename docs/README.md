@@ -81,6 +81,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [应用模块边界与单轮执行](history/log-20261229-architecture.md) | 插件生命周期、会话权限绑定、单层委派与架构回归验证 |
 | [手动刷新推理档位](history/log-20261226-effort-refresh.md) | FIX-153 参数校验、缓存和请求边界 |
 | [模型目录、协议与交付核对](history/log-20261226-model-catalog.md) | FIX-150～153 写入后自验、模型刷新、Responses 与推理档位 |
 | [长任务与工具回归](history/log-20261226-runtime-checks.md) | FIX-145～150 内存对照、超时清理、变参失败与交付核对 |

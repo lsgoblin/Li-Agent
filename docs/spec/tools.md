@@ -10,6 +10,14 @@
 
 工具定义放在 [coding_agent.tools](../../src/coding_agent/tools/)。直接调用时由调用方传入受信参数和服务，例如 `create_bash_tool(workspace_root, options=...)`。工具工厂不负责插件授权。向模型发布时，宿主通过 `coding_agent.harness.tool_registry.build_default_registry` 组装内置工具，核对归属和启用条件，限制模型可传字段。每轮再由 ToolScope 复核执行权限。独立分发插件时必须包含它引用的工具、共享模块与对应可选依赖。
 
+`AgentRuntime.turn` 为预检和执行提供同一组工具声明。`AgentCapabilities.execution_tools` 在会话锁内绑定一次执行权限，保留工具名、顺序和参数。独立预览和已结束的轮次不能领取执行权限。只有声明、缺少执行入口的旧扩展工具仍可展示，调用时单独失败。
+
+## delegate_task
+
+`delegate_task(task)` 接收非空的任务说明。Chat 通过宿主提供的审批回调启用委派，最终可见性还受 `builtin.subagent`、预设和当前权限约束。子会话沿用工作区和模型，独立记账，不继承父会话消息或项目扩展，不能继续委派。会话头用 `delegated_from` 关联父会话，用 `delegation_scope` 保存父任务限制。
+
+`ToolResult.meta` 中的 `delegation_status` 表示运行中、等待审批、完成、失败、超时或取消，对应 `running`、`waiting_approval`、`done`、`failed`、`timed_out`、`cancelled`。`child_session_id` 在尚未创建子会话时为空，`timed_out` 只在超时时为真。审批决定绑定子会话的当前请求，过期后重新获取并选择。超时与取消等待同一次清理，未决工具禁止自动重放。
+
 ## 默认工具集
 
 coding 默认注册 read、edit、write、bash，当前模型已声明图片能力时增加 read_image 并绑定工作区；`AGENT_DISCOVERY_TOOLS=true` 时额外注册 grep、find、ls。grep 和 find 直接启动 PATH 上的 ripgrep（`rg`），ls 在磁盘线程中读取一层目录；三者共用工作区路径检查与输出上限。

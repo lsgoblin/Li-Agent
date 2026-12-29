@@ -120,6 +120,8 @@
 
 **独立工具层**　HAR-06、BPL-02～04、EXT-03、LOCAL-02 的工具实现与插件注册已分离。宿主保留权限绑定与会话控制，见[实现与离线验证](../history/log-20261224-tool-layer.md)。
 
+**应用模块边界**　EXT-03、HAR-01、HAR-06 与 LOCAL-02.1 共用单轮执行与权限绑定流程。静态发现、单实例生命周期和工作区重载分开，现有委派流程通过功能模块接入。见[接入约定](../design/architecture.md#接入约定)和[架构调整记录](../history/log-20261229-architecture.md)。
+
 **插件化迁移**　[首日实现与验证](../history/log-20261218-plugin-runtime.md)覆盖默认组合、受信插件、工具过滤、技能和模板提供者、提示预览及预算检查。[第二阶段](../history/log-20261218-plugin-runtime.md#stage-two)已验证 Hook、配置与状态、预设与恢复、交互、管理命令、规划与待办、Review、记忆和委派。跨插件服务待实际消费方出现后排期。EXT-01～05、CTX-02～04、LOCAL-01、LOCAL-02 按[六阶段方案](../design/plugin-harness.md#phases)推进。下文的产品阶段与该方案的迁移阶段分别编号。
 
 ### 4.8 非交互与程序集成
