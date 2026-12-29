@@ -23,7 +23,7 @@ from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
 from .diagnostics import check_context_trace, tool_evidence
-from .delegation_log import apply_delegation
+from .delegation_log import apply_delegation, check_turn_binding, direct_request
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
@@ -342,6 +342,9 @@ class SessionStore:
             header.pop(key, None)
         header["mcp_calls"] = {}
         header["delegations"] = {}
+        header["delegation_history"] = {}
+        header["delegation_turn"] = 1
+        header["delegation_start"] = 0
         for key in ("timeline", "approved_nodes", "request_metrics", "execution_metrics", "branch_summaries"):
             header[key] = []
         if (
@@ -387,6 +390,8 @@ class SessionStore:
             keys = record.keys()
             if keys == {"delegation"}:
                 apply_delegation(header, pending, len(state.messages), record["delegation"])
+            elif keys == {"direct_delegation"}:
+                state, pending = direct_request(state, header, pending, record["direct_delegation"])
             elif keys == {"name"}:
                 header["name"] = self._validate_name(record["name"])
             elif keys == {"plan_mode"}:
@@ -469,7 +474,7 @@ class SessionStore:
                 if pending is not None or state.finished:
                     raise ValueError("工具执行前记录顺序无效。")
                 pending = self._pending(record["pending"], state)
-            elif keys in ({"state"}, {"state", "base"}):
+            elif keys in ({"state"}, {"state", "base"}, {"state", "base", "delegation_call"}):
                 if "draft_prompt" in header:
                     raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
                 data = record["state"]
@@ -481,7 +486,15 @@ class SessionStore:
                 if records is not None and "base" not in record:
                     # 审批会追加消息，不能改写旧版完整快照中的原始列表。
                     next_state.messages = next_state.messages.copy()
-                self._check_transition(state, next_state, header, pending)
+                added = self._check_transition(state, next_state, header, pending)
+                if "delegation_call" in record:
+                    check_turn_binding(header, state, added, record["delegation_call"])
+                    header["delegation_call"] = record["delegation_call"]
+                    header["delegation_turn"] += 1
+                    header["delegation_start"] = len(state.messages)
+                elif state.finished and added and "delegation_call" in header:
+                    # 手动 /open 后的独立追问不属于原父级调用。
+                    header["delegation_call"] = None
                 if next_state.turn_start_step != state.turn_start_step:
                     header["mcp_calls"] = {}
                 state, pending = next_state, None
@@ -608,15 +621,29 @@ class SessionStore:
         if not isinstance(parent, str) or re.fullmatch(r"[0-9a-f]{32}", parent) is None or parent == session_id:
             raise ValueError("委派来源会话 ID 无效。")
 
+    def begin_direct(self, session_id, child, task, call_id, turn):
+        state, end, header, pending = self._write_head(session_id)
+        entry = {"child_session_id": child, "task": task, "call_id": call_id, "turn": turn}
+        check = {**header, "delegations": header["delegations"].copy(),
+                 "delegation_history": header["delegation_history"].copy()}
+        _, batch = direct_request(state, check, pending, entry)
+        self._append_record(session_id, end, {"direct_delegation": entry})
+        return batch["step"]
+
     def record_delegation(self, session_id, child, **fields):
         state, end, header, pending = self._write_head(session_id)
-        entry = {"version": 1, "child_session_id": child, **fields}
+        if "result" in fields or "hidden" in fields:
+            previous = header["delegations"].get(child)
+            if previous and previous["turn"] > 1:
+                fields["turn"] = previous["turn"]
+        entry = {"version": 2 if "turn" in fields else 1, "child_session_id": child, **fields}
         # 在副本上校验，持锁写缓存仅在 _append_record 中推进一次。
-        check = {**header, "delegations": {k: v.copy() for k, v in header["delegations"].items()}}
+        check = {**header, "delegations": {k: v.copy() for k, v in header["delegations"].items()},
+                 "delegation_history": header["delegation_history"].copy()}
         apply_delegation(check, pending, len(state.messages), entry)
         self._append_record(session_id, end, {"delegation": entry})
 
-    def append_step(self, session_id: str, state: AgentState) -> None:
+    def append_step(self, session_id: str, state: AgentState, *, delegation_call=None) -> None:
         old, valid_end, header, pending = self._write_head(session_id)
         if "draft_prompt" in header:
             raise ValueError("分支原文尚待编辑提交，禁止自动执行。")
@@ -632,7 +659,11 @@ class SessionStore:
                    if field.name not in {"messages", "recent_actions", "session_id"}
                    and getattr(checked, field.name) != getattr(old, field.name)}
         changes.update(messages=added, recent_actions=checked.recent_actions[action_base:])
-        self._append_record(session_id, valid_end, {"base": [len(old.messages), action_base], "state": changes})
+        record = {"base": [len(old.messages), action_base], "state": changes}
+        if delegation_call is not None:
+            check_turn_binding(header, old, added, delegation_call)
+            record["delegation_call"] = delegation_call
+        self._append_record(session_id, valid_end, record)
 
     def _read_records(self, session_id: str):
         records = []
@@ -658,6 +689,8 @@ class SessionStore:
             if "state" in record:
                 size = len(record["state"]["messages"])
                 length = length + size if "base" in record else size
+            elif "direct_delegation" in record:
+                length += 1
             elif "approval_result" in record:
                 length += 3  # 批准生成的审计用户消息不会成为可编辑点。
             elif record.get("approval_choice", {}).get("choice") == "reject":
@@ -671,6 +704,10 @@ class SessionStore:
         finished, step = False, 0
         for index, record, _, length in SessionStore._record_spans(records):
             state = record.get("state")
+            if "direct_delegation" in record:
+                number += 1
+                finished = False
+                continue
             if state is None:
                 if finished and number in turns and ("branch_summary" in record or "branch_switch_summary" in record):
                     turns[number]["record_index"] = index
@@ -733,7 +770,7 @@ class SessionStore:
                 safe = reason in ("", "steered", "done") and messages[length - 1]["role"] != "user"
                 if safe:
                     boundaries[length] = index
-            elif "pending" in record:
+            elif "pending" in record or "direct_delegation" in record:
                 safe = False
             elif "approval_choice" in record:
                 if record["approval_choice"]["choice"] == "reject":

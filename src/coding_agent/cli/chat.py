@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import signal
 import sys
+from collections import deque
 from dataclasses import replace
 from collections.abc import Callable, Coroutine
 from contextlib import ExitStack
@@ -29,7 +30,8 @@ from . import plugin_view
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.config import Config, PERMISSIONS, project_root
-from coding_agent.app import refresh_efforts
+from coding_agent.app import refresh_efforts, send_child
+from coding_agent.features.subagent import list_children
 from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
@@ -57,7 +59,7 @@ from .clipboard_image import load_clipboard_image
 from .clipboard_text import copy_text
 from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, model_length_notice, terminal_text
 from .keys import build_keybindings
-from .run_input import RunInput
+from .run_input import RunInput, subagent_args
 from .subagents import manage as manage_children
 from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
@@ -541,9 +543,42 @@ async def _chat(
         display(console.print, *args, **kwargs)
 
     inputs.notify = print_chat
+    child_queue = deque()
+
+    async def send_to_child(child, text):
+        def update(result):
+            feedback(result.content)
+
+        result = await run_interruptibly(inputs.run(send_child(
+            session_id, child, text, config, store=store, choose_child_approval=child_approval,
+            extension_runtime=extension_runtime, on_update=update,
+        ), prompt))
+        if result is None:
+            feedback("定向委派已中止，请核对 /subagents 和未决工具。")
+        else:
+            feedback(result.to_message(), error=not result.ok)
 
     async def subagents(args, *, running=False):
         try:
+            if args[:1] in (["send"], ["steer"], ["follow"]):
+                if not session_id or len(args) != 3 or not args[2].strip():
+                    raise ValueError("请在父会话输入 /subagents send、steer 或 follow，后接子会话 ID 和消息。")
+                action, child, text = args
+                if action == "send":
+                    if running:
+                        raise ValueError("请等待父任务结束，或用 /subagents follow ID 消息 排队。")
+                    await send_to_child(child, text)
+                    return
+                if not running:
+                    raise ValueError("仅运行中可调整或排队，空闲时请用 /subagents send ID 消息。")
+                if action == "follow":
+                    row, = await list_children(store, session_id, child)
+                    if row["status"] not in ("running", "waiting_approval"):
+                        raise ValueError("该子任务未在当前聊天中运行。")
+                    ahead = sum(item[1] == child for item in child_queue)
+                    child_queue.append((session_id, child, row["turn"] + ahead, text))
+                    feedback("子任务追问已排队，父任务正常完成后发送。")
+                    return
             # 子任务已按字段脱敏。再次全文替换会破坏可复制的会话 ID。
             show_notice(await manage_children(args, store, session_id, config, extension_runtime, running=running))
         except (ValueError, RuntimeError, OSError) as exc:
@@ -756,6 +791,19 @@ async def _chat(
 
     while True:
         try:
+            if inputs.exit_requested:
+                commit_pending()
+                return
+            if child_queue:
+                parent, child, expected, text = child_queue.popleft()
+                try:
+                    row, = await list_children(store, parent, child)
+                    if parent != session_id or not row["reusable"] or row["turn"] != expected:
+                        raise ValueError("子任务未正常完成或轮次已变化，未发送排队追问。")
+                    await send_to_child(child, text)
+                except (RuntimeError, ValueError, OSError) as exc:
+                    feedback(str(exc), error=True)
+                continue
             status.config = config
             status.project_only = bool(session_id and project_only((await run_disk(store.load, session_id, allow_pending=True)).messages))
             status.session = session_id[:8] if session_id else "new"
@@ -840,6 +888,9 @@ async def _chat(
                 stripped = "/reload"
             if stripped.split()[0] not in {"/reload", "/exit", "/new", "/open"}:
                 refresh_extensions()
+            if stripped.split()[0] == "/subagents":
+                await subagents(subagent_args(stripped))
+                continue
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
                 command, *args = stripped.split()
                 raw_arg = stripped[len(command):].lstrip()
@@ -1037,9 +1088,6 @@ async def _chat(
                     pending_images.append(attachment)
                     feedback(f"已附加图片 {attachment.name}（{attachment.mime}，{attachment.size}B）；"
                              f"共 {len(pending_images)} 张，随下一次普通消息发送。")
-                    continue
-                if command == "/subagents":
-                    await subagents(args)
                     continue
                 if command in ("/steer", "/follow", "/pending"):
                     inputs.accept(stripped)

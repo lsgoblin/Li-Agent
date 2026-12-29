@@ -276,7 +276,7 @@ def test_chat_reference_preflight_counts_branch_summary(tmp_path, monkeypatch, m
     monkeypatch.chdir(tmp_path)
     for name, value in {"AGENT_API_KEY": "unused", "AGENT_MODEL": "offline-test",
                         "AGENT_BASE_URL": "http://127.0.0.1:1", "AGENT_NO_SKILLS": "true",
-                        "AGENT_USE_SUMMARY": "false", "AGENT_CONTEXT_TOKEN_BUDGET": "46000",
+                        "AGENT_USE_SUMMARY": "false", "AGENT_CONTEXT_TOKEN_BUDGET": "47500",
                         "AGENT_CONTEXT_SAFETY_MARGIN": "4000"}.items():
         monkeypatch.setenv(name, value)
     tty = SimpleNamespace(isatty=lambda: True)

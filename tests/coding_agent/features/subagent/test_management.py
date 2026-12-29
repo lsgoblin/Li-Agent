@@ -89,7 +89,7 @@ async def test_stop_one_and_reopen(host, monkeypatch):
         await asyncio.gather(turn, return_exceptions=True)
 
 
-@pytest.mark.parametrize("point", ("before_result", "before_checkpoint", "mixed"))
+@pytest.mark.parametrize("point", ("before_result", "before_checkpoint", "mixed", "restricted"))
 async def test_delivery_after_interruption(host, monkeypatch, point):
     cfg, store = host
     calls = []
@@ -140,6 +140,20 @@ async def test_delivery_after_interruption(host, monkeypatch, point):
         await app.deliver_child(parent, parent, cfg, store=store)
     assert store.pending(parent)
     assert chat.check_open(store, parent).stop_reason == "interrupted_tools"
+    if point == "restricted":
+        async def deny_result(extensions, kind, **data):
+            return kind != "after_tool_call"
+
+        monkeypatch.setattr("coding_agent.plugin_runtime.hooks.decide", deny_result)
+        assert await app.deliver_child(parent, child, cfg, store=store)
+        if type(store) is SessionStore:
+            store = SessionStore(cfg.session_dir)
+        row, = await list_children(store, parent, child)
+        assert row["delivered"] and not row["reusable"] and row["body"] is None
+        assert "策略隐藏" in results(store.load(parent).messages)[0]
+        assert "child result" not in await manage([child], store, parent, cfg, None)
+        assert calls == ["parent", "child"]
+        return
     assert await app.deliver_child(parent, child, cfg, store=store)
     assert not await app.deliver_child(parent, child, cfg, store=store)
     assert calls == ["parent", "child"]

@@ -7,6 +7,7 @@ from time import monotonic
 
 from agent_core.state import PROTECTED_STOPS
 
+from ...core.delegation_log import hide_content
 from ...core.diagnostics import tool_evidence
 from ...core.disk import run_disk
 from ...core.export import redact
@@ -19,6 +20,20 @@ class Control:
     status: str = "running"
     requested: bool = False
     closed: asyncio.Event = field(default_factory=asyncio.Event)
+    steering: list[str] = field(default_factory=list)
+    accepting: bool = False
+
+    def has_steering(self):
+        return bool(self.steering)
+
+    def observe(self, event):
+        # 最后一次消息边界过后，落盘和计量期间不再接受调整。
+        if event.kind == "turn_start":
+            self.accepting = True
+        elif event.kind == "message_end" and not event.data["message"].get("tool_calls"):
+            self.accepting = False
+        elif event.kind == "turn_end" and event.data.get("stop_reason"):
+            self.accepting = False
 
     @property
     def elapsed_ms(self):
@@ -52,6 +67,14 @@ async def stop_child(store, parent, child):
     return control.requested
 
 
+def queue_steering(store, parent, child, text):
+    control = _active.get((store, parent, child))
+    if (not control or not control.accepting or control.requested or control.worker.cancelling()
+            or not isinstance(text, str) or not text.strip()):
+        raise ValueError("当前子任务无法接收调整，请在运行中发送，或完成后用 send 追问。")
+    control.steering.append(text)
+
+
 def _redact_text(record, secrets):
     # 只过滤内容。短占位密钥可能恰好是协议键、状态或会话 ID 的子串。
     return {key: redact(value, secrets) if key in ("body", "changes", "tests", "unresolved") else value
@@ -63,6 +86,11 @@ def result_record(snapshot, status, detail, elapsed_ms, secrets):
     reason = "interrupted_tools" if snapshot.pending else state.stop_reason
     evidence = tool_evidence(state.messages, set(snapshot.header["approved_nodes"]))
     change, check = evidence["last_change"], evidence["last_check"]
+    start = snapshot.header["delegation_start"]
+    if change and change <= start:
+        change = None
+    if check and check["node"] <= start:
+        check = None
     return _redact_text({
         "status": status, "stop_reason": reason or None, "elapsed_ms": elapsed_ms,
         "body": detail or None,
@@ -73,12 +101,29 @@ def result_record(snapshot, status, detail, elapsed_ms, secrets):
     }, secrets)
 
 
-def hide_content(record):
-    """父级尚未通过结果策略或已被屏蔽时，只保留状态与定位信息。"""
-    return {**record, "body": None, "changes": None, "tests": None, "unresolved": None}
+def _matches(source, snapshot, link):
+    header = snapshot.header
+    return bool(link and header.get("delegated_from") == source.state.session_id
+                and header.get("delegation_call") == [link["step"], link["call_id"]]
+                and header["delegation_turn"] == link["turn"]
+                and not header.get("imported_from_session_id") and not header.get("parent_session_id")
+                and not source.header.get("imported_from_session_id")
+                and header.get("delegation_scope") and header.get("workspace")
+                and header["workspace"] == source.header.get("workspace")
+                and header.get("endpoint_id") and header["endpoint_id"] == source.header.get("endpoint_id")
+                and header.get("preset") == source.header.get("preset"))
 
 
-def _read_tasks(store, parent, child, secrets):
+def reusable(source, snapshot):
+    link = source.header["delegations"].get(snapshot.state.session_id)
+    return bool(_matches(source, snapshot, link) and snapshot.state.finished and not snapshot.pending
+                and len(source.state.messages) > link["offset"]
+                and link.get("result", {}).get("status") == "done"
+                and link["result"].get("body") is not None
+                and link["result"]["evidence"] == f"{snapshot.state.session_id}#{len(snapshot.state.messages)}")
+
+
+def _read_tasks(store, parent, child, secrets, turn):
     source = store.snapshot(parent)
     links = source.header["delegations"]
     rows = []
@@ -92,14 +137,22 @@ def _read_tasks(store, parent, child, secrets):
         if (header.get("delegated_from") != parent or header.get("parent_session_id")
                 or header.get("imported_from_session_id") or header.get("workspace") != source.header.get("workspace")):
             continue
-        link = links.get(sid)
-        if not link and "delegation_call" in header:
+        latest = links.get(sid)
+        if not latest and "delegation_call" in header:
             continue
-        if link and header.get("delegation_call") != [link["step"], link["call_id"]]:
+        count = latest["turn"] if latest else 1
+        if turn is not None and not 1 <= turn <= count:
             continue
+        historical = turn is not None and turn < count
+        link = source.header["delegation_history"][sid][turn - 1] if historical else latest
         state = snapshot.state
-        pending = snapshot.pending
+        pending = None if historical or (link and not _matches(source, snapshot, link)) else snapshot.pending
         saved = link.get("result") if link else None
+        if not saved and link and not _matches(source, snapshot, link):
+            # 父级关联已写但子级新轮尚未落盘，不能错认上一轮已经完成。
+            saved = dict(status="unknown", stop_reason=None, elapsed_ms=None, body=None,
+                         changes=None, tests=None, evidence=None, unresolved="续聊绑定未确认，请人工核对")
+            pending = None
         if not saved:
             reason = "interrupted_tools" if pending else state.stop_reason
             status = "done" if state.finished else (
@@ -111,6 +164,8 @@ def _read_tasks(store, parent, child, secrets):
                 saved = hide_content(saved)
         rows.append({
             **saved, "parent_session_id": parent, "child_session_id": sid,
+            "turn": turn or count, "turn_count": count,
+            "reusable": not historical and reusable(source, snapshot),
             "call_id": link["call_id"] if link else None, "step": link["step"] if link else None,
             "delivered": len(source.state.messages) > link["offset"] if link else None,
             "pending_tools": [c["function"]["name"] for c in pending["assistant"]["tool_calls"]] if pending else [],
@@ -120,12 +175,14 @@ def _read_tasks(store, parent, child, secrets):
     return [_redact_text(row, secrets) for row in rows]
 
 
-async def list_children(store, parent, child=None, *, secrets=()):
-    rows = await run_disk(_read_tasks, store, parent, child, secrets)
+async def list_children(store, parent, child=None, *, secrets=(), turn=None):
+    if turn is not None and (not child or type(turn) is not int or turn < 1):
+        raise ValueError("请指定子会话和正整数轮次。")
+    rows = await run_disk(_read_tasks, store, parent, child, secrets, turn)
     for row in rows:
         control = _active.get((store, parent, row["child_session_id"]))
-        if control:
-            row.update(status=control.status, elapsed_ms=control.elapsed_ms)
+        if control and row["turn"] == row["turn_count"]:
+            row.update(status=control.status, elapsed_ms=control.elapsed_ms, reusable=False)
     return rows
 
 
@@ -143,8 +200,10 @@ def delivery_request(source, child):
         raise ValueError("无法独立确认该批工具的结果，禁止补交。")
     call = pending["assistant"]["tool_calls"][0]
     args = json.loads(call["function"]["arguments"])
+    keys = {"task"} if link["turn"] == 1 else {"task", "child_session_id"}
     if (call["id"] != link["call_id"] or call["function"]["name"] != "delegate_task"
-            or not isinstance(args, dict) or set(args) != {"task"} or not isinstance(args["task"], str)):
+            or not isinstance(args, dict) or set(args) != keys or not isinstance(args["task"], str)
+            or args.get("child_session_id", child) != child):
         raise ValueError("原委派参数不匹配。")
     return args
 
@@ -152,23 +211,22 @@ def delivery_request(source, child):
 def verify_completion(source, snapshot, args):
     header = snapshot.header
     link = source.header["delegations"][snapshot.state.session_id]
-    if (header.get("delegated_from") != source.state.session_id or header.get("task") != args["task"]
-            or header.get("delegation_call") != [link["step"], link["call_id"]]
-            or header.get("imported_from_session_id") or header.get("parent_session_id")
-            or not header.get("delegation_scope") or not header.get("workspace")
-            or header["workspace"] != source.header.get("workspace")
-            or header.get("endpoint_id") != source.header.get("endpoint_id")
-            or snapshot.pending or not snapshot.state.finished or snapshot.state.turn_start_step
+    if (not _matches(source, snapshot, link)
+            or snapshot.state.messages[header["delegation_start"]]["content"] != args["task"]
+            or snapshot.pending or not snapshot.state.finished
             or link.get("result", {}).get("status", "done") != "done"):
         raise ValueError("子会话未完成、有未决工具或委派绑定不匹配，禁止补交。")
     return link
 
 
-def append_delivery(store, source, args, message, limit):
+def append_delivery(store, source, args, message, limit, *, direct=False):
     state, pending = source.state, source.pending
     state.messages.extend([pending["assistant"], message])
     state.step, state.tokens_in, state.tokens_out = pending["step"], pending["tokens_in"], pending["tokens_out"]
     signature = json.dumps(["delegate_task", args], ensure_ascii=False, sort_keys=True)
-    if state.record_action(signature, limit):
+    if direct:
+        state.finished = True
+        state.stop_reason = "done"
+    elif state.record_action(signature, limit):
         state.stop_reason = "no_progress"
     store.append_step(state.session_id, state)

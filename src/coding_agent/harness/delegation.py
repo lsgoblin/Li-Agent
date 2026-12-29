@@ -38,6 +38,8 @@ def restore(config, header):
             limits[name] = min(limit, getattr(config, name) or limit)
     ceiling = min(config.permission_limit, policy["permissions"], "default", key=PERMISSIONS.index)
     approval = "never" if "never" in (config.approval_policy, policy["approval"]) else "ask"
+    tools = tuple(name for name in policy["tools"]
+                  if config._delegated_tools is None or name in config._delegated_tools)
     return replace(config, permission_limit=ceiling, approval_policy=approval, _delegated_from=parent,
-                   _delegated_tools=tuple(policy["tools"]), security_audit=config.security_audit or policy["audit"],
+                   _delegated_tools=tools, security_audit=config.security_audit or policy["audit"],
                    **limits)

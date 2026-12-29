@@ -11,6 +11,13 @@ from coding_agent.core.prompt_templates import PROMPT_PREFIX
 from .render import console
 
 
+def subagent_args(message):
+    parts = message.split(maxsplit=3)
+    if parts[1:2] in (["send"], ["steer"], ["follow"]):
+        return parts[1:]
+    return message.split()[1:]
+
+
 class RunInput:
     def __init__(self):
         self.steering = deque()
@@ -95,7 +102,7 @@ class RunInput:
                             message = reading.result()
                             parts = message.split() if isinstance(message, str) else []
                             if self.subagents and parts[:1] == ["/subagents"]:
-                                await self.subagents(parts[1:], running=True)
+                                await self.subagents(subagent_args(message), running=True)
                             else:
                                 self.accept(message)
                         except EOFError:

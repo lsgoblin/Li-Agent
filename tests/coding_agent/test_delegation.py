@@ -145,6 +145,62 @@ async def test_delegation_uses_isolated_session_and_returns_actual_tool_output(t
     assert all(event.session_id == state.session_id for event in events)
 
 
+@pytest.mark.parametrize("full_screen", [False, True])
+async def test_chat_direct_child_messages_and_history(tmp_path, monkeypatch, full_screen):
+    cfg = configuration(tmp_path)
+    store = SessionStore(cfg.session_dir)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    screen, scrollback = StringIO(), StringIO()
+    monkeypatch.setattr(cli, "console", Console(file=scrollback, width=140, force_terminal=True, color_system=None))
+    output = Vt100_Output(screen, lambda: Size(rows=45, columns=140), term="xterm-256color", enable_cpr=False)
+    ready, proceed = asyncio.Event(), asyncio.Event()
+    requests = []
+
+    async def stream(messages, schemas, **_):
+        prompt = next(m["content"] for m in reversed(messages) if m["role"] == "user")
+        requests.append(prompt)
+        if user_task(messages) == "parent" and not results(messages):
+            yield tool("delegate_task", task="original")
+            yield StreamEvent("done", finish_reason="tool_calls")
+            return
+        if prompt == "original":
+            ready.set()
+            await proceed.wait()
+        yield StreamEvent("text_delta", text="answer_" + prompt)
+        yield StreamEvent("done", finish_reason="stop")
+
+    async def shown(text):
+        async with asyncio.timeout(7):
+            while text not in screen.getvalue() and text not in scrollback.getvalue():
+                await asyncio.sleep(.02)
+
+    monkeypatch.setattr(app, "stream_chat", stream)
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
+        chat = asyncio.create_task(cli.chat(cfg, full_screen=full_screen))
+        try:
+            pipe.send_text("parent\r")
+            await asyncio.wait_for(ready.wait(), 6)
+            parent, child = sorted(store.list_sessions(), key=lambda sid: bool(store.delegated_from(sid)))
+            pipe.send_text(f"/subagents steer {child} change\r")
+            await shown("已排队调整子任务")
+            pipe.send_text(f"/subagents follow {child} next\r")
+            await shown("子任务追问已排队")
+            proceed.set()
+            await shown("answer_next")
+            pipe.send_text(f"/subagents send {child} last  question\r")
+            await shown("answer_last")
+            pipe.send_text(f"/subagents turn {child} 1\r")
+            await shown("第 1/3 轮")
+            pipe.send_text("/exit\r")
+            await asyncio.wait_for(chat, 6)
+            assert requests == ["parent", "original", "change", "parent", "next", "last  question"]
+            assert store.load(parent).finished and store.load(child).finished
+            assert store.load(child).messages[-1]["content"] == "answer_last  question"
+        finally:
+            chat.cancel()
+            await asyncio.gather(chat, return_exceptions=True)
+
+
 @pytest.mark.parametrize("outcome", ("failed", "timed_out", "cancelled"))
 async def test_delegation_failure_timeout_and_parent_stop(tmp_path, monkeypatch, outcome):
     config = configuration(tmp_path)
