@@ -131,7 +131,7 @@ async def _call(config, item, pin, name, /, **arguments):
 
 def isolated_tools(config):
     """Discovery parses only static files. No plugin code executes during registration."""
-    from ..core.extensions import ExtensionDiagnostic
+    from .diagnostics import ExtensionDiagnostic
     root = config._bound_root
     if (not config.isolate_plugins or config.trust_project_extensions is False
             or config.effective_permissions not in ("default", "full-access") or config.execution_stopped()):

@@ -1,17 +1,24 @@
 """在一次输入预检和执行间共享同一份工具、技能和提示词。"""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
-from agent_core.tools import ToolRegistry
+from agent_core.tools import ToolRegistry, ToolResult
 
 from ..config import Config
 from ..core.extensions import ExtensionDiagnostic, ExtensionRuntime, WorkspaceExtensions
+from ..core.security import Security
 from ..prompts.builder import build_preview
 from ..plugin_runtime.permissions import ToolScope
 from ..core.skills import SkillCatalog
+from ..tools.subagent import DELEGATE_TASK, create_delegate_tool
 from .workspace import shell_path
+
+
+async def _unavailable_tool(**kwargs) -> ToolResult:
+    """兼容只有声明的旧扩展。不给它绑定任何执行权限。"""
+    return ToolResult(False, "扩展工具缺少执行入口")
 
 
 @dataclass(frozen=True)
@@ -25,6 +32,21 @@ class AgentCapabilities:
     scope: ToolScope
     tool_info: dict = field(default_factory=dict)
     delegated: bool = False
+
+    def execution_tools(self, security: Security, *, dispatch_child=None) -> ToolRegistry:
+        """在会话锁内完成绑定，保留预检的声明、顺序、提示词及已激活的资源。"""
+        self.scope.bind_session(security)
+        tools = ToolRegistry()
+        for tool in self.registry:
+            if tool.name == DELEGATE_TASK.name:
+                if self.delegated or self.scoped or not callable(dispatch_child):
+                    raise PermissionError("缺少本轮委派权限或执行入口")
+                execute = create_delegate_tool(dispatch_child).execute
+                tool = replace(tool, execute=self.scope.bind(execute, tool.name))
+            elif not callable(tool.execute):
+                tool = replace(tool, execute=_unavailable_tool)
+            tools.register(tool)
+        return tools
 
     @property
     def protected(self):

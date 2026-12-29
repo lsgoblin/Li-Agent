@@ -180,8 +180,8 @@ def format_diagnostic(diagnostic: SkillDiagnostic) -> str:
 
 
 def discover_skills(config) -> SkillCatalog:
-    from ..builtin.registry import discover_resource
-    return discover_resource(config, "builtin.skills", SkillCatalog(commands=False))
+    from ..builtin.contributions import discover_resource
+    return discover_resource(config, "builtin.skills", _scan_skills, SkillCatalog(commands=False))
 
 
 def _scan_skills(config) -> SkillCatalog:

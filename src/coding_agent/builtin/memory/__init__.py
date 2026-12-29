@@ -2,30 +2,10 @@
 
 import json
 from functools import partial
-from pathlib import Path
 
-from ...config import read_settings
-from ...tools.memory import create_memory_tool, retrieve as read_notes
 from ...plugin_runtime.storage import builtin_value
-
-ID = "builtin.memory"
-CAPABILITIES = ("tools", "storage", "prompts")
-
-
-def granted(config):
-    config.check_workspace_binding()
-    key = "builtin:" + ID
-    if key in config.plugin_grants:
-        return set(CAPABILITIES).issubset(config.plugin_grants[key] or ())
-    try:
-        path = Path.home().resolve() / ".coding-agent/settings.json"
-        if path.resolve() != path:
-            return False
-        settings = read_settings(path)
-    except (OSError, ValueError, RuntimeError):
-        return False
-    grants = settings.get("memoryProjects")
-    return isinstance(grants, dict) and grants.get(str(config._bound_root)) is True
+from ...tools.memory import create_memory_tool, retrieve as read_notes
+from ..policy import MEMORY_ID as ID, memory_granted as granted
 
 
 def _storage(config, **kwargs):

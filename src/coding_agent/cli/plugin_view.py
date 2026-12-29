@@ -6,6 +6,7 @@ import sys
 
 from prompt_toolkit import PromptSession
 
+from ..builtin.policy import selected
 from ..builtin.registry import BUILTINS, TOOL_GROUPS
 from ..config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
@@ -15,7 +16,7 @@ from ..core.extensions import (
 )
 from ..harness.builder import AgentBuilder
 from ..harness.preset import BUILTIN_PRESETS, apply_preset, load_preset
-from ..plugin_runtime.discovery import discover, package_id, selected
+from ..plugin_runtime.discovery import discover, package_id
 from ..plugin_runtime.permissions import authorized
 
 

@@ -1,8 +1,25 @@
 """计时覆盖模块导入、注册及可选的激活，不保存入口内容或异常正文。"""
 
+from dataclasses import dataclass
 from functools import wraps
 import logging
+from pathlib import Path
 from time import perf_counter
+
+
+@dataclass(frozen=True)
+class ExtensionDiagnostic:
+    kind: str
+    path: Path
+    message: str
+
+
+def format_extension_diagnostic(diagnostic: ExtensionDiagnostic) -> str:
+    return f"{diagnostic.kind}: {diagnostic.path}: {diagnostic.message}"
+
+
+def diagnostic(kind: str, path: Path, message: str) -> ExtensionDiagnostic:
+    return ExtensionDiagnostic(kind, Path(path), message)
 
 
 def timed_entry(register):

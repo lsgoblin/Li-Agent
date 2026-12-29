@@ -1,6 +1,5 @@
 """宿主拥有最终决定权。只传工具名，不把参数、凭据或环境写入审计。"""
 
-import logging
 from contextlib import AsyncExitStack
 from copy import deepcopy
 from dataclasses import replace
@@ -10,28 +9,15 @@ from ..core.disk import run_disk
 
 from agent_core.tools import ToolResult
 
-from .types import PluginSource
+from .trust import audit, authorized as authorized
 from .hooks import decide, filter_result, invoke
 
-audit = logging.getLogger("coding_agent.plugins")
 READ_ONLY = frozenset({"read", "read_image", "find", "grep", "ls"})
 
 
-def authorized(descriptor, config, root):
-    if descriptor.source is PluginSource.BUILTIN:
-        return True
-    from ..core.extensions import _trust
-    key = f"{descriptor.source.value}:{descriptor.id}"
-    grants = config.plugin_grants.get(key)
-    allowed = (root == config._bound_root and _trust(root, config)[0] and grants is not None
-               and set(descriptor.capabilities).issubset(grants))
-    audit.info("plugin=%s authorized=%s", key, allowed)
-    return allowed
-
-
 def permits(config, name):
+    from ..builtin.policy import selected
     from ..builtin.registry import TOOL_GROUPS
-    from .discovery import selected
     if config.execution_stopped():
         return False
     if config._delegated_tools is not None and name not in config._delegated_tools:
@@ -89,6 +75,12 @@ class ToolScope:
 
     def _available(self):
         return self._enabled and all(r.active for r in self._owners)
+
+    def bind_session(self, security):
+        """预览、已释放或已绑定的轮次不能领取新的会话执行权限。"""
+        if not self._available() or self.security is not None or security.config is not self.config:
+            raise PermissionError("当前轮次不能绑定会话")
+        self.security = security
 
     async def prepare(self, bound, arguments):
         """在 tool_start 前决策，通知后仍由宿主检查当前授权。"""

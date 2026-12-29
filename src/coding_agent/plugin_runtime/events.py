@@ -34,7 +34,7 @@ class PluginEvents:
         ):
             return False
         if kind == "before_model_request" and self.protected:
-            from .discovery import selected
+            from ..builtin.policy import selected
             for plugin_id in self.protected:
                 if not await run_disk(selected, self.config, plugin_id):
                     return False

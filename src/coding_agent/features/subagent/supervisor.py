@@ -1,10 +1,19 @@
-"""委派的超时、取消和结果配对。会话创建与审批仅由宿主执行。"""
+"""超时和父任务取消共用一次清理，直到子任务和在途落盘结束。"""
 
 import asyncio
+from dataclasses import dataclass
+
 from ...core.disk import run_disk
 
 
-async def supervise(run_child, save_stop, report, on_update, timeout):
+@dataclass(frozen=True)
+class DelegationUpdate:
+    status: str
+    label: str
+    detail: str = ""
+
+
+async def supervise(run_child, save_stop, notify, timeout: float) -> DelegationUpdate:
     child = asyncio.create_task(run_child())
     cleanup = None
 
@@ -29,18 +38,18 @@ async def supervise(run_child, save_stop, report, on_update, timeout):
         done, _ = await asyncio.wait((child,), timeout=timeout)
         if not done:
             detail = await asyncio.shield(stop_child())
-            return report("timed_out", f"超时（{timeout:g} 秒）", detail)
+            return DelegationUpdate("timed_out", f"超时（{timeout:g} 秒）", detail)
         try:
             state = child.result()
         except Exception as exc:
             detail = await asyncio.shield(stop_child())
-            return report("failed", "失败", f"{type(exc).__name__}。{detail}")
+            return DelegationUpdate("failed", "失败", f"{type(exc).__name__}。{detail}")
         if state.finished:
-            return report("done", "已完成", state.messages[-1].get("content") or "子会话没有返回正文。")
+            return DelegationUpdate("done", "已完成", state.messages[-1].get("content") or "子会话没有返回正文。")
         if state.stop_reason == "requires_approval":
             detail = await asyncio.shield(stop_child())
-            return report("failed", "失败", "当前聊天无法显示审批面板，命令未执行。" + detail)
-        return report("failed", "失败", state.stop_reason)
+            return DelegationUpdate("failed", "失败", "当前聊天无法显示审批面板，命令未执行。" + detail)
+        return DelegationUpdate("failed", "失败", state.stop_reason)
     except asyncio.CancelledError:
         stopping = stop_child()
         while not stopping.done():
@@ -48,5 +57,5 @@ async def supervise(run_child, save_stop, report, on_update, timeout):
                 await asyncio.shield(stopping)
             except asyncio.CancelledError:
                 continue
-        await on_update(report("cancelled", "已取消", stopping.result()))
+        await notify(DelegationUpdate("cancelled", "已取消", stopping.result()))
         raise

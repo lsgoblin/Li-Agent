@@ -5,7 +5,6 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from ..builtin.registry import BUILTINS
 from ..core.packages import MAX_EXTENSION_BYTES
 from .types import PluginDescriptor, PluginSource, parse_descriptors
 
@@ -17,24 +16,14 @@ class Candidate:
     source: bytes
 
 
-def selected(config, plugin_id):
+def configured(config, plugin_id):
+    """公共配置只能收紧预设或用户选择。具体内置能力另由宿主校验。"""
     if config.plan_mode and not plugin_id.startswith("builtin."):
         return False
     if plugin_id in config.disabled_plugins or any(
         ids is not None and plugin_id not in ids for ids in (config.preset_plugins, config.enabled_plugins)
     ):
         return False
-    if plugin_id == "builtin.mcp":
-        from ..builtin.mcp import enabled
-        return enabled(config)
-    if plugin_id in ("builtin.web_fetch", "builtin.web_search", "builtin.browser"):
-        from .network import enabled
-        return enabled(config, plugin_id)
-    if plugin_id in ("builtin.todo", "builtin.memory") and config.preset_plugins is None and config.enabled_plugins is None:
-        return False
-    if plugin_id == "builtin.memory":
-        from ..builtin.memory import granted
-        return granted(config)
     return True
 
 
@@ -54,7 +43,8 @@ def _read(path, boundary, limit):
 
 def discover(root, config, package_keys=()):
     candidates, diagnostics = [], []
-    ids = Counter(d.id for d in BUILTINS)
+    # PluginDescriptor 已保留 builtin.* 命名空间，外部清单不能占用。
+    ids = Counter()
     ids.update(package_id(name) for _, name in package_keys)
     ids["project.legacy"] += 1
     for base, origin in ((Path.home().resolve(), PluginSource.USER), (root, PluginSource.PROJECT)):
@@ -91,6 +81,6 @@ def discover(root, config, package_keys=()):
         key = item.descriptor.id
         if ids[key] > 1:
             diagnostics.append((item.entry, f"重复插件 ID：{key}"))
-        elif selected(config, key):
+        elif configured(config, key):
             accepted[key] = item
     return accepted, diagnostics

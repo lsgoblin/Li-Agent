@@ -50,32 +50,6 @@ class PluginContext:
         return frozenset(self.descriptor.capabilities)
 
 
-def declared_config(descriptor, config):
-    values = dict(descriptor.config_defaults)
-    if not descriptor.config_keys:
-        return values
-    for source, layer in config.plugin_settings():
-        if not isinstance(layer, dict) or not isinstance(layer.get(descriptor.id, {}), dict):
-            raise ValueError(f"{source} [plugin_config.{descriptor.id}] 必须是配置对象")
-        settings = layer.get(descriptor.id, {})
-        for key in descriptor.config_keys:
-            if key in settings:
-                descriptor.validate_config(key, settings[key], source)
-                values[key] = settings[key]
-    return values
-
-
-def same_config(left, right):
-    """配置按类型和值比较，避免 True、1 和 1.0 相互复用。"""
-    if type(left) is not type(right):
-        return False
-    if isinstance(left, Mapping):
-        return left.keys() == right.keys() and all(same_config(left[k], right[k]) for k in left)
-    if isinstance(left, (list, tuple)):
-        return len(left) == len(right) and all(same_config(a, b) for a, b in zip(left, right))
-    return left == right
-
-
 def _secret_strings(value):
     if isinstance(value, str):
         if value:

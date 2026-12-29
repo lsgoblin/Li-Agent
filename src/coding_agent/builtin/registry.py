@@ -45,38 +45,3 @@ class ToolInfo:
     capability: str
     summary: str
     guidance: str
-
-
-def discover_resource(config, plugin_id, empty):
-    from ..plugin_runtime import PluginContext, register_plugins
-    from ..plugin_runtime.discovery import selected
-    from ..plugin_runtime.registry import Registration
-    from . import skills, templates
-
-    if not selected(config, plugin_id):
-        return empty
-    entries = {"builtin.skills": skills.register, "builtin.templates": templates.register}
-    descriptor = next(item for item in BUILTINS if item.id == plugin_id)
-    providers = []
-    register_plugins([(descriptor, entries[plugin_id])],
-                     context_factory=lambda d: PluginContext(d, resources=Registration(providers.append)))
-    provider, = providers
-    return provider(config)
-
-
-def register_prompts(registry, config, tools):
-    from functools import partial
-    from ..plugin_runtime import PluginContext, register_plugins
-    from ..plugin_runtime.registry import Registration
-    from . import memory, plan, review
-    from ..plugin_runtime.discovery import selected
-
-    entries = {}
-    if config.preset == "review" and selected(config, "builtin.review"):
-        entries["builtin.review"] = review.register
-    if "memory" in tools and selected(config, memory.ID):
-        entries[memory.ID] = lambda ctx: memory.prompts(ctx, config)
-    if config.plan_mode:
-        entries["builtin.plan"] = plan.register
-    register_plugins(((d, entries[d.id]) for d in BUILTINS if d.id in entries),
-                     context_factory=lambda d: PluginContext(d, prompts=Registration(partial(registry.add, d.id))))

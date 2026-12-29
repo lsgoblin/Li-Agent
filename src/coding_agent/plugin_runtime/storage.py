@@ -111,7 +111,7 @@ class PluginStorage:
         await run_disk(self._access, scope, key, "delete", None)
 
     def _access(self, scope, key, operation, data):
-        from .loader import plugin_current
+        from .trust import plugin_current
 
         if scope not in ("global", "project", "session", "turn") or not isinstance(key, str) or not key:
             raise ValueError("无效的插件状态作用域或键")
@@ -132,7 +132,7 @@ class PluginStorage:
 
 def builtin_value(config, plugin_id, scope, key, *, value=_MISSING, default=None):
     """由已绑定的内置工具和命令在磁盘线程调用，共用会话与临时存储。"""
-    from .discovery import selected
+    from ..builtin.policy import selected
     config.check_workspace_binding()
     if not selected(config, plugin_id) or scope not in ("session", "project"):
         raise PermissionError("内置插件状态不可用")

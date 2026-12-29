@@ -5,42 +5,15 @@ import ipaddress
 import os
 import re
 import socket
-from copy import deepcopy
-from pathlib import Path
 from urllib.parse import unquote_plus, urljoin
 
-from ..config import read_settings
+from ..builtin.policy import WEB_PLUGINS, WEB_TOOLS, web_settings
 from ..core.web import Response, WebError, configured_origin, number, origin, url_parts
-from .context import same_config
+from .trust import same_config
 
-WEB_TOOLS = ("web_fetch", "web_search", "browser")
-WEB_PLUGINS = tuple("builtin." + name for name in WEB_TOOLS)
 LOCAL_RANGES = tuple(map(ipaddress.ip_network, (
     "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
 )))
-
-
-def web_settings(config, plugin):
-    # Project files and presets can restrict tool selection, never grant network access.
-    config.check_workspace_binding()
-    if plugin in config.plugin_config:
-        return deepcopy(config.plugin_config[plugin])
-    path = Path.home().resolve() / ".coding-agent/settings.json"
-    if path.resolve() != path:
-        raise WebError("Web 用户设置路径已重定向。")
-    projects = read_settings(path).get("webProjects", {})
-    if isinstance(projects, dict):
-        project = projects.get(str(config._bound_root))
-        if isinstance(project, dict) and isinstance(project.get(plugin), dict):
-            return project[plugin]
-    return {}
-
-
-def enabled(config, plugin):
-    try:
-        return web_settings(config, plugin).get("enabled") is True
-    except (ValueError, OSError, RuntimeError, WebError):
-        return False
 
 
 def local_origin(url):

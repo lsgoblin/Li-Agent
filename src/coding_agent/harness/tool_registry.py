@@ -2,9 +2,10 @@
 
 from agent_core.tools import ToolRegistry
 
+from ..builtin.contributions import tool_entries
+from ..builtin.policy import selected
 from ..builtin.registry import BUILTINS, TOOL_GROUPS, ToolInfo
 from ..plugin_runtime import PluginContext, register_plugins
-from ..plugin_runtime.discovery import selected
 from ..plugin_runtime.registry import Registration
 from ..plugin_runtime.permissions import permits
 
@@ -24,23 +25,12 @@ def build_default_registry(
     workspace_root: str = ".", *, bash_path: str | None = None, bash_fallback_encoding: str | None = None,
     discovery_tools: bool = False, bash_options=None, skill_catalog=None, config=None, delegation=False, scoped=False,
 ) -> ToolRegistry:
-    from ..builtin import filesystem, memory, search, shell, subagent, todo
-    entries = {
-        "builtin.filesystem": lambda ctx: filesystem.register(ctx, workspace_root, skill_catalog),
-        "builtin.shell": lambda ctx: shell.register(ctx, workspace_root, bash_options, bash_path, bash_fallback_encoding),
-    }
-    if config is not None:
-        from ..builtin import web
-        from ..plugin_runtime.network import WEB_PLUGINS
-        for plugin in WEB_PLUGINS:
-            entries[plugin] = lambda ctx: web.register(ctx, config, registry.close_callbacks)
-        entries["builtin.todo"] = lambda ctx: todo.register(ctx, config)
-        entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
-    if discovery_tools:
-        entries["builtin.search"] = lambda ctx: search.register(ctx, workspace_root)
-    if delegation:
-        entries["builtin.subagent"] = subagent.register
     registry = BuiltinTools()
+    entries = tool_entries(
+        workspace_root, bash_path=bash_path, bash_options=bash_options, bash_fallback_encoding=bash_fallback_encoding,
+        discovery_tools=discovery_tools, skill_catalog=skill_catalog, config=config,
+        delegation=delegation, close_callbacks=registry.close_callbacks,
+    )
     tools = {}
 
     def context(descriptor):

@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, replace
+from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
-import logging
 import os
 from inspect import isawaitable
 from time import monotonic
@@ -33,21 +32,21 @@ from .core.safety import project_only
 from .plugin_runtime.permissions import check_tool
 from .plugin_runtime.events import PluginEvents
 from .plugin_runtime.hooks import filter_result
-from .core.convergence import Convergence, delivery_hint
 from .core.approval import StaleApprovalError
-from .core.context import (CompactPolicy, SummaryContext, summarize, should_compact,
-                           shorten_latest_tool_results, request_view, branch_summary_suffix, prompt_breakdown, sections_match)
+from .core.context import CompactPolicy, SummaryContext, summarize, should_compact, request_view
 from .core.export import redact
 from .core.disk import run_disk as _disk
-from .core.extensions import WorkspaceExtensions, can_borrow_extensions, format_extension_diagnostic, sources_current
+from .core.extensions import WorkspaceExtensions, can_borrow_extensions, sources_current
+from .features.subagent import DelegationUpdate, run_delegation
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
 from .harness.runtime import AgentRuntime
-from .tools.subagent import DELEGATE_TASK, create_delegate_tool, delegation_result
+from .harness.runner import run_turn
+from .tools.subagent import delegation_result
 from .harness.preset import apply_preset, session_binding
 from .harness.workspace import bind_workspace, shell_path as _shell_path
 from .core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
-from .core.skills import expand_skill_input, format_diagnostic
+from .core.skills import expand_skill_input
 from .core.file_references import FileReferenceError, attach_workspace_files
 from .core.images import ImageAttachment, ImageCapabilityError, model_view, require_image_support, to_wire_messages
 from .core.session import SessionStore
@@ -186,210 +185,22 @@ async def _execute(
     else:
         turn = nullcontext(prepared_tools)
     async with turn as capabilities:
-        return await _run_turn(task, store, initial, capabilities, on_event, has_steering,
-                               recover_context, choose_child_approval, header["branch_summaries"])
-
-
-async def _run_turn(task, store, initial, capabilities: AgentCapabilities, on_event, has_steering,
-                    recover_context, choose_child_approval, branch_summaries):
-    config, skill_catalog = capabilities.config, capabilities.catalog
-    tools, extensions = capabilities.registry, capabilities.extensions
-    capabilities.scope.security = Security(store, initial.session_id, config)
-    extension_diagnostics = capabilities.diagnostics
-    plugins = PluginEvents(extensions, config, initial, protected=capabilities.protected)
-    raw_stream = _configured_stream(config)
-
-    context = _summary_context(config, store, plugins, enabled=config.use_summary)
-    context.restore(initial)
-    context.branch_summaries = branch_summaries
-    if choose_child_approval is not None and DELEGATE_TASK.name in tools.names():
-        async def dispatch_child(*, task, on_update):
-            return await _delegate_task(task, config=config, store=store, parent=initial.session_id,
-                                        skill_catalog=skill_catalog, policy=delegation.capture(config, tools.names()),
-                                        choose_approval=choose_child_approval, on_update=on_update)
-
-        delegate = tools.get(DELEGATE_TASK.name)
-        delegate.execute = capabilities.scope.bind(create_delegate_tool(dispatch_child).execute, delegate.name)
-    rule_files = ()
-    recovered_results: dict[int, dict] = {}
-    prompt_sections = ()
-    branch_suffix = branch_summary_suffix(context.branch_summaries)
-    request_details: dict = {}
-    request_usage = None
-    pending_sample = None
-
-    convergence = Convergence() if config.convergence_hints else None
-
-    async def prepare_messages(messages, schemas):
-        nonlocal request_details, prompt_sections, rule_files
-        messages = model_view(messages, supported=config.image_input_supported)
-        if not context.system_prompt:
-            context.system_prompt, prompt_sections, rule_files = await _disk(lambda: capabilities.prompt)
-        view = None
-        if not recovered_results:
-            try:
-                view = await context(messages, schemas)
-            except OverflowError:
-                if not recover_context or len(messages) != len(initial.messages):
-                    raise
-                recovered_results.update(shorten_latest_tool_results(messages))
-                if not recovered_results:
-                    raise
-        if view is None:
-            view = await context(
-                [recovered_results.get(i, message) for i, message in enumerate(messages)], schemas,
+        config = capabilities.config
+        plugins = PluginEvents(capabilities.extensions, config, initial, protected=capabilities.protected)
+        dispatch = None
+        if choose_child_approval is not None:
+            dispatch = partial(
+                _delegate_task, config=config, store=store, parent=initial.session_id,
+                skill_catalog=capabilities.catalog, policy=delegation.capture(config, capabilities.registry.names()),
+                choose_approval=choose_child_approval,
             )
-        # 扩展只变换发送视图副本；预算、角色与工具配对校验失败时保留原视图。
-        if extensions.active and not await _disk(sources_current, extensions):
-            raise PermissionError("扩展入口已变化，请重新加载。")
-        if not extensions.active or await _disk(can_borrow_extensions, extensions, config):
-            view = await extensions.transform(view, budget=config.input_token_budget, tools=schemas,
-                                              policy=context.main_policy)
-        input_estimate, estimate_source = await context.main_policy.calculate(
-            context.main_policy.estimate_with_source, view, schemas,
+        tools = capabilities.execution_tools(Security(store, initial.session_id, config), dispatch_child=dispatch)
+        return await run_turn(
+            task, store, initial, capabilities, tools=tools, run_loop=run, raw_stream=_configured_stream(config),
+            plugins=plugins, context=_summary_context(config, store, plugins, enabled=config.use_summary),
+            on_event=on_event, has_steering=has_steering, recover_context=recover_context,
+            branch_summaries=header["branch_summaries"],
         )
-        if input_estimate > config.input_token_budget:
-            raise OverflowError("扩展变换后的发送视图超出输入预算。")
-        repeated = convergence.update(messages) if convergence else None
-        # 达到步数上限时尚未发送最后的结果。失败请求续跑则需复用同一提示视图。
-        after_cap = initial.stop_reason == "max_steps" and baseline.step == initial.step
-        hint = delivery_hint(baseline.step - baseline.turn_start_step, config.max_steps, messages,
-                             include_tool_hints=not after_cap) or repeated
-        if hint and view and view[-1]["role"] == "tool":
-            candidate = [*view[:-1], {**view[-1], "content": view[-1]["content"] + "\n\n" + hint}]
-            estimate, source = await context.main_policy.calculate(
-                context.main_policy.estimate_with_source, candidate, schemas,
-            )
-            if estimate <= config.input_token_budget:
-                view, input_estimate, estimate_source = candidate, estimate, source
-        request_details = {
-            "model": redact(config.model, (config.api_key,)), "message_count": len(view),
-            "context_trace": {**context.trace, "sent_source": estimate_source,
-                              "sections_matched": sections_match(view, prompt_sections), "recovered": bool(recovered_results)},
-            "input_estimate": input_estimate, "input_budget": config.input_token_budget,
-            "max_output_tokens": config.max_output_tokens, "max_steps": config.max_steps,
-            "budget_sources": {field: redact(source, (config.api_key,))
-                               for field, source in config.budget_sources.items()},
-            "context_breakdown": prompt_breakdown(view, schemas, prompt_sections, input_estimate,
-                                                  summary=context.summary, branch_suffix=branch_suffix,
-                                                  calibrated=context.main_policy.calibrated),
-        }
-        if config.output_token_reserve is not None:
-            request_details["output_token_reserve"] = config.output_token_reserve
-        return view
-
-    started = monotonic()
-
-    async def observe(event: RunEvent):
-        nonlocal pending_sample, on_event
-        # 核心循环确认响应与工具调用有效后才发出 message_end。
-        if event.kind == "message_end" and pending_sample is not None:
-            context.observe_request(*pending_sample)
-            pending_sample = None
-        if event.kind == "run_start":
-            event = replace(event, data={**event.data, "model": redact(config.model, (config.api_key,))})
-        if event.kind == "turn_start":
-            event = replace(event, data={**event.data, "request": {"step": event.step, **request_details}})
-        if event.kind in ("message_end", "turn_end"):
-            event = replace(event, data={**event.data, "request_usage": request_usage})
-        if event.kind == "turn_start" and event.step == initial.step + 1:
-            event = replace(event, data={**event.data, "rule_files": rule_files,
-                "skill_diagnostics": tuple(format_diagnostic(d) for d in skill_catalog.diagnostics),
-                "extension_diagnostics": tuple(format_extension_diagnostic(d) for d in extension_diagnostics)})
-        if event.kind == "run_end" and not initial.finished:
-            await _disk(store.record_execution, initial.session_id, {
-                "elapsed": max(0.0, monotonic() - started),
-                "tokens_in": event.data["tokens_in"] - initial.tokens_in,
-                "tokens_out": event.data["tokens_out"] - initial.tokens_out,
-                "start_step": initial.step, "end_step": event.step,
-                "stop_reason": event.data["stop_reason"],
-            })
-        await plugins.observe(event)
-        if on_event is not None:
-            try:
-                result = on_event(event)
-                if isawaitable(result):
-                    await result
-            except (Exception, SystemExit) as exc:
-                # 显示失败不能关闭宿主计量、插件事件或授权检查。
-                on_event = None
-                logging.getLogger(__name__).warning("运行事件回调已停用：%s", type(exc).__name__)
-
-    # 首次请求前以加载的状态为基准，此后以最近一次主循环快照为基准。
-    # 分批保存不消耗待合并用量，主循环仍在正常 checkpoint 中只合并一次。
-    baseline = initial
-
-    async def save_batch():
-        snapshot = replace(baseline)
-        context.flush(snapshot, consume=False)
-        await _disk(store.append_step, snapshot.session_id, snapshot)
-
-    context.on_progress = save_batch
-
-    async def checkpoint(state: AgentState) -> None:
-        nonlocal request_step, baseline
-        baseline = state
-        request_step = state.step + 1
-        context.flush(state)
-        await _disk(store.append_step, state.session_id, state)
-
-    async def before_tools(state: AgentState) -> None:
-        await _disk(store.begin_tools, state.session_id, state)
-
-    request_step = initial.step + 1
-
-    async def task_stream(messages, schemas):
-        nonlocal request_usage, pending_sample
-        request_usage = pending_sample = None
-        context.clear_sample()
-        if await _disk(config.execution_stopped):
-            raise PermissionError("宿主已停用模型请求。")
-        require_image_support(messages, model=config.model, supported=config.image_input_supported)
-        await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
-        if extensions.active and not await _disk(sources_current, extensions):
-            raise PermissionError("扩展入口已变化，请重新加载。")
-        response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
-                                   session_id=initial.session_id, config=config, purpose="main")
-        prompt_tokens = None
-        usage_events = 0
-        finish_reason = None
-        try:
-            async for event in response:
-                if event.kind == "usage":
-                    usage_events += 1
-                    if event.usage is not None:
-                        prompt_tokens = event.usage.prompt_tokens
-                        request_usage = asdict(event.usage)
-                elif event.kind == "done":
-                    finish_reason = event.finish_reason
-                yield event
-        finally:
-            await response.aclose()
-        if usage_events != 1 or finish_reason not in ("stop", "tool_calls"):
-            prompt_tokens = None
-        pending_sample = (messages, schemas, prompt_tokens)
-
-    options = {"has_steering": has_steering} if has_steering is not None else {}
-    if plugins.protected or any(r.decisions or "agent_start" in r.hooks for r in extensions._runtimes()):
-        options.update(before_agent_start=plugins.start,
-                       before_model_request=partial(plugins.allow, "before_model_request", purpose="main"),
-                       prepare_tool=capabilities.scope.prepare)
-    state = await run(
-        task,
-        stream=task_stream,
-        tools=tools,
-        max_steps=config.max_steps,
-        max_retries=config.model_max_retries,
-        no_progress_limit=config.no_progress_limit,
-        prepare_messages=prepare_messages,
-        initial_state=initial,
-        on_checkpoint=checkpoint,
-        before_tools=before_tools,
-        on_event=observe,
-        **options,
-    )
-    context.flush(state)
-    return state
 
 
 async def _approval_plan(store, session_id, config):
@@ -551,8 +362,11 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
     child_id = None
     model = redact(config.model, (config.api_key,))
 
-    def report(status: str, label: str, detail: str = "") -> ToolResult:
-        return delegation_result(task, model, child_id, status, label, detail)
+    def report(update: DelegationUpdate) -> ToolResult:
+        return delegation_result(task, model, child_id, update.status, update.label, update.detail)
+
+    async def notify(update: DelegationUpdate):
+        await on_update(report(update))
 
     def create_session() -> None:
         nonlocal child_id
@@ -560,27 +374,13 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
                                      endpoint_id=config.endpoint_id,
                                      delegated_from=parent, delegation_scope=policy, preset=session_binding(config))
 
-    async def run_child() -> AgentState:
+    async def start() -> AgentState:
         await _disk(create_session)
         with store.claim(child_id):
-            await on_update(report("running", "运行中"))
+            await notify(DelegationUpdate("running", "运行中"))
             snapshot = await _disk(store.snapshot, child_id)
             child = await AgentBuilder.build(config, catalog=skill_catalog)
-            state = await _execute(task, config, store, snapshot.load(), runtime=child, header=snapshot.header)
-        while state.stop_reason == "requires_approval":
-            details = await approval_details(child_id, config, store=store)
-            await on_update(report("waiting_approval", "等待审批"))
-            choice = await choose_approval(child_id, details)
-            if choice is None:
-                break
-            if choice not in ("approve", "reject"):
-                raise ValueError("子任务审批决定无效。")
-            try:
-                await on_update(report("running", "运行中"))
-                state = await decide_approval(child_id, details["token"], choice, config, store=store)
-            except StaleApprovalError:
-                continue
-        return state
+            return await _execute(task, config, store, snapshot.load(), runtime=child, header=snapshot.header)
 
     def save_stop() -> str:
         if child_id is None:
@@ -594,8 +394,13 @@ async def _delegate_task(task: str, *, config: Config, store: SessionStore, pare
                 store.append_step(child_id, state)
         return ""
 
-    from .tools.subagent.delegate import supervise
-    return await supervise(run_child, save_stop, report, on_update, DELEGATION_TIMEOUT)
+    result = await run_delegation(
+        start=start, save_stop=save_stop, notify=notify, timeout=DELEGATION_TIMEOUT,
+        approval_details=lambda: approval_details(child_id, config, store=store),
+        choose_approval=lambda details: choose_approval(child_id, details),
+        decide_approval=lambda token, choice: decide_approval(child_id, token, choice, config, store=store),
+    )
+    return report(result)
 
 
 def _turn_options(has_steering, choose_child_approval, prepared_tools=None):

@@ -7,7 +7,7 @@ from itertools import chain
 
 from agent_core.tools import ToolRegistry
 
-from ..tools.subagent import DELEGATE_TASK
+from ..builtin.policy import selected
 from ..builtin.registry import ToolInfo
 
 from ..config import Config
@@ -18,7 +18,6 @@ from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from .tool_registry import build_default_registry
 from ..plugin_runtime.network import WEB_TOOLS
-from ..plugin_runtime.discovery import selected
 from ..plugin_runtime.permissions import ToolScope, permits
 from ..plugin_runtime.storage import turn_state
 from .preset import check_required
@@ -85,7 +84,7 @@ class AgentRuntime:
                 if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
-                if bound.execute is not None:
+                if callable(bound.execute):
                     bound.execute = scope.bind(bound.execute, name)
                 registry.register(bound)
                 info = sources.get(name) or getattr(tools, "records", {}).get(name)

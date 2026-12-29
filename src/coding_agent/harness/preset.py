@@ -7,10 +7,11 @@ from pathlib import Path
 import re
 import tomllib
 
+from ..builtin.policy import selected
 from ..builtin.registry import BUILTINS
 from ..config import project_resource_trust, read_settings
 from ..core.extensions import _extension_entry, _package_sources
-from ..plugin_runtime.discovery import discover, package_id, selected
+from ..plugin_runtime.discovery import discover, package_id
 from ..plugin_runtime.permissions import authorized
 
 

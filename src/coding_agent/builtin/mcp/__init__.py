@@ -4,31 +4,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 
-from ...config import read_settings
+from ..policy import MCP_ID as ID, mcp_settings as settings, selected
 
-ID = "builtin.mcp"
 PREFIX = "mcp__"
 INSTALL = "缺少 MCP 依赖，请运行 uv sync --extra mcp。"
-
-
-def settings(config):
-    config.check_workspace_binding()
-    if ID in config.plugin_config:
-        value = config.plugin_config[ID]
-    else:
-        path = Path.home().resolve() / ".coding-agent/settings.json"
-        if path.resolve() != path:
-            raise ValueError("MCP 用户设置路径已重定向。")
-        projects = read_settings(path).get("mcpProjects", {})
-        value = projects.get(str(config._bound_root)) if isinstance(projects, dict) else None
-    return value if isinstance(value, dict) else {}
-
-
-def enabled(config):
-    try:
-        return settings(config).get("enabled") is True
-    except (ValueError, OSError, RuntimeError):
-        return False
 
 
 @dataclass(frozen=True)
@@ -96,8 +75,6 @@ def _parse(name, options):
 
 def servers(config):
     """仅接受宿主显式设置。项目配置、预设和服务自报的注解均不能授予执行权限。"""
-    from ...plugin_runtime.discovery import selected
-
     if config.execution_stopped() or not selected(config, ID):
         return {}, ["MCP 未启用。请检查用户设置 mcpProjects 和预设。"]
     if config.effective_permissions not in ("default", "full-access"):
