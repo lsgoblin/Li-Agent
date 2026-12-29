@@ -499,11 +499,12 @@ class Config(PermissionOptions):
         # 首次绑定时保留宿主下限。分叉、打开和用户切换只替换会话部分。
         return replace(self, plan_mode=self.host_plan_mode or enabled, _host_plan_mode=self.host_plan_mode)
 
-    def execution_stopped(self) -> bool:
+    def execution_stopped(self, *, delegation_parent: str | None = None) -> bool:
         """A parent-specific marker revokes all its children without stopping unrelated work."""
         names = ["STOP"]
-        if self._delegated_from:
-            names.append("STOP-" + self._delegated_from)
+        parent = self._delegated_from or delegation_parent
+        if parent:
+            names.append("STOP-" + parent)
         for name in names:
             try:
                 (Path.home() / ".coding-agent" / name).lstat()

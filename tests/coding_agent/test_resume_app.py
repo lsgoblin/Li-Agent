@@ -219,6 +219,9 @@ async def test_cancel_waits_for_an_inflight_disk_write_before_releasing_lock(tmp
         sid = store.list_sessions()[0]
         running.cancel()
         await asyncio.sleep(0)
+        running.cancel()
+        done, _ = await asyncio.wait([running], timeout=.05)
+        assert not done
         with pytest.raises(RuntimeError):
             with store.claim(sid):
                 pass

@@ -226,6 +226,12 @@ class Security:
         watcher = None
         deadline = None
 
+        def stopped():
+            # 审批面板打开时子会话没有在途分发，由委派工具继续监听父级撤权。
+            if kind == "tool" and source == "delegate_task":
+                return self.config.execution_stopped(delegation_parent=self.session)
+            return self.config.execution_stopped()
+
         async def watch():
             nonlocal reason
             while not owner.done() and not owner.cancelling():
@@ -234,7 +240,7 @@ class Security:
                     await asyncio.sleep(delay)
                 if deadline is not None and monotonic() >= deadline:
                     cause = "time_cancelled"
-                elif await run_disk(self.config.execution_stopped):
+                elif await run_disk(stopped):
                     cause = "stop_cancelled"
                 else:
                     continue
@@ -257,7 +263,7 @@ class Security:
                     reserved = self.limited
                     raise
                 reserved = self.limited
-            if await run_disk(self.config.execution_stopped):
+            if await run_disk(stopped):
                 await self.record(kind, source, "stopped", request)
                 raise PermissionError("宿主已停用新请求。")
             if deadline is not None and monotonic() >= deadline:

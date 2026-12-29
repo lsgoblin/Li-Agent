@@ -13,7 +13,13 @@ async def run_disk(function, *args, **kwargs):
     try:
         return await asyncio.shield(work)
     except asyncio.CancelledError:
-        await asyncio.gather(work, return_exceptions=True)
+        # 多次取消也不能让外层提前释放会话锁，线程仍可能正在写入。
+        drained = asyncio.gather(work, return_exceptions=True)
+        while not drained.done():
+            try:
+                await asyncio.shield(drained)
+            except asyncio.CancelledError:
+                continue
         raise
 
 

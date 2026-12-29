@@ -21,7 +21,7 @@ async def supervise(run_child, save_stop, notify, timeout: float) -> DelegationU
         nonlocal cleanup
 
         async def stop() -> str:
-            if not child.done():
+            if not child.done() and not child.cancelling():
                 child.cancel()
             await asyncio.gather(child, return_exceptions=True)
             try:

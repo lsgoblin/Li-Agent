@@ -1,5 +1,6 @@
 """单层委派的审批接续。会话的创建、锁、权限检查和决定落盘留在宿主。"""
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 from agent_core.state import AgentState
@@ -25,6 +26,9 @@ async def run_delegation(
             details = await approval_details()
             await notify(DelegationUpdate("waiting_approval", "等待审批"))
             choice = await choose_approval(details)
+            # 面板可能在清理时吞掉 CancelledError 并返回旧选择。
+            if asyncio.current_task().cancelling():
+                raise asyncio.CancelledError
             if choice is None:
                 break
             if choice not in ("approve", "reject"):

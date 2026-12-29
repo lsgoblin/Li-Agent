@@ -34,6 +34,8 @@ async def measured_stream(stream, messages, schemas, *, store, session_id, confi
 
     security = Security(store, session_id, config)
     async with security.guard("model", purpose) as request:
+        owner = asyncio.current_task()
+        pending = owner.cancelling()
         response = None
         completed = False
         try:
@@ -46,6 +48,9 @@ async def measured_stream(stream, messages, schemas, *, store, session_id, confi
                     break
                 finally:
                     chunk_observer.reset(token)
+                    # 部分流在关闭时吞掉 CancelledError，不能消费随后返回的工具或重试。
+                    if owner.cancelling() > pending:
+                        raise asyncio.CancelledError
                 if event.kind == "usage":
                     usage = event.usage
                 if event.kind == "done" and event.finish_reason:
