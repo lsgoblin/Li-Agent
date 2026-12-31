@@ -36,7 +36,7 @@ from coding_agent.harness.services import open_store
 from coding_agent.builtin.registry import PLUGIN_COMMANDS
 from coding_agent.builtin.policy import AGENTS_ID, selected as plugin_selected
 from coding_agent.plugin_runtime.discovery import configured as plugin_configured
-from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, PROJECT_COMMANDS, visible_commands
+from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, LOCAL_COMMANDS, PROJECT_COMMANDS, visible_commands
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import export_text, known_keys, mask_known, redact
 from coding_agent.harness.preset import apply_preset, check_required
@@ -921,7 +921,10 @@ async def _chat(
             first_word = stripped.split(maxsplit=1)[0]
             if first_word not in {"/reload", "/exit", "/new", "/open"}:
                 refresh_extensions()
-            if first_word in PROJECT_COMMANDS:
+            if first_word in LOCAL_COMMANDS:
+                if first_word not in PROJECT_COMMANDS:
+                    feedback("项目命令不可用，原始输入未提交。", error=True)
+                    continue
                 # 多行输入也按本地命令处理，避免笔记或检索材料落入普通对话。
                 command_state = project_state[first_word]
                 try:

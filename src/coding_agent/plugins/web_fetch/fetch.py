@@ -9,7 +9,7 @@ from time import monotonic
 from urllib.parse import urljoin
 
 from ...core.web import WebError, url_parts
-from ...plugin_runtime.web_tools import Output
+from ...core.web_output import Output
 
 
 def html(text, url, fmt):

@@ -5,7 +5,7 @@ import json
 
 from agent_core.tools import Tool, ToolResult
 from ...core.export import redact
-from ...plugin_runtime.web_tools import Output, clean, render
+from ...core.web_output import Output, clean, render
 
 
 def digest(data):

@@ -4,6 +4,7 @@
 带斜杠或不带斜杠的副本而漏判。名称统一不带前导 `/`。
 """
 
+from ..builtin.compatibility import LOCAL_ONLY
 from ..builtin.policy import AGENTS_ID, selected
 from ..builtin.registry import PLUGIN_COMMANDS, PROJECT_COMMANDS, RESERVED_COMMANDS
 from ..plugin_runtime.discovery import configured
@@ -11,6 +12,7 @@ from ..plugin_runtime.discovery import configured
 from ..builtin.terminal_commands import HOST_COMMANDS, _GROUP_HELP
 
 
+LOCAL_COMMANDS = LOCAL_ONLY.union(PROJECT_COMMANDS)
 COMMANDS = {}
 for name, description in HOST_COMMANDS.items():
     if name == "/model":

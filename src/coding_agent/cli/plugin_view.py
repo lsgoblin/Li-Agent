@@ -7,7 +7,7 @@ import sys
 from prompt_toolkit import PromptSession
 
 from ..builtin.policy import selected
-from ..builtin.inventory import OPERATIONS
+from ..builtin.inventory import OPERATIONS, PACKAGES
 from ..builtin.registry import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
 from ..config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
@@ -181,6 +181,9 @@ async def inspect_turn(command, config, group, store, session_id, *, terminal=No
     messages = (await run_disk(store.load, session_id)).messages if session_id else []
     delegated = bool(session_id and await run_disk(store.delegated_from, session_id))
     agent = await AgentBuilder.build(config, group)
+    if command in ("/mcp", "/mcp tools") and (
+            "builtin.mcp" not in PACKAGES or not configured(agent.config, "builtin.mcp")):
+        raise ValueError("builtin.mcp 未启用")
     if command.startswith("/mcp"):
         from ..builtin.interfaces import interface
         if delegated or project_only(messages):

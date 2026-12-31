@@ -8,12 +8,16 @@ def test_standalone_tools():
     subprocess.run([sys.executable, "-c", """
 import asyncio
 import importlib
-import pkgutil
 import sys
 
-import coding_agent.tools as tools
-for module in pkgutil.walk_packages(tools.__path__, tools.__name__ + "."):
-    importlib.import_module(module.name)
+# Import the actual standalone implementations. An empty namespace in a developer
+# checkout must not make this check pass by walking zero files.
+for module in (
+    "filesystem.edit", "filesystem.read", "filesystem.read_image", "filesystem.write",
+    "search.discovery", "todo.tools", "web_fetch.fetch", "web_fetch.pdf_worker",
+    "web_search.search", "browser.browser", "mcp.tools",
+):
+    importlib.import_module("coding_agent.plugins." + module)
 
 from coding_agent.plugins.memory.tools import create_memory_tool
 from coding_agent.plugins.subagent.tools import create_delegate_tool

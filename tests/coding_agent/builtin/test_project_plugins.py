@@ -119,3 +119,12 @@ async def test_reader_does_not_enter_delegation(host, monkeypatch, capsys):
     monkeypatch.setattr(chat, "manage_children", lambda *_a, **_kw: pytest.fail("不能启用未挂载的委派"))
     text = await script(cfg, monkeypatch, capsys, "/subagents roles", "/subagents auto on", "/subagents start explore x")
     assert text.count("builtin.subagent 未启用") >= 3
+
+
+@pytest.mark.parametrize("command", ["/mcp", "/mcp tools"])
+async def test_status_uses_effective_preset_even_outside_chat(host, command, monkeypatch):
+    from coding_agent.builtin import interfaces
+
+    monkeypatch.setattr(interfaces, "interface", lambda *_: pytest.fail("不可激活未挂载的接口"))
+    with pytest.raises(ValueError, match="builtin.mcp 未启用"):
+        await plugin_view.inspect_turn(command, replace(host, preset="minimal"), None, None, None)

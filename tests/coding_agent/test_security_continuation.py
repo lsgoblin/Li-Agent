@@ -112,14 +112,15 @@ async def test_revocation_unknown_and_denied(config):
         raise OSError(config.api_key)
 
     async with agent.turn([]) as caps:
-        caps.scope.security = Security(store, sid, config)
-        bound = caps.scope.bind(backend, "external-private")
-        checked = await caps.scope.prepare(bound, {})
-        marker.touch()
-        assert not (await checked()).ok and not (await bound()).ok
-        marker.unlink()
-        with pytest.raises(OSError):
-            await bound()
+        with store.claim(sid):
+            caps.scope.bind_session(Security(store, sid, caps.config))
+            bound = caps.scope.bind(backend, "external-private")
+            checked = await caps.scope.prepare(bound, {})
+            marker.touch()
+            assert not (await checked()).ok and not (await bound()).ok
+            marker.unlink()
+            with pytest.raises(OSError):
+                await bound()
     events = security_report(store, sid)["events"]
     assert calls == [True]
     assert [e["phase"] for e in events] == [

@@ -13,6 +13,8 @@ TOOLS = MappingProxyType({
     "web_search": "builtin.web_search", "browser": "builtin.browser", "ls": "builtin.search",
     "delegate_task": "builtin.subagent",
 })
+# A missing local command must never become model input, including queued text.
+LOCAL_ONLY = frozenset(("/memory", "/knowledge"))
 COMMANDS = MappingProxyType({
     "/usage": "builtin.usage_monitor", "/plan": "builtin.plan", "/todo": "builtin.todo",
     "/review": "builtin.review", "/memory": "builtin.memory", "/knowledge": "builtin.knowledge",

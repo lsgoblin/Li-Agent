@@ -8,7 +8,7 @@ from typing import Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from ...core.web import Response, WebError, number, url_parts
-from ...plugin_runtime.web_tools import Output, clean
+from ...core.web_output import Output, clean
 
 
 @dataclass(frozen=True)
