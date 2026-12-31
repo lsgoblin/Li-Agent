@@ -1,0 +1,15 @@
+id = "builtin.todo"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "commands", "storage"]
+tools = ["todo"]
+commands = ["/todo"]
+requires = []
+optional = []
+provides = []
+explicit = true
+session_key = "tasks"
+restricted = ["child", "workspace"]
+[help]
+"/todo" = "查看当前会话待办"

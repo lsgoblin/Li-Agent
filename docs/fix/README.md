@@ -192,6 +192,7 @@
 | [FIX-176](#fix-176) | 缺陷 | 磁盘新建会话接受无效端点标识 | 2027-01-01 | 已修 |
 | [FIX-177](#fix-177) | 缺陷 | 替代循环漏报启动时 RPC 持续等待 | 2027-01-01 | 已修 |
 | [FIX-178](#fix-178) | 缺陷 | 项目记忆未获授权时显式停用仍显示命令 | 2027-01-01 | 已修 |
+| [FIX-179](#fix-179) | 缺陷 | 移除未选中的 Todo 后最小会话不能启动 | 2027-01-01 | 待修 |
 
 ---
 
@@ -1495,3 +1496,9 @@
 ## FIX-178 项目记忆未获授权时显式停用仍显示命令
 
 - 2027-01-01，已修。在未授予项目记忆访问权时，执行 `/plugins disable builtin.memory` 后，`/memory` 用法仍然显示。没有观察到未授权读取。[命令可见性与重新启用测试](../../tests/coding_agent/builtin/test_project_plugins.py)已通过。
+
+<a id="fix-179"></a>
+
+## FIX-179 移除未选中的 Todo 后最小会话不能启动
+
+- 2027-01-01，待修。在 a909d2b 移除 builtin/todo 或 tools/todo 后，minimal 构造轮次在集中导入时分别抛出 ImportError 和 ModuleNotFoundError，见[缺包对照](../history/log-20270101-plugin-packages.md#实测现状)。

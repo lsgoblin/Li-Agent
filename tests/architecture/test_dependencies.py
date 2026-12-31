@@ -95,3 +95,13 @@ def test_features_use_public_entry_points(graph):
                 continue
             assert not source.startswith("coding_agent.features."), (source, target)
             assert target == feature, (source, target)
+
+
+def test_private_plugin_modules_have_one_owner(graph):
+    prefix = "coding_agent.plugins."
+    assert any(name.startswith(prefix) for name in graph)
+    for name, imports in graph.items():
+        for target in imports:
+            if target.startswith(prefix):
+                owner = ".".join(target.split(".")[:3])
+                assert name == owner or name.startswith(owner + "."), (name, target)

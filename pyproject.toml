@@ -51,6 +51,9 @@ where = ["src"]
 include = ["agent_ai*", "agent_core*", "coding_agent*"]
 namespaces = false
 
+[tool.setuptools.package-data]
+"coding_agent" = ["plugins/**/*.toml", "plugins/**/resources/**/*", "bundles/*.toml", "profiles/*.toml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
