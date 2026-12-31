@@ -441,7 +441,7 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 
 ### 4.3 子 Agent 委派
 
-普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。主 Agent 一次委派一项，子 Agent 共用工作区，默认使用当前模型，在独立会话中执行。新子会话从委派说明开始。追问时保留自己的对话、工具结果和摘要，受上下文预算限制。它不会自动获得主会话历史。子任务最多使用父轮已开放的内置文件、搜索和 Bash 工具，权限最高为 default。不会借入父扩展，也不提供记忆、待办、Web、MCP 或再次委派的工具。会话中保存原工具和预算上限，重开后仍受当前宿主限制。没有原上限记录的旧委派会话按只读处理。普通 Bash 仍具备系统用户权限，工具列表限制无法阻止命令自行访问网络或文件。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
+普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。模型调用委派工具时一次委派一项，用户也可[并行运行只读任务](#并行运行只读任务)。子 Agent 共用工作区，默认使用当前模型，在独立会话中执行。新子会话从委派说明开始。追问时保留自己的对话、工具结果和摘要，受上下文预算限制。它不会自动获得主会话历史。子任务最多使用父轮已开放的内置文件、搜索和 Bash 工具，权限最高为 default。不会借入父扩展，也不提供记忆、待办、Web、MCP 或再次委派的工具。会话中保存原工具和预算上限，重开后仍受当前宿主限制。没有原上限记录的旧委派会话按只读处理。普通 Bash 仍具备系统用户权限，工具列表限制无法阻止命令自行访问网络或文件。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
 
 `delegate_task` 工具卡片显示任务说明、模型、子会话和执行状态。用 `/tree` 查看会话关联。子任务需要人工审批时，当前聊天显示子会话 ID、实际工作目录和命令。按 ↑/↓ 选择一次允许或拒绝，Enter 确认，Esc 拒绝。委派限时 180 秒，包含等待审批的时间。按 Ctrl+C 停止当前任务时，聊天同时停止子任务并等待清理。已进入工具执行但结果未确认时，仍按未决工具规则处理。
 
@@ -525,6 +525,55 @@ max_tool_calls = 12
 - 退出后用 `uv run li-agent chat --session 父会话ID` 重开原父会话，再用 `/subagents` 选择目标。临时会话不能跨进程接续。直接用 `/open` 打开子会话并独立发送新消息后，该会话与原委派的绑定解除，父会话仍可查看已交付的结果。
 - 「可续聊」表示历史记录满足条件，发送时仍要核对权限、模型、工作区、预算和占用。上一轮已取消、失败、未决或被插件屏蔽时不能续聊。如果子会话中断、没有终态也没有未决工具，先核实状态，再按普通恢复规则显式运行 `uv run li-agent resume 子会话ID`。恢复会请求模型。
 - 子会话原轮成功且父会话仍未收到结果时，在父会话用 `/subagents deliver 子会话ID` 补交。主模型发起的委派用 `/resume` 继续父任务。手动追问补交成功后可直接继续发消息。补交本身不请求模型，也不执行原工具。混合工具批次、未决子工具、已取消的委派、缺少原调用关联的旧日志都不能补交。已交付的结果不会重复追加。
+
+#### 并行运行只读任务
+
+在空闲的普通或全屏 Chat 输入以下单行命令，按项目实际文件名修改任务。每个成员有独立的子会话。宿主会先检查整组角色和权限，同时运行的成员最多两个，还受共用预算与并发上限限制。
+
+```text
+/subagents group start [{"item_id":"map","role":"explore","task":"在 entry.py 定位调用点"},{"item_id":"risk","role":"review","task":"审查 calc.py 的除零风险"}]
+/subagents group
+/subagents group show 组ID
+/subagents group stop 组ID risk
+/subagents group stop 组ID
+```
+
+用列表中的实际标识替换“组ID”。带成员名的停止只影响该成员。任务组按声明顺序交付，失败项不会被当作成功。父级需要委派权限，组成员只能使用获准的只读工具，不会继承父级项目记忆或知识库。此入口不支持后台运行、写入和审批。
+
+退出后重开原父会话，先用 `/subagents group show 组ID` 核对状态。所有成员的原始结果可验证而父会话未交付时，可尝试 `/subagents group deliver 组ID`。证据不足时显示 `blocked`，请人工核对，不会自动重跑。
+
+### 4.4 项目记忆
+
+先按[插件设置](#agent-预设与插件)启用 `builtin.memory` 并授权项目，在持久 Chat 完成一轮普通对话或打开已有会话。临时会话、子会话、规划模式、只读和仅工作区写入模式不能管理长期记忆。
+
+```text
+/memory propose 以后统一使用 uv run pytest
+/memory confirm 确认码
+/memory recall pytest
+/memory list
+/memory forget-id 笔记ID
+/memory reject
+```
+
+新增、合并和遗忘先展示差异，5 分钟内使用实际确认码才会写入。发现相近条目时用 `/memory confirm 确认码 keep` 保留两条，或用 `/memory confirm 确认码 replace 笔记ID` 替换指定旧文。版本冲突后要重新预览。`/memory auto on` 只在当前会话为后续明确的单句约定生成本地候选，默认关闭，用 `/memory auto off` 关闭。模型的保存和遗忘请求也需要用户在前台操作。
+
+旧列表在首次确认写入时升级，旧程序无法读取新格式。回退前请先在授权有效时核对并备份需要保留的原文。遗忘阻止笔记再次从记忆库注入，已发出的请求、旧会话和导出文件仍可能包含原文。详见[存储与迁移](../design/memory.md)。
+
+### 4.5 项目知识库
+
+在有文件读取权限的 Chat 中，指定工作区内的 UTF-8 Markdown 或纯文本文件，也可以预览一个目录。收录清单和发送给模型的材料分两次确认，确认码各自有效 5 分钟。
+
+```text
+/knowledge preview docs
+/knowledge index 收录确认码
+/knowledge search 发布回退
+/knowledge ask 发布失败后先做什么
+/knowledge send 发送确认码
+```
+
+`search` 在本地显示命中行。`ask` 先展示问题、片段和目标模型，请检查是否包含敏感内容。只有 `send` 才发送该问题和预览片段，不附带主对话历史或工具。回答下方的文件名与行号由本地核对。若在回答展示前原文发生变化或授权被撤销，本次回答和引用不会显示。已发出的请求无法撤回。
+
+`/knowledge list` 查看来源，`/knowledge refresh` 只刷新已收录文件。新文件需重新预览。`/knowledge remove docs` 撤销目录中已收录的路径，`/knowledge clear` 预览清库，`/knowledge clear 确认码` 删除本项目索引和授权，保留源文件。`/knowledge cancel` 放弃待确认操作。普通 Chat 在用户目录保存索引，临时 Chat 只在内存中保存，切换会话或退出时清理。详见[限制和授权](../design/knowledge.md)。
 
 ## 5. 会话保存、打开与恢复
 
@@ -867,6 +916,9 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | `/subagents auto [on\|off]`、`/subagents start 角色 [--model 模型] 任务` | [控制自动委派或手动新建](#43-子-agent-委派) |
 | `/subagents send ID 消息`、`/subagents steer ID 消息`、`/subagents follow ID 消息` | [追问、调整方向或排队](#43-子-agent-委派) |
 | `/subagents stop ID`、`/subagents deliver ID` | [单独停止或补交子任务](#43-子-agent-委派) |
+| `/subagents group`、`group start`、`group show`、`group stop`、`group deliver` | [运行和管理前台只读组](#并行运行只读任务) |
+| `/memory` | [预览、确认、召回、合并和遗忘项目笔记](#44-项目记忆) |
+| `/knowledge` | [授权来源、本地检索与带引用问答](#45-项目知识库) |
 | `/resume` | 恢复适用的未完成轮次 |
 | `/export 路径`、`/import 路径` | 导出或导入记录 |
 | `/exit` | 退出 |
