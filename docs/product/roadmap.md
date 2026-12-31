@@ -1,6 +1,6 @@
-# Li-Agent 产品复刻路线与任务进度
+# Li-Agent 产品路线与任务进度
 
-当前产品基线：`4a59508`；最近一次产品代码提交为 `4a59508`（Skills 历史/导出视图），文档提交为 `c510ac8`。目标是用 Python 复刻一个像 Pi Coding Agent 一样可日常使用的终端产品。
+Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追踪的任务](#task-ledger)、[五模块集成计划](#feature-plan)或[三层架构与插件化重构](#harness-refactor)。各项交付的源码范围以对应验收记录为准。
 
 本文件承担跨日期任务总表的职责：查已完成任务编号、剩余任务、交付顺序及验收记录；功能状态与统计见 [功能清单](features.md)。按日期的具体执行安排、状态、临时新增和完成情况见 [每日任务台账](../tasks/README.md)，当前首份为 [20261109-tasks.md](../tasks/20261109-tasks.md)。不另建重复的全量 task.md。
 
@@ -122,7 +122,7 @@
 
 **应用模块边界**　EXT-03、HAR-01、HAR-06 与 LOCAL-02.1 共用单轮执行与权限绑定流程。静态发现、单实例生命周期和工作区重载分开，现有委派流程通过功能模块接入。见[接入约定](../design/architecture.md#接入约定)和[架构调整记录](../history/log-20261229-architecture.md)。
 
-**插件化迁移**　[首日实现与验证](../history/log-20261218-plugin-runtime.md)覆盖默认组合、受信插件、工具过滤、技能和模板提供者、提示预览及预算检查。[第二阶段](../history/log-20261218-plugin-runtime.md#stage-two)已验证 Hook、配置与状态、预设与恢复、交互、管理命令、规划与待办、Review、记忆和委派。跨插件服务待实际消费方出现后排期。EXT-01～05、CTX-02～04、LOCAL-01、LOCAL-02 按[六阶段方案](../design/plugin-harness.md#phases)推进。下文的产品阶段与该方案的迁移阶段分别编号。
+**插件化迁移**　[首日实现与验证](../history/log-20261218-plugin-runtime.md)覆盖默认组合、受信插件、工具过滤、技能和模板提供者、提示预览及预算检查。[第二阶段](../history/log-20261218-plugin-runtime.md#stage-two)已验证 Hook、配置与状态、预设与恢复、交互、管理命令、规划与待办、Review、记忆和委派。[原六阶段方案](../design/plugin-harness.md#phases)保留原有任务编号。模型流和主循环作为 HAR-11 的首批消费场景，按[重构计划](#harness-refactor)单独跟踪。
 
 ### 4.8 非交互与程序集成
 
@@ -187,6 +187,28 @@
 | SCH-01 | [调度](../design/scheduler.md) | **SCH-01.1** 触发计算、持久认领、去重与对账。**SCH-01.2** 本地后台执行单项只读任务、暂停与重开。**SCH-01.3** 接入 FLOW-01.2，验证定时审查和故障恢复。 |
 
 先验证手动工作流，再验证定时触发。涉及无人值守委派的场景还依赖 LOCAL-02.4 的非交互入口。各项交付时补独立证据，联调不能代替分项验收。
+
+<a id="harness-refactor"></a>
+
+### 4.12 三层架构与插件化重构
+
+从[基线记录](../history/log-20270101-harness-baseline.md)开始，按[总体设计](../design/harness-refactor.md)和[服务契约草案](../design/plugin-services.md)逐步迁移。`HAR-R` 只标识工程迁移任务，保留原 HAR、BPL 和产品编号。已建立工作树和离线基线。以下实现与新增验证均待排期，文档中的接口尚未发布。
+
+| 编号与关联范围 | 交付顺序 | 切换前的验收条件 |
+| --- | --- | --- |
+| HAR-R0 · HAR-01、SES-03、LOCAL-01 | 固定原有行为 | [离线回归已记录](../history/log-20270101-harness-baseline.md#results)。仍需固定脱敏的旧日志、审批请求、工具顺序和用量样例，验证损坏及未决记录拒绝路径 |
+| HAR-R1 · HAR-11-01～09 | 在 `plugin_runtime` 中解析可信服务，先接默认实现 | 依赖缺失、版本不兼容、重名和环都能定位。取消时逆序清理，旧扩展仍能加载。默认组合的工具和提示与 R0 一致 |
+| HAR-R2 · HAR-01、HAR-11 | 按顺序切换模型适配器、默认循环和工具注册表工厂 | 主请求、子任务、摘要、历史切换、模型发现与档位探测使用正确目标。替换循环无法跳过授权或执行前日志。新增同类适配器不改调用者 |
+| HAR-R3 · HAR-10、LOCAL-01 | 分开会话回放与写入，接入存储和上下文服务 | 两种存储通过相同恢复检查，父子审计和预算仍生效。临时会话不落盘，旧日志只读查看无需执行插件，压缩后不重计 |
+| HAR-R4 · HAR-05～09、BPL | 先迁 [Review](../design/harness-refactor.md#review)，再迁 Plan、Todo、Usage、工具和提示贡献 | 禁用后命令、模型声明、提示和执行回调同时失效。预设只收紧权限，外部同名命令无特权。MCP 预览不启动进程 |
+| HAR-R5 · LOCAL-02、MEM-01、KB-01 | 隔离委派规则，按[分支差异](../history/log-20270101-harness-baseline.md#branches)逐项对照其他功能 | 单项委派的审批、取消、撤权和补交不回退。纳入任务组、记忆或知识库时分别复验后再联调，未集成项单列 |
+| HAR-R6 · HAR-01、EXT-03、API-01～03 | 由同一宿主装配入口与预设，做发布前对照 | CLI、SDK、RPC 的默认能力一致，保留各自会话绑定时机。验证三种预设、离线查看、取消清理、真实模型任务和回退演练 |
+
+**第一条端到端验收路径。** HAR-R2 完成后，先用现有 CLI、磁盘存储和 `minimal` 预设，在独立副本中放入带随机标记的文本。让真实模型使用 `read` 返回标记，重开后追问并核对原会话 ID、历史消息和累计用量。检查请求只声明 `read`、实际工具结果与文件一致、没有写入或命令执行。再禁用必需的模型提供者，验证执行被拒绝、历史仍可查看。这条路径通过后再迁移持久化实现。
+
+**实施与回退。** 小步分支从 `codex/refactor-harness` 的已核验提交切出，逐项合回重构分支。每步记录变更前后提交、执行路径、通过与跳过项、真实请求证据和回退位置。共享入口变动前先核对集成分支，避免两个分支各自覆盖对方的检查。工作流和调度仍按 [FLOW-01、SCH-01](#feature-plan) 另行排期。合回主线前核对代码差异、旧会话可用性与[回退条件](../design/harness-refactor.md#rollback)。
+
+**验证分工。** [依赖测试](../../tests/architecture/test_dependencies.py)检查静态导入，[服务用例](../design/plugin-services.md#verification)检查动态绑定和失败处理。真实模型回归至少分别覆盖 [工具执行后恢复](../../tests/coding_agent/test_resume_live.py)、[多批摘要](../../tests/coding_agent/test_summary_batches.py)、[分支摘要](../../tests/coding_agent/test_branch_summary.py)和[子角色独立模型](../../tests/coding_agent/test_subagent_roles_live.py)。模型行为以独立可核对的文件、日志、计量及返回内容为准。性能对照固定输入、模型和工作区副本，分别记录启动时间、首个响应、主请求与摘要用量、任务通过数。
 
 ## 5. 下一步建议与验收范围
 

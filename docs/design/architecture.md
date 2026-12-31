@@ -2,9 +2,11 @@
 
 Li-Agent 是用 Python 实现的终端编程 Agent，采用模块化单体架构，通过插件组合可选能力。模型适配、通用运行时和编程应用一起发布。功能与验收目标见[功能清单](../product/features.md)，交付顺序见[路线图](../product/roadmap.md)。
 
-阶段过程见 [文档导航](../README.md#3-阶段历史)。
+本文说明现有实现。关于可替换服务的目标与限制，见[重构提案](harness-refactor.md)和[决策 D36](decisions.md#d36)。阶段过程见[文档导航](../README.md#3-阶段历史)。
 
 ## 目录
+
+下图列出主要模块与入口。
 
 ```text
 Li-Agent/
@@ -14,6 +16,9 @@ Li-Agent/
 ├── src/
 │   ├── agent_ai/
 │   │   ├── __init__.py
+│   │   ├── catalog.py          # 模型目录与推理档位探测
+│   │   ├── native.py           # Anthropic 与 Gemini
+│   │   ├── responses.py        # OpenAI Responses
 │   │   ├── openai_compatible.py
 │   │   ├── tokenization.py
 │   │   ├── retry.py
@@ -52,6 +57,8 @@ Li-Agent/
 │       │   ├── chat.py
 │       │   ├── keys.py
 │       │   ├── main.py
+│       │   ├── rpc.py           # 标准输入输出上的 RPC 会话
+│       │   ├── rpc_tcp.py       # TCP 入口
 │       │   ├── setup.py          # 本地配置与环境诊断
 │       │   ├── completion.py     # Shell 补全脚本
 │       │   ├── render.py
@@ -120,18 +127,21 @@ coding_agent -> agent_core -> agent_ai
 
 ## 入口与数据流
 
-当前已接通的调用链为：
+CLI 按操作选择处理路径。查看会话列表与历史时无需进入模型循环。
 
 ```text
-__main__ / li-agent
-    -> cli.main：解析 run / resume / chat / sessions / show
-    -> config：读取应用配置
-    -> app.run_task / submit_turn / resume_task：绑定会话、模型与上下文策略
-    -> harness.builder.AgentBuilder 构建 AgentRuntime，turn 提供预检和执行共享的 AgentCapabilities
-    -> AgentCapabilities.execution_tools 在会话锁内绑定执行权限
-    -> harness.runner.run_turn 连接消息准备、模型流、插件事件、计量和会话检查点
-    -> agent_core.loop.run：恢复状态、准备发送视图、工具前写日志、稳定边界保存
+__main__ / li-agent → cli.main
+    ├── sessions / show → _offline_store → 列表或历史
+    └── run / resume / chat
+          → config                                     读取配置
+          → app.run_task / submit_turn / resume_task   绑定会话、模型与上下文策略
+          → AgentBuilder → AgentRuntime.turn           取得本轮 AgentCapabilities
+          → AgentCapabilities.execution_tools          持锁绑定工具
+          → harness.runner.run_turn                    连接模型流、计量和检查点
+          → agent_core.loop.run                        推进模型与工具循环
 ```
+
+**实现选择。** [app.py](../../src/coding_agent/app.py) 直接导入 `agent_core.loop.run`。`_configured_stream` 按协议选择 `stream_chat`、`stream_responses` 或 `stream_native`，主请求和摘要共用这个选择函数。`switch_model` 另行校验目标协议与历史的兼容性。[runner.py](../../src/coding_agent/harness/runner.py) 通过参数取得循环和模型流。[PluginContext](../../src/coding_agent/plugin_runtime/context.py) 提供贡献注册与生命周期接口，当前没有用于替换这些实现的通用服务目录。
 
 CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑定工作区和技能目录。恢复、追问、压缩与分支摘要检查以会话保存的工作区为准。`Config.from_env` 保留用户运行设置和环境覆盖信息，跨工作区时重新应用目标项目获准的运行设置。直接构造的 `Config` 使用宿主提供的值。跨项目撤掉一次性许可，保留显式禁止。配置记录解析时的工作区和项目根。若项目根在构建后改变，旧运行时在加载扩展前拒绝开始下一轮，须按新项目重新构建。
 

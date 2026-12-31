@@ -2,7 +2,7 @@
 
 **设计目标**　构建一个兼容主流 Agent 扩展生态、支持插件化组合的轻量级 Python Agent Harness。先让一套运行时通过配置构建 Coding、Minimal、Review 三种 Agent。外部生态适配另行规划。
 
-这是已确认的目标设计。目录、接口和命令均为规划。现有实现见[项目架构](architecture.md)，交付状态见[产品功能清单](../product/features.md)，阶段安排见[路线图](../product/roadmap.md)。
+**原六阶段方案。** 本页保留 HAR 与 BPL 原始编号、范围和验收依据。文中的目录、接口和命令属于原设计，当前支持范围见[项目架构](architecture.md)和[功能清单](../product/features.md)。后续服务替换与装配顺序见[重构设计](harness-refactor.md)和[迁移计划](../product/roadmap.md#harness-refactor)。
 
 [目录与边界](#layout) · [运行流程](#flow) · [六阶段实施](#phases) · [内置插件](#builtin) · [功能清单](#requirements) · [验收](#acceptance)
 
@@ -357,6 +357,8 @@ HAR 编号定义宿主与插件的接口，BPL 编号标识使用接口的内置
 
 ### HAR-11 插件服务与依赖管理
 
+原清单记录通用依赖需求。后续按[服务契约草案](plugin-services.md#selection)先验证宿主选择的模型适配器与循环，服务查找限于已声明且获准的依赖。
+
 | 编号 | 优先级 | 功能要求 |
 |---|---|---|
 | HAR-11-01 | P2 | 共享服务注册 |
@@ -438,6 +440,6 @@ HAR 编号定义宿主与插件的接口，BPL 编号标识使用接口的内置
 | 复杂任务 | 使用真实模型完成多步骤任务，以独立结果检查验证 |
 | 现有功能 | 对照迁移前基线跑回归与真实任务，单列原有失败、跳过和未覆盖项 |
 
-## 7. 范围边界
+## 7. 原方案的范围边界
 
 当前范围保留本地受信扩展和已有 wheel 管理。暂缓 Pi TypeScript、Claude Code 和 Gemini CLI 插件兼容、MCP 客户端、Node.js 插件宿主、第三方市场、GitHub 与 PyPI 远程安装、独立插件 SDK 软件包发布、完整依赖注入框架、非受信任插件进程隔离及多 Agent 团队协作。已有单次子 Agent 委派仍按 BPL-07 迁移。

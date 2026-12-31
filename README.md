@@ -164,7 +164,8 @@ uv run python -m evals.runner --list
 
 - **使用** · [配置参考](docs/product/manual.md#3-配置参考) · [命令速查](docs/product/manual.md#9-命令速查) · [功能清单与已知限制](docs/product/features.md#15-已知限制)
 - **实现** · [提示词组装](docs/spec/context.md#系统提示与规则发现) · [工具](docs/spec/tools.md) · [审批](docs/spec/approval.md) · [运行事件](docs/spec/runtime-events.md)
-- **扩展** · [项目扩展加载条件](docs/spec/context.md#可执行项目扩展) · [插件化设计](docs/design/plugin-harness.md) · [设计决策](docs/design/decisions.md)
+- **扩展** · [项目扩展加载条件](docs/spec/context.md#可执行项目扩展) · [现有模块与接入约定](docs/design/architecture.md#接入约定) · [设计决策](docs/design/decisions.md)
+- **重构提案** · [三层架构与插件组合](docs/design/harness-refactor.md) · [服务契约草案](docs/design/plugin-services.md) · [迁移顺序与验收](docs/product/roadmap.md#harness-refactor)
 
 ## 许可证
 
