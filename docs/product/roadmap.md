@@ -192,21 +192,21 @@ Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追�
 
 ### 4.12 三层架构与插件化重构
 
-从[基线记录](../history/log-20270101-harness-baseline.md)开始，按[总体设计](../design/harness-refactor.md)和[服务契约草案](../design/plugin-services.md)逐步迁移。`HAR-R` 只标识工程迁移任务，保留原 HAR、BPL 和产品编号。已建立工作树和离线基线。以下实现与新增验证均待排期，文档中的接口尚未发布。
+从[基线记录](../history/log-20270101-harness-baseline.md)开始，在独立重构分支完成下列研发步骤。`HAR-R` 保留原 HAR、BPL 和产品编号。实现范围、回归和回退证据见[验收记录](../history/log-20270101-harness-refactor.md)，配置见[服务契约](../spec/harness-services.md)。
 
 | 编号与关联范围 | 交付顺序 | 切换前的验收条件 |
 | --- | --- | --- |
-| HAR-R0 · HAR-01、SES-03、LOCAL-01 | 固定原有行为 | [离线回归已记录](../history/log-20270101-harness-baseline.md#results)。仍需固定脱敏的旧日志、审批请求、工具顺序和用量样例，验证损坏及未决记录拒绝路径 |
-| HAR-R1 · HAR-11-01～09 | 在 `plugin_runtime` 中解析可信服务，先接默认实现 | 依赖缺失、版本不兼容、重名和环都能定位。取消时逆序清理，旧扩展仍能加载。默认组合的工具和提示与 R0 一致 |
-| HAR-R2 · HAR-01、HAR-11 | 按顺序切换模型适配器、默认循环和工具注册表工厂 | 主请求、子任务、摘要、历史切换、模型发现与档位探测使用正确目标。替换循环无法跳过授权或执行前日志。新增同类适配器不改调用者 |
-| HAR-R3 · HAR-10、LOCAL-01 | 分开会话回放与写入，接入存储和上下文服务 | 两种存储通过相同恢复检查，父子审计和预算仍生效。临时会话不落盘，旧日志只读查看无需执行插件，压缩后不重计 |
-| HAR-R4 · HAR-05～09、BPL | 先迁 [Review](../design/harness-refactor.md#review)，再迁 Plan、Todo、Usage、工具和提示贡献 | 禁用后命令、模型声明、提示和执行回调同时失效。预设只收紧权限，外部同名命令无特权。MCP 预览不启动进程 |
-| HAR-R5 · LOCAL-02、MEM-01、KB-01 | 隔离委派规则，按[分支差异](../history/log-20270101-harness-baseline.md#branches)逐项对照其他功能 | 单项委派的审批、取消、撤权和补交不回退。纳入任务组、记忆或知识库时分别复验后再联调，未集成项单列 |
-| HAR-R6 · HAR-01、EXT-03、API-01～03 | 由同一宿主装配入口与预设，做发布前对照 | CLI、SDK、RPC 的默认能力一致，保留各自会话绑定时机。验证三种预设、离线查看、取消清理、真实模型任务和回退演练 |
+| HAR-R0 · HAR-01、SES-03、LOCAL-01 | 固定原有行为 | 已固定 v1、v2 Bash 和 MCP 日志与审批向量，双向验证 12 个日志前缀，检查未决重放和截断尾行 |
+| HAR-R1 · HAR-11-01～09 | 可信服务目录 | 已覆盖依赖缺失、冲突、版本、环、作用域、取消回收和旧扩展。项目插件不能覆盖核心服务 |
+| HAR-R2 · HAR-01、HAR-11 | 模型、循环和工具工厂 | 已接入四种协议、目录和探测，默认及串行循环共用请求决策、执行前记录和结果核验。真实请求覆盖兼容协议 |
+| HAR-R3 · HAR-10、LOCAL-01 | 会话回放、存储和上下文 | 两种存储共用日志回放和安全事务。真实临时会话、摘要和审批接续通过 |
+| HAR-R4 · HAR-05～09、BPL | 命令、工具和提示贡献 | 宿主核验命令来源后接收 Review、Plan、Todo 和 Usage 的操作请求。禁用、同名命令、预设与 MCP 预览受测 |
+| HAR-R5 · LOCAL-02、MEM-01、KB-01 | 委派与项目能力 | 已合入任务组、项目记忆和知识库，委派与组编排分别落在 `children.py` 与 `groups.py`。复验暂停、补交、撤权与同会话联动 |
+| HAR-R6 · HAR-01、EXT-03、API-01～03 | 入口装配和回退 | CLI、SDK、RPC 复用服务。六组提示与工具对照、三预设回退、真实读取和重开已验证。发布和主线合并单列 |
 
-**第一条端到端验收路径。** HAR-R2 完成后，先用现有 CLI、磁盘存储和 `minimal` 预设，在独立副本中放入带随机标记的文本。让真实模型使用 `read` 返回标记，重开后追问并核对原会话 ID、历史消息和累计用量。检查请求只声明 `read`、实际工具结果与文件一致、没有写入或命令执行。再禁用必需的模型提供者，验证执行被拒绝、历史仍可查看。这条路径通过后再迁移持久化实现。
+**端到端验收。** [最小会话](../../tests/coding_agent/test_harness_live.py)使用 CLI 和 `minimal` 读取随机标记，以 SDK 重开追问并检查 ID、历史、工具、用量与工作区。缺失模型服务时拒绝新请求，已有历史仍可读。
 
-**实施与回退。** 小步分支从 `codex/refactor-harness` 的已核验提交切出，逐项合回重构分支。每步记录变更前后提交、执行路径、通过与跳过项、真实请求证据和回退位置。共享入口变动前先核对集成分支，避免两个分支各自覆盖对方的检查。工作流和调度仍按 [FLOW-01、SCH-01](#feature-plan) 另行排期。合回主线前核对代码差异、旧会话可用性与[回退条件](../design/harness-refactor.md#rollback)。
+**实施与回退。** 在 `codex/refactor-harness` 合入本地 `codex/features-integration` 后分工开发，共享入口按文件和职责复核。`b3c82ef` 可用于对照三项功能集成后的旧实现。工作流和调度按 [FLOW-01、SCH-01](#feature-plan) 另行排期。合回主线前核对代码差异、旧会话可用性与[回退条件](../design/harness-refactor.md#rollback)。
 
 **验证分工。** [依赖测试](../../tests/architecture/test_dependencies.py)检查静态导入，[服务用例](../design/plugin-services.md#verification)检查动态绑定和失败处理。真实模型回归至少分别覆盖 [工具执行后恢复](../../tests/coding_agent/test_resume_live.py)、[多批摘要](../../tests/coding_agent/test_summary_batches.py)、[分支摘要](../../tests/coding_agent/test_branch_summary.py)和[子角色独立模型](../../tests/coding_agent/test_subagent_roles_live.py)。模型行为以独立可核对的文件、日志、计量及返回内容为准。性能对照固定输入、模型和工作区副本，分别记录启动时间、首个响应、主请求与摘要用量、任务通过数。
 

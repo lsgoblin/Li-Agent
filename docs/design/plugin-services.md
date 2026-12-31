@@ -1,10 +1,10 @@
-# 插件服务与依赖契约草案
+# 插件服务与依赖设计
 
-**设计提案** · 源码基线 `7a83d18` · 2027-01-01 · 对应 [HAR-11](plugin-harness.md#har-11-插件服务与依赖管理)
+**服务设计** · [服务接口与配置](../spec/harness-services.md) · [HAR-11](plugin-harness.md#har-11-插件服务与依赖管理)
 
 [总体设计](harness-refactor.md) · [选择规则](#selection) · [作用域](#scopes) · [执行约束](#execution) · [验收用例](#verification)
 
-当前 [PluginContext](../../src/coding_agent/plugin_runtime/context.py) 支持工具、命令、提示、事件、钩子、生命周期、配置、存储和 UI 等能力。[register_plugins](../../src/coding_agent/plugin_runtime/api.py) 校验后同步调用 `register(ctx)`。当前没有下文的服务声明与配置接口。示例用于评审，不能直接写入用户设置、插件清单或预设。
+当前 [PluginContext](../../src/coding_agent/plugin_runtime/context.py) 支持工具、命令、提示、事件、钩子、生命周期、配置、存储和 UI 等能力。[register_plugins](../../src/coding_agent/plugin_runtime/api.py) 校验后同步调用 `register(ctx)`。可信宿主通过 [Service](../../src/coding_agent/profile.py) 另行描述服务和依赖，用户可用 [profiles.toml](../product/manual.md#harness-profile) 选择内置实现。
 
 ## 1. 如何选择扩展方式
 
@@ -16,33 +16,33 @@
 | 记录工具完成耗时 | 事件订阅 | 只读事件副本。观察者异常不撤销已提交的结果 |
 | 插件要求拒绝一次工具调用 | 决策钩子 | 只能收紧宿主许可。检查失败或未明确允许时拒绝，取消向上传播 |
 
-共用纯函数直接导入。消费者只接收声明过且获准的操作，不传全局服务字典、完整 `Config`、任意会话写入器或宿主密钥集合。需要强制执行的检查由受控调用入口完成，即使没有观察者也必须生效。
+服务工厂只能从注入映射中取得声明过的依赖。协议适配器只取得该目标的模型参数。宿主自身的工作区、预算与存储操作依然可以使用配置和后端。受控入口在没有事件观察者时也要完成权限检查。
 
 <a id="selection"></a>
 ## 2. 服务声明与选择
 
 **插件身份与服务名分开。** 插件 ID 标识插件，服务名标识调用接口。一个插件可提供多个服务，多个插件也可提供同一接口。宿主核定来源、入口指纹和授权，不能仅凭 ID 信任实现。现有 [PluginDescriptor](../../src/coding_agent/plugin_runtime/types.py) 的 `api_version` 约束注册协议，服务接口的主版本须与消费方声明一致。
 
-| 拟议字段 | 解释 | 例子 |
+| 服务字段 | 解释 | 例子 |
 | --- | --- | --- |
-| `provides` | 可提供的服务名、接口主版本、实现标识和作用域 | `loop@1`，实现 `default`，轮次 |
-| `requires` | 激活前必须可用的依赖及版本 | 运行一轮需要受控的模型请求和工具执行操作 |
-| `optional` | 可缺省的依赖和缺省行为 | 无模型目录接口时列出已配置模型，不发探测请求 |
-| `capabilities` | 向宿主申请的操作种类，沿用权限检查 | 注册工具不自动获得网络、文件或会话写入权限 |
+| `plugin_id`、`name`、`version`、`scope` | 插件身份、接口名、接口主版本和作用域 | `builtin.loop.serial`，`loop`，1，应用级工厂 |
+| `requires` | 需要的服务名称，当前消费者统一要求版本 1 | 默认上下文需要 `context.policy` 和 `context.summary` |
+| `optional` | 未登记时可以省略的依赖 | 服务存在但版本不兼容时仍须拒绝 |
+| `create`、`activate` | 同步工厂和可选的异步轮次资源 | 预览只创建声明，执行时才取得资源 |
 
 ### 一份可核对的装配样例
 
-下表中的名字是设计示例。首批只由宿主可信清单发布核心服务，项目插件没有覆盖核心服务的权限。
+下表列出部分内置实现。项目插件没有覆盖核心服务的权限。
 
 | 插件 ID | 提供接口 | 实现标识 | 生效条件 |
 | --- | --- | --- | --- |
 | `builtin.loop.default` | `loop@1` | `default` | 用现有 `agent_core.loop.run` 实现 |
-| `builtin.model.openai` | `model@1` | `openai` | 当前目标使用 OpenAI 兼容协议 |
-| `builtin.model.responses` | `model@1` | `responses` | 当前目标使用 Responses 协议 |
+| `builtin.model.openai` | `model.openai@1` | `openai` | 当前目标使用 OpenAI 兼容协议 |
+| `builtin.model.responses` | `model.responses@1` | `responses` | 当前目标使用 Responses 协议 |
 | `builtin.session.disk` | `session_store@1` | `jsonl` | 持久会话，工作区与存储目录合法 |
 | `builtin.session.memory` | `session_store@1` | `memory` | 明确要求临时会话 |
 
-以下 TOML 只示意宿主如何选取表中的提供者。模型别名、请求模型名、协议和端点继续由现有模型配置决定。多个协议可以同时注册，每次请求只绑定一个适配器。
+把以下 TOML 放在用户目录的 `.coding-agent/profiles.toml`。模型别名、请求模型名、协议和端点继续由现有模型配置决定。
 
 ```toml
 [profile.terminal]
@@ -55,7 +55,7 @@ openai = "builtin.model.openai"
 responses = "builtin.model.responses"
 ```
 
-例如同一个终端会话从 `openai` 切到 `responses`，先用目标适配器校验历史，必要时确认跨端点传输。成功后下一轮才使用新适配器。若请求的是示例未配置的原生协议，应报告该协议缺少提供者。正式默认组合还要覆盖已有 Anthropic 与 Gemini 路径。
+例如同一个终端会话从 `openai` 切到 `responses`，先用目标适配器校验历史，必要时确认跨端点传输。成功后下一轮才使用新适配器。未列出的协议沿用内置实现。显式指定不可用的提供者时停止对应操作。
 
 ### 解析和发布顺序
 
@@ -102,14 +102,14 @@ responses = "builtin.model.responses"
 
 ### 存储与恢复
 
-[磁盘存储](../../src/coding_agent/core/session.py)与[内存存储](../../src/coding_agent/core/memory_session.py)共用历史规则。替代后端需支持锁、执行前记录、检查点、审批绑定、累计计量、只读回放及未决状态检查。现有 [安全账本](../../src/coding_agent/core/security.py) 还依赖存储的内部路径、根目录或内存字段。先定义父子预算预留与审计更新的原子操作，再允许替换后端。
+[磁盘存储](../../src/coding_agent/core/session.py)与[内存存储](../../src/coding_agent/core/memory_session.py)共用历史规则。替代后端需支持锁、执行前记录、检查点、审批绑定、累计计量、只读回放及未决状态检查。[安全账本](../../src/coding_agent/core/security_log.py) 通过后端的 `security_transaction` 原子更新父子预算与审计记录。
 
 恢复沿用原后端与日志格式。不可用时明确报告原因，禁止自动创建同名空会话。检查旧 v1 快照与 v2 增量记录的读取、损坏记录拒绝和原有写入限制。存在 `requires_approval`、`no_progress` 或 `interrupted_tools` 时，普通恢复保持拒绝。未知副作用禁止重放。只读历史不调用模型或业务插件。
 
 <a id="verification"></a>
 ## 5. 验收用例
 
-下表是拟补充的用例。链接指向可复用的当前测试，不能据此认定新契约已经实现。
+下表给出验证场景和既有对照入口。服务依赖和替换测试分别见[服务解析](../../tests/coding_agent/plugin_runtime/test_services.py)、[启动组合](../../tests/coding_agent/harness/test_profiles.py)和[执行保护](../../tests/coding_agent/harness/test_logged_tools.py)。
 
 | 输入或故障 | 必须观察到的结果 | 对照入口 |
 | --- | --- | --- |

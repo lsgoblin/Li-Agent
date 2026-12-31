@@ -185,6 +185,36 @@ uv run li-agent trust-project --workspace D:/work/demo --deny
 
 缺少可加载的文件或缺少键时回退到较低层。JSON 语法及结构错误、`runtime` 中的未知键会报错。只有最终选中的值会检查类型和范围，所选值无效时停止启动并指出来源与键，组合预算错误列出三个来源。提示省略设置值。
 
+<a id="harness-profile"></a>
+
+### 启动组合
+
+同一台机器可以保留多套配置。例如，把下面的内容写入用户目录下的 `~/.coding-agent/profiles.toml`，就能按需打开只读、临时的终端会话。
+
+```toml
+[profile.reader]
+entry = "builtin.entry.chat"
+loop = "builtin.loop.serial"
+session_store = "builtin.session.memory"
+preset = "minimal"
+
+[profile.review]
+entry = "builtin.entry.fullscreen"
+preset = "review"
+```
+
+```powershell
+uv run li-agent --profile reader services
+uv run li-agent --profile reader run "请读取 README.md，说明如何启动"
+uv run li-agent --profile review
+```
+
+`--profile` 写在子命令前。`services` 离线列出各服务及默认预设，无需 API 密钥。示例中 `reader` 仅开放 `read`，退出后不保留可重开的磁盘会话。`review` 省略命令时打开全屏 Chat。显式指定 `run`、`chat` 或 `rpc` 会使用指定入口。`builtin.entry.rpc` 只使用标准输入输出，不监听端口。
+
+想让服务选择成为默认值，可在用户 `~/.coding-agent/settings.json` 中设置 `"harnessProfile": "reader"`。直接运行 `li-agent` 仍要求交互终端，只有显式的 `--profile 名称` 才根据 `entry` 改变默认启动入口。项目设置和 `.env` 不能指定启动组合。显式 `--preset` 优先于组合中的默认预设，原会话的预设绑定和宿主权限限制继续生效。
+
+如果启动组合不可用，用 `li-agent --profile 名称 services` 核对拼写和协议。修复前仍可用 `li-agent history 会话ID` 查看已有磁盘历史。使用内存组合时不能通过创建同名新会话找回历史。各键的默认值和 Python 嵌入方式见[服务接口](../spec/harness-services.md)。
+
 ### Agent 预设与插件
 
 `uv run li-agent chat --preset minimal` 只提供读取工具。默认 `coding` 由宿主选择工具，`review` 只读，搜索还要求宿主启用。SDK 可用 `AgentSession(config, preset="review")`。已有会话恢复绑定的组合。必需插件缺失、版本或授权变化时，先恢复原组合或新建会话，未决操作不会自动重放。
@@ -204,7 +234,8 @@ read_only = true
 - `tool_policy` 随工具组合变化。看到 `notes_boundary` 表示当前没有托管笔记工具，模型被提示不要猜测其存储路径。这不会禁止读取用户指定的普通文件。
 - `/prompt show` 在遮盖位置显示占位符，隐藏项目规则、笔记、自定义角色、技能目录和外部内容。工作区路径仍可见。仅在本地交互终端使用 `/prompt show raw` 并在独立提示中输入大写 `SHOW` 才能展开。其他输入或取消均不展示原文。已知凭据仍会过滤，注意终端回滚和屏幕共享。
 - 用 `/presets`、`/plugins`、`/plugins info ID`、`/tools`、`/capabilities`、`/prompt sections` 检查实际组合。`/plugins doctor` 查看诊断，`/usage` 按模型汇总请求，缺失用量显示未知。
-- 用 `/plugins disable ID` 临时停用，`/plugins enable ID` 仅恢复允许的选择。`/plugins reload` 在空闲时重载，已绑定的组合不能任意切换。
+- 要调整已绑定会话的插件组合，先用 `/new` 新建会话。用 `/plugins disable ID` 临时停用，`/plugins enable ID` 只能恢复本次停用且仍获允许的插件。`/plugins reload` 在空闲时重载。
+- 例如输入 `/plugins disable builtin.review` 后，`/review` 会从帮助和补全中消失，手动输入也不会生成草稿。停用插件不会把命令名让给外部扩展，也不会解除已有只读限制。
 - `/plan on` 进入只读规划，`/plan off` 恢复预设限制，宿主强制规划仍有效。在新 Coding 会话输入 `/review 范围`，核对草稿后发送。按需在允许列表包含 `builtin.todo`，模型可维护当前会话清单，`/todo` 查看进度。
 - 记忆默认关闭。显式选择 `builtin.memory` 后，还需在用户 `~/.coding-agent/settings.json` 中配置 `{"memoryProjects":{"/项目绝对根路径":true}}` 或由宿主授权。每项目最多 32 条，每条最多 500 字，最近 5 条可进入模型提示。只保存允许发给模型的内容，勿记录凭据。撤权停止访问，删除笔记需在授权有效时执行。
 
@@ -528,6 +559,8 @@ max_tool_calls = 12
 
 #### 并行运行只读任务
 
+任务组需要同时启用 `builtin.agents` 和 `builtin.subagent`。只想保留单项委派时，可在新会话输入 `/plugins disable builtin.agents`。停用后无法启动或补交任务组，仍可查看已有组，并在原前台停止运行中的组。停用 `builtin.subagent` 会同时关闭单项委派和任务组的执行入口。
+
 在空闲的普通或全屏 Chat 输入以下单行命令，按项目实际文件名修改任务。每个成员有独立的子会话。宿主会先检查整组角色和权限，同时运行的成员最多两个，还受共用预算与并发上限限制。
 
 ```text
@@ -543,6 +576,8 @@ max_tool_calls = 12
 退出后重开原父会话，先用 `/subagents group show 组ID` 核对状态。所有成员的原始结果可验证而父会话未交付时，可尝试 `/subagents group deliver 组ID`。证据不足时显示 `blocked`，请人工核对，不会自动重跑。
 
 ### 4.4 项目记忆
+
+默认可以输入 `/memory` 查看用法。即使尚未授权，输入 `/plugins disable builtin.memory` 也会隐藏该命令。用 `/plugins enable builtin.memory` 恢复本次停用的入口时，原有授权范围保持不变。
 
 先按[插件设置](#agent-预设与插件)启用 `builtin.memory` 并授权项目，在持久 Chat 完成一轮普通对话或打开已有会话。临时会话、子会话、规划模式、只读和仅工作区写入模式不能管理长期记忆。
 
@@ -560,6 +595,8 @@ max_tool_calls = 12
 旧列表在首次确认写入时升级，旧程序无法读取新格式。回退前请先在授权有效时核对并备份需要保留的原文。遗忘阻止笔记再次从记忆库注入，已发出的请求、旧会话和导出文件仍可能包含原文。详见[存储与迁移](../design/memory.md)。
 
 ### 4.5 项目知识库
+
+知识库命令由 `builtin.knowledge` 提供。若预设使用 `enabled_plugins` 允许列表，需同时保留 `builtin.knowledge` 和提供文件读取的 `builtin.filesystem`。用 `/plugins info builtin.knowledge` 查看当前选择。停用知识库会隐藏 `/knowledge` 并阻止执行，磁盘上的索引仍保留。切换插件组合会清空当前临时 Chat 的内存索引，旧确认码也会失效。
 
 在有文件读取权限的 Chat 中，指定工作区内的 UTF-8 Markdown 或纯文本文件，也可以预览一个目录。收录清单和发送给模型的材料分两次确认，确认码各自有效 5 分钟。
 

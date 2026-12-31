@@ -18,6 +18,8 @@ description: 票据归档：生成带归档编号的回执时使用。
 
 ## 发现与顺序
 
+宿主先核对 `builtin.skills` 的启用状态。停用后跳过全部技能扫描，包含显式指定的路径。新轮次不继承旧目录的命令、模型提示或附加读取授权。已保存的消息仍按原文回放。提示模板由 `builtin.templates` 独立控制。见[资源隔离测试](../../tests/coding_agent/builtin/test_resources.py)。
+
 默认发现用户 `~/.coding-agent/skills`、`~/.agents/skills` 及可信项目 `.coding-agent/skills`、`.agents/skills`。用户与可信项目的静态资源包 `skills/` 目录也参与发现，见[扩展包契约](packages.md)。项目 `.agents` 从工作目录向上查到 Git 根，无 Git 时止于工作目录。私有技能根接受直接 `.md`；兼容 `.agents/skills` 根只发现含 `SKILL.md` 的目录。技能根命中后不再将内部 references/scripts 当成独立技能。没有默认导入 Codex/Claude 目录。
 
 同名首个保留；发现顺序为 CLI/环境额外路径 → 项目配置路径 → 项目自动来源 → 项目包 → 用户配置路径 → 用户自动来源 → 用户包。重复真实文件去重，冲突/无效文件/失效路径有诊断。

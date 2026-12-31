@@ -1,17 +1,17 @@
 # Li-Agent 三层架构与插件化重构
 
-**设计提案** · 源码基线 `7a83d18` · 分支 `codex/refactor-harness` · 2027-01-01
+**设计与实现** · 源码基线 `7a83d18` · 分支 `codex/refactor-harness` · [实际服务接口](../spec/harness-services.md)
 
 **目标是让同一套代码按配置组装出不同的 Agent。** 三个 Python 包约束代码的依赖方向。插件声明能提供什么、需要什么，由应用在启动和每轮开始前选择实现。新增一个模型适配器、切换一个循环、关闭一项功能，都应该有明确且可测试的修改范围。
 
-[现有实现](architecture.md#入口与数据流) · [服务契约草案](plugin-services.md) · [分步迁移与验收](../product/roadmap.md#harness-refactor) · [基线记录](../history/log-20270101-harness-baseline.md)
+[现有实现](architecture.md#入口与数据流) · [服务设计](plugin-services.md) · [分步迁移与验收](../product/roadmap.md#harness-refactor) · [基线记录](../history/log-20270101-harness-baseline.md)
 
 <a id="starting-point"></a>
 ## 1. 先看一次真实调用
 
-在 [app._execute](../../src/coding_agent/app.py) 中，应用创建工具执行表，再将 `run_loop=run` 和 `raw_stream=_configured_stream(config)` 传给 [run_turn](../../src/coding_agent/harness/runner.py)。循环和模型流已经可以作为参数传递。第一处改动应当放在**由谁选择这两个参数**上，保留现有的调用顺序、工具实现和会话格式。
+[AgentBuilder](../../src/coding_agent/harness/builder.py) 在工作区和预设确定后解析依赖。[AgentRuntime.turn](../../src/coding_agent/harness/runtime.py) 在每轮打开所选服务。[app._execute](../../src/coding_agent/app.py) 将本轮循环、模型流和已绑定的工具交给 [run_turn](../../src/coding_agent/harness/runner.py)。以下比较重构前后的调用位置。
 
-| 当前由谁决定 | 目标改动 | 保留的行为 |
+| 基线中的职责 | 重构后的分工 | 保留的行为 |
 | --- | --- | --- |
 | `app._configured_stream` 选择协议，`switch_model` 另外检查历史 | 同一个模型适配器提供流和目标协议的历史检查 | 端点确认、图片校验、摘要计量、失败时维持原选择 |
 | `app._execute` 直接传入 `agent_core.loop.run` | 宿主注入唯一选中的循环，并只交给它受控的模型与工具操作 | 受保护暂停、执行前日志、按请求顺序配对、取消收尾 |
@@ -44,7 +44,7 @@ coding_agent ─────────────────► agent_ai
 
 ### 应用层内部如何分工
 
-以下按现有目录标出重构目标。只在有独立职责和测试时拆文件。
+应用层按职责组织。依赖方向由[静态测试](../../tests/architecture/test_dependencies.py)核验。
 
 ```text
 coding_agent/
@@ -67,7 +67,7 @@ coding_agent/
 <a id="composition"></a>
 ## 3. 配置如何产生一个 Agent
 
-启动组合（profile）是拟新增的宿主选择，决定入口和可用的服务实现。现有 [AgentPreset](../../src/coding_agent/harness/preset.py) 决定某个会话使用哪些能力。项目可选的预设只在宿主授权内生效，不能指定任意 Python 入口或替换审批与存储实现。
+启动组合（profile）由可信宿主选择，决定入口和可用的服务实现。现有 [AgentPreset](../../src/coding_agent/core/preset.py) 决定某个会话使用哪些能力。项目可选的预设只在宿主授权内生效，不能指定任意 Python 入口或替换审批与存储实现。
 
 | 例子 | 服务与入口 | 预设和最终效果 |
 | --- | --- | --- |
@@ -119,7 +119,7 @@ async def execute(request, profile, trusted_providers, supplied_store=None):
 <a id="features"></a>
 ## 5. 五个功能如何接入
 
-[五模块设计](features-integration.md#contracts)描述业务输入输出。下表规定宿主与插件的分工。另一个工作树中的实现范围见[基线差异](../history/log-20270101-harness-baseline.md#branches)。
+[五模块设计](features-integration.md#contracts)描述业务输入输出。下表规定宿主与插件的分工。目前接入的是 Agents、Memory 和 Knowledge，Workflow 和 Scheduler 保留设计，见[模块计划](../product/roadmap.md#feature-plan)。
 
 | 功能 | 业务模块给出的结果 | 宿主保留的操作 |
 | --- | --- | --- |

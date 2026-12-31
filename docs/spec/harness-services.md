@@ -1,0 +1,63 @@
+# 启动组合与服务接口
+
+[操作示例](../product/manual.md#harness-profile) · [设计与生命周期](../design/plugin-services.md) · [可执行示例](../../tests/coding_agent/harness/test_profiles.py)
+
+## 两种扩展入口
+
+模型协议、循环、工具表、会话后端和上下文由可信宿主提供。`coding_agent.sdk` 导出 `HarnessProfile`、`Service`、`Config` 和 `AgentSession`。用户文件只允许选择内置实现。普通项目、包和用户插件继续通过 `PluginContext` 贡献工具、命令、提示、事件和策略。不能通过插件清单、项目设置或模型回复给自己授予宿主权限。
+
+`Config.from_env()` 优先取 CLI 的 `--profile`，其次取用户 `settings.json` 中的 `harnessProfile`，最后沿用默认组合。命令行覆盖在该次命令结束时撤销。启动组合在 `~/.coding-agent/profiles.toml` 中以 `[profile.名称]` 定义，最多 64 KiB。目录和文件均不能是符号链接。标识以小写英文字母开头，可含小写字母、数字、下划线、连字符和点分段，总长至多 128。含点的名称使用 TOML 引号。未配置的键使用默认值。
+
+| 键 | 默认实现 | 可选实现或含义 |
+| --- | --- | --- |
+| `entry` | `builtin.entry.chat` | `builtin.entry.fullscreen`、`builtin.entry.rpc`。仅在显式指定 `--profile` 且省略命令时选择入口，RPC 仅使用标准输入输出 |
+| `loop` | `builtin.loop.default` | `builtin.loop.serial` 让支持并行的工具也按请求顺序串行运行 |
+| `session_store` | `builtin.session.disk` | `builtin.session.memory` 在句柄或连接内保留会话，关闭后不能用 ID 在其他进程重开 |
+| `tools` | `builtin.tools.default` | 提供每轮声明与执行所用的空注册表 |
+| `context` | `builtin.context.default` | 默认组合依赖 `context.policy` 与 `context.summary`，分别由 `builtin.context.budget` 和 `builtin.context.summary` 提供 |
+| `models.openai` | `builtin.model.openai` | Chat Completions 兼容协议 |
+| `models.responses` | `builtin.model.responses` | Responses 协议 |
+| `models.anthropic` | `builtin.model.anthropic` | Anthropic 原生消息 |
+| `models.gemini` | `builtin.model.gemini` | Gemini 原生消息 |
+| `preset` | 新会话为 `coding` | 同名预设按原规则查找。显式 `--preset` 优先，不能改变已绑定会话的预设 |
+
+`li-agent services` 对所有内置协议进行静态检查，输出提供者标识和配置中的预设名。此命令不加载项目预设、不检查端点凭据。执行时按实际操作解析所需服务。`history` 等离线命令直接查看持久日志，不需要模型组合可用。`--temporary` 强制新建内存会话。程序显式传入的 `store` 优先于工厂，由调用者保持其生命周期。
+
+## Python 宿主
+
+下面的示例为同一套通用循环注册一个新实现。可将配置交给 `AgentSession`。安装服务本身不会发请求。
+
+```python
+from dataclasses import replace
+from functools import partial
+
+from coding_agent.sdk import AgentSession, Config, HarnessProfile, Service
+
+
+def serial_loop(dependencies):
+    return lambda run: partial(run, serial_tools=True)
+
+
+def make_session(config: Config):
+    provider = Service("local.serial", "loop", serial_loop)
+    profile = HarnessProfile(
+        name="embedded",
+        providers=(provider,),
+        bindings=(("loop", "local.serial"), ("session_store", "builtin.session.memory")),
+        preset="minimal",
+    )
+    return AgentSession(replace(config, harness=profile, preset=profile.preset))
+```
+
+`Service(plugin_id, name, create, requires=(), optional=(), version=1, scope="application", activate=None)` 中，`name` 是服务名，`plugin_id` 是来源。宿主注入的实现不能使用 `builtin`、`user`、`project`、`package` 命名空间。选择关系写成 `(服务名, 来源)`，每个服务最多选择一次。一份提供者可以实现多个不同服务。同一对标识不能重复登记。
+
+- [依赖解析](../../src/coding_agent/plugin_runtime/services.py)只遍历所需服务，按声明顺序先处理必选项，再处理可选项。依赖缺失、循环、版本不兼容、来源冲突和多候选无法确定时均在创建前拒绝。缺省的循环和存储有明确默认值。可选依赖未注册且未显式选择时才允许省略。
+- `create` 同步接收只读的直接依赖映射，返回无状态实现或工厂。模型适配器、上下文与存储需要在轮次外使用，必须支持应用级解析。应用级服务不得引用轮次实例。工厂按解析操作调用，不保证单例。
+- `scope="turn"` 可提供 `activate(value)`，返回异步上下文管理器。预览跳过激活。执行时依次激活，完成后一次发布所需的根服务。失败、取消和退出都撤销发布并逆序清理。借用的扩展由原持有者释放。注入 Python 与应用在同一进程运行，必须完全受信。
+- 模型实现遵循 [ModelAdapter](../../src/coding_agent/builtin/providers.py)，接受目标参数和协议传输函数，提供流及历史检查，可附加目录与档位探测。主请求和摘要共享协议，分别计量。循环服务接收默认 `run`，返回同一调用约定的异步函数。注册表工厂返回新的 `ToolRegistry`，不得缓存其他轮次的工具。
+- 只允许发送宿主已核验的消息副本。循环遗漏启动或发送决策时，执行入口补做检查。工具须先记录请求批次，只能按已登记的调用 ID、名字和参数执行一次。检查点核对工具顺序和结果。审批、未决记录、取消与恢复仍遵循[审批契约](approval.md)。
+- 内置组合沿用旧预设摘要。注入自定义服务时额外绑定声明与选择。移除或改换这些提供者后，原会话拒绝续跑。宿主应为行为不兼容的实现分配新标识。相同标识的任意 Python 源码变化不会被自动识别。
+
+使用 dataclasses.replace 切换组合时，已有配置上的预设字段也会被复制。示例显式指定新预设，避免沿用旧值。已有会话继续受原绑定限制。RPC 只在收到当前会话的启动事件后绑定连接，启动事件缺失或标识错误时拒绝新绑定。
+
+详细测试见[依赖故障与取消](../../tests/coding_agent/plugin_runtime/test_services.py)、[替代循环](../../tests/coding_agent/harness/test_logged_tools.py)、[真实入口联调](../../tests/coding_agent/test_harness_live.py)。

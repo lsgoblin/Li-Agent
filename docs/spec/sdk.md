@@ -33,14 +33,16 @@ asyncio.run(main())
 
 | 方法或属性 | 行为 |
 | --- | --- |
-| `AgentSession(config, session_id=None)` | 创建句柄并解析会话存储路径。提供已有 ID 时，在首次运行操作时加载和校验。 |
-| `await session.submit(message)` | 非空文本。首轮创建持久会话，后续按应用规则追加一轮。 |
+| `AgentSession(config, *, session_id=None, preset=None, store=None)` | 创建句柄。可指定预设或传入由调用方持有的存储实例。提供已有 ID 时，在首次运行操作时加载和校验，不能更换已绑定的预设。 |
+| `await session.submit(message)` | 非空文本。首轮在所选存储中创建会话，后续按应用规则追加一轮。 |
 | `await session.resume()` | 加载并恢复已有会话。会话已完成时读取已保存状态，无额外模型请求。 |
 | `session.session_id` | 新句柄初始为 `None`。在 `run_start` 通知前绑定 ID。如果首条记录已写入但运行提前取消或失败，收尾后仍可获取该 ID。 |
 | `session.subscribe(callback)` | 注册同步或异步回调，返回可重复调用的退订函数。接收注册后的事件。 |
 | `session.cancel()` | 请求取消当前运行。返回 `True` 表示已发出新的取消请求，空闲或已在收尾时返回 `False`。 |
 
-一个句柄同时执行一轮。并发提交或恢复抛出 `RuntimeError`，不同句柄打开同一会话时由应用的文件锁协调。无会话可恢复、输入非法或持久状态禁止续接时抛出易读的异常。缺少指定 ID 对应的文件会抛出 `FileNotFoundError`。正常返回的 `AgentState` 可通过 `finished` 和 `stop_reason` 区分完成、未完成和模型错误。审批、未决工具、工作区绑定以及恢复和追加的区别沿用应用约束。
+一个句柄同时执行一轮。并发提交或恢复抛出 `RuntimeError`。不同句柄访问同一会话时，由存储的会话锁协调。默认磁盘存储可以跨进程重开。若传入 [MemorySessionStore](../../src/coding_agent/core/memory_session.py)，另一句柄重开时必须同时传入同一个 `store` 实例和会话 ID。仅传相同目录无法取回临时记录。
+
+无会话可恢复、输入非法或会话状态禁止续接时抛出易读的异常。指定 ID 在当前存储中不存在时抛出 `FileNotFoundError`。正常返回的 `AgentState` 可通过 `finished` 和 `stop_reason` 区分完成、未完成和模型错误。审批、未决工具、工作区绑定以及恢复和追加的区别沿用[会话恢复约束](runtime-events.md#会话日志与恢复边界)。
 
 从其他协程调用 `cancel()` 后，等待原 `submit()` 或 `resume()`。取消向调用方传播为 `asyncio.CancelledError`，等运行时清理完成并释放会话锁后才结束等待。调用方取消自己的等待任务也会触发同一收尾。之后可按保存状态决定是否调用 `resume()`。
 

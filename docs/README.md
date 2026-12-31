@@ -2,7 +2,7 @@
 
 **Li-Agent** 是用 Python 实现的终端编程 Agent，命令入口为 `li-agent`。产品参照版本与差异记录在[路线图](product/roadmap.md#6-参照版本与范围边界)。
 
-**重构阅读顺序**　[当前架构](design/architecture.md#入口与数据流) → [三层架构与插件组合](design/harness-refactor.md) → [服务契约草案](design/plugin-services.md) → [迁移与验收](product/roadmap.md#harness-refactor)。
+**重构阅读顺序**　[当前架构](design/architecture.md#入口与数据流) → [三层架构与插件组合](design/harness-refactor.md) → [服务接口](spec/harness-services.md) → [迁移与验收](product/roadmap.md#harness-refactor)。
 
 各版本的安装包、主要变化和使用限制见[更新日志](../CHANGELOG.md)。
 
@@ -15,7 +15,7 @@
 | **活文档** | `product/features.md`、`product/manual.md`、`spec/`、`design/architecture.md` | 只描述当前事实；禁止日期段落，禁止“本轮/今日/待审核/暂保持”等时效词 |
 | **缺陷台账** | `fix/README.md` | 只记缺陷事实、位置、证据与状态；状态原地更新，不写解决方案，不删除条目 |
 | **追加记录** | `design/decisions.md` | 只追加，不改写旧条；可带决策日期作为标识 |
-| **设计提案** | `design/harness-refactor.md`、`design/plugin-services.md`、各专项设计 | 说明目标、取舍、验收与基线。未发布接口只作为示意，实施后再更新现行契约 |
+| **设计文档** | `design/harness-refactor.md`、`design/plugin-services.md`、各专项设计 | 说明目标、取舍、验收与基线。未发布接口只作为示意，实施后再更新现行契约 |
 | **快照** | `tasks/`、`history/`、`reports/` | 允许日期；写完即冻结，不回改；纠正结论写在新快照里 |
 
 每个事实只有一个家：
@@ -62,7 +62,7 @@
 | 自定义常用提示模板 | [提示模板契约](spec/prompt-templates.md)、[验收记录](history/log-20261201-prompt-templates.md) |
 | 安装或移除静态资源扩展包 | [扩展包契约](spec/packages.md)、[验收记录](history/log-20261202-extension-packages.md) |
 | 理解现有代码如何组织 | [项目架构](design/architecture.md) |
-| 查插件服务如何选择与替换 | [依赖解析](design/plugin-services.md#selection) · [生命周期](design/plugin-services.md#scopes) · [验收用例](design/plugin-services.md#verification) |
+| 查插件服务如何选择与替换 | [使用示例](product/manual.md#harness-profile) · [服务接口](spec/harness-services.md) · [依赖解析](design/plugin-services.md#selection) · [生命周期](design/plugin-services.md#scopes) · [验收用例](design/plugin-services.md#verification) |
 | 查重构起点与其他工作树的关系 | [基线与分支差异](history/log-20270101-harness-baseline.md#branches) · [五模块集成设计](design/features-integration.md) |
 | 追溯原 HAR、BPL 编号 | [原插件化方案与实施清单](design/plugin-harness.md) |
 | 对照 DeepSeek Harness 提示词与 Li-Agent 工具指导 | [DSH 组成、中文释义与七组对照](reports/20261220-dsh-prompts/README.md) |
@@ -88,6 +88,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [三层架构与插件化重构验收](history/log-20270101-harness-refactor.md) | 服务装配、旧会话双向兼容、真实请求及平台边界，本地接续 `history/handoff-20270101-harness-refactor.md` |
 | [三层架构与插件化重构基线](history/log-20270101-harness-baseline.md) | 分支范围、隔离环境、回归结果与复现步骤 |
 | [应用模块边界与单轮执行](history/log-20261229-architecture.md) | 插件生命周期、会话权限绑定、单层委派与架构回归验证 |
 | [手动刷新推理档位](history/log-20261226-effort-refresh.md) | FIX-153 参数校验、缓存和请求边界 |
@@ -186,6 +187,7 @@ docs/
 │   ├── features.md         功能、状态、优先级、验收标准、已知限制
 │   └── manual.md           用户操作说明
 ├── spec/                 # 活文档：实现契约
+│   ├── harness-services.md 启动组合与服务接口
 │   ├── runtime-events.md   运行事件协议
 │   ├── tools.md            工具参数、输出、日志与进程
 │   ├── approval.md         审批绑定与决定
@@ -196,8 +198,8 @@ docs/
 │   └── retry.md            模型请求重试
 ├── design/               # 活文档：结构与取舍
 │   ├── architecture.md     当前模块、依赖、入口
-│   ├── harness-refactor.md 三层架构与插件组合提案
-│   ├── plugin-services.md  服务声明、依赖与作用域草案
+│   ├── harness-refactor.md 三层架构与插件组合
+│   ├── plugin-services.md  服务声明、依赖与作用域
 │   ├── plugin-harness.md   原 HAR 与 BPL 实施清单
 │   ├── features-integration.md 五模块的业务接口与集成顺序
 │   ├── prompt-assembly.md  提示词组装专项设计

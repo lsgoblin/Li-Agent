@@ -2,7 +2,7 @@
 
 Li-Agent 是用 Python 实现的终端编程 Agent，采用模块化单体架构，通过插件组合可选能力。模型适配、通用运行时和编程应用一起发布。功能与验收目标见[功能清单](../product/features.md)，交付顺序见[路线图](../product/roadmap.md)。
 
-本文说明现有实现。关于可替换服务的目标与限制，见[重构提案](harness-refactor.md)和[决策 D36](decisions.md#d36)。阶段过程见[文档导航](../README.md#3-阶段历史)。
+服务选择见[启动组合与服务接口](../spec/harness-services.md)和[决策 D37](decisions.md#d37)。阶段过程见[文档导航](../README.md#3-阶段历史)。
 
 ## 目录
 
@@ -33,6 +33,7 @@ Li-Agent/
 │       ├── __init__.py
 │       ├── __main__.py
 │       ├── config.py
+│       ├── profile.py         # 可信服务声明与用户组合
 │       ├── app.py             # 应用组装与会话入口
 │       ├── sdk.py
 │       ├── features/
@@ -47,6 +48,10 @@ Li-Agent/
 │       ├── harness/
 │       │   ├── __init__.py
 │       │   ├── builder.py
+│       │   ├── services.py    # 按操作解析模型、循环、上下文、工具和存储
+│       │   ├── children.py    # 单项委派、审批与补交
+│       │   ├── groups.py      # 任务组编排
+│       │   ├── logged_tools.py # 按已记录的批次约束执行
 │       │   ├── runtime.py     # 每轮能力与资源所有权
 │       │   ├── runner.py      # 请求、事件与检查点
 │       │   ├── preset.py
@@ -77,6 +82,10 @@ Li-Agent/
 │           ├── export.py
 │           ├── ignore.py
 │           ├── memory_session.py
+│           ├── preset.py
+│           ├── session_scope.py  # 持锁绑定
+│           ├── session_log.py    # 两种存储共享的日志回放
+│           ├── security_log.py   # 预算与审计事务
 │           ├── metrics.py
 │           ├── extensions.py   # 工作区扩展的加载、复用与替换
 │           ├── project_rules.py
@@ -135,16 +144,19 @@ CLI 按操作选择处理路径。查看会话列表与历史时无需进入模�
 ```text
 __main__ / li-agent → cli.main
     ├── sessions / show → _offline_store → 列表或历史
-    └── run / resume / chat
+    ├── services → 静态检查启动组合
+    └── run / resume / chat / rpc                     SDK 也复用应用操作
           → config                                     读取配置
           → app.run_task / submit_turn / resume_task   绑定会话、模型与上下文策略
           → AgentBuilder → AgentRuntime.turn           取得本轮 AgentCapabilities
           → AgentCapabilities.execution_tools          持锁绑定工具
           → harness.runner.run_turn                    连接模型流、计量和检查点
-          → agent_core.loop.run                        推进模型与工具循环
+          → 所选循环                                    默认由 agent_core.loop.run 推进
 ```
 
-**实现选择。** [app.py](../../src/coding_agent/app.py) 直接导入 `agent_core.loop.run`。`_configured_stream` 按协议选择 `stream_chat`、`stream_responses` 或 `stream_native`，主请求和摘要共用这个选择函数。`switch_model` 另行校验目标协议与历史的兼容性。[runner.py](../../src/coding_agent/harness/runner.py) 通过参数取得循环和模型流。[PluginContext](../../src/coding_agent/plugin_runtime/context.py) 提供贡献注册与生命周期接口，当前没有用于替换这些实现的通用服务目录。
+**实现选择。** [内置服务](../../src/coding_agent/builtin/providers.py)由[服务解析器](../../src/coding_agent/plugin_runtime/services.py)按启动组合、协议和当前操作选择，CLI 另行注册可启动的终端与标准输入输出入口。主请求、子任务和摘要使用对应模型适配器，切换模型前也由目标适配器校验历史。上下文工厂取得预算策略和摘要实现。业务插件沿用 [PluginContext](../../src/coding_agent/plugin_runtime/context.py)，没有替换核心服务的权限。
+
+**执行与恢复。** [runner](../../src/coding_agent/harness/runner.py) 核验启动与发送决策，只传递通过预算检查的消息副本。[工具执行表](../../src/coding_agent/harness/logged_tools.py)绑定到持锁会话已记录的请求，逐条核对参数和结果。磁盘与内存后端共用日志回放和审批格式，父子预算与审计通过后端事务更新。单项委派和任务组编排在 `harness/children.py` 和 `harness/groups.py` 中，由 `app.py` 注入会话检查、子轮和审批操作。
 
 CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑定工作区和技能目录。恢复、追问、压缩与分支摘要检查以会话保存的工作区为准。`Config.from_env` 保留用户运行设置和环境覆盖信息，跨工作区时重新应用目标项目获准的运行设置。直接构造的 `Config` 使用宿主提供的值。跨项目撤掉一次性许可，保留显式禁止。配置记录解析时的工作区和项目根。若项目根在构建后改变，旧运行时在加载扩展前拒绝开始下一轮，须按新项目重新构建。
 

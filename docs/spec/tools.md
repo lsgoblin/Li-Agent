@@ -12,11 +12,28 @@
 
 `AgentRuntime.turn` 为预检和执行提供同一组工具声明。`AgentCapabilities.execution_tools` 在会话锁内绑定一次执行权限，保留工具名、顺序和参数。独立预览和已结束的轮次不能领取执行权限。只有声明、缺少执行入口的旧扩展工具仍可展示，调用时单独失败。
 
+### 内置插件与命令
+
+[静态清单](../../src/coding_agent/builtin/registry.py)声明插件 ID、能力和名称归属。[注册入口](../../src/coding_agent/builtin/contributions.py)按当前配置筛选工具、命令、提示段及资源，核对插件声明的能力，由宿主绑定来源。工具按宿主规定的顺序发布，过滤后的工具表、说明和模型参数声明一致。停用资源插件会跳过对应扫描。
+
+[命令宿主](../../src/coding_agent/builtin/commands.py)把参数元组和下表中的必要信息交给解析函数。解析函数返回操作意图、反馈和可选草稿。宿主核对命令名、来源、操作和会话限制后才更改状态或读取记录。
+
+| 命令 | 来源 | 解析时可见的额外信息 | 宿主操作 |
+| --- | --- | --- | --- |
+| `/review` | `builtin.review` | 无 | 校验预设切换，收紧工具与权限。切换成功后填入草稿，等用户提交 |
+| `/plan` | `builtin.plan` | 规划模式是否生效 | 查询或切换模式。已有会话保存变更，强制规划不能用 `off` 解除 |
+| `/todo` | `builtin.todo` | 是否已有会话 | 持会话锁读取当前任务清单，与模型工具使用相同的会话键 |
+| `/usage` | `builtin.usage_monitor` | 无 | 读取当前会话的请求指标，按模型汇总，缺失的用量保留为未知 |
+
+停用后，以上命令从帮助和补全中移除，手动输入也不会调用旧处理函数。名称继续保留。外部命令仍按[项目扩展协议](context.md#可执行项目扩展)接收命令上下文，返回同样的操作意图不会触发宿主操作。见[命令回归](../../tests/coding_agent/builtin/test_contributions.py)和[外部命令边界](../../tests/coding_agent/builtin/test_project_plugins.py)。
+
 ## delegate_task
 
 `delegate_task(task)` 用非空说明新建子会话。首次允许可选字符串 `role` 和 `model`。角色名匹配 `^[a-z][a-z0-9_-]{0,63}$`，模型名必须在当前授权目录内。优先使用显式模型，其次角色模型，最后父模型。无可用配置时拒绝请求。只提供 task 时沿用原行为。`delegate_task(task, child_session_id=ID)` 追加新轮，ID 取上次返回的 32 位小写十六进制标识，不能附加角色或模型。传空值、格式不对或归属不符时失败，禁止改为新建。
 
 Chat 使用宿主审批回调。自动委派关闭时不向模型注册工具。手动新建、发送和补交可在宿主授权下使用同一工具。两条路径均受 `builtin.subagent`、预设和当前权限约束。子会话沿用工作区，独立记账，不继承父会话消息或项目扩展，不能继续委派。会话头用 `delegated_from` 关联父会话，用 `delegation_scope` 保存工具、权限和预算上限。
+
+[单项委派](../../src/coding_agent/harness/children.py)复用宿主提供的执行和审批入口。Chat 在创建空闲父会话前检查 `builtin.subagent`。实际执行时还须在父会话锁内核对绑定及本轮工具权限。关闭自动委派只影响模型发起的新请求，不能替代停用委派插件。
 
 有角色或指定模型时，子会话头的 `child_profile` 与父级首轮关联的 `profile` 对应。记录角色名、角色摘要、模型、选择来源（`explicit`、`role` 或 `parent`）、推理强度、父子端点摘要。后续轮次沿用原绑定。角色提示与凭据不写入绑定。`ToolResult.meta` 增加 `role`、`model`、`model_source`、`reasoning_effort`。工具和模型限额在父级安全记录的同一事务中检查和预留，子级额度按 ID 跨轮累计。详见[配置与操作](../product/manual.md#43-子-agent-委派)。
 
@@ -47,11 +64,17 @@ Chat 使用宿主审批回调。自动委派关闭时不向模型注册工具。
 
 ### 前台只读组
 
+[任务组](../../src/coding_agent/harness/groups.py)要求 `builtin.agents` 和 `builtin.subagent` 同时可用。新建与补交都核对这两个开关。停用 `builtin.agents` 不影响单项委派。保留查看已有组和停止当前前台任务的入口。停止只作用于原存储实例中仍在运行的组。
+
 用户通过 [Chat 任务组命令](../product/manual.md#并行运行只读任务)提交有序的 `item_id`、`role`、`task` 和可选 `model`。该入口不扩展模型的 `delegate_task` 参数。整组校验通过后，父级用 `delegation_group` 版本 1 登记组、父步数和有序成员，各子会话以 `group_member` 标记组与成员。每项复用单层委派的只读工具、审批禁用、额度和结果过滤。并发上限为两项。
 
 成员结果中的 `member` 须同时对应组、成员、父步数、调用和子轮次。整组停止或撤权写入 `delegation_group_stop`。只有父级完整快照才表示交付，整个组只计一个父工具步骤，不自动请求父模型。已交付的原轮证据在后续独立追问前冻结。缺失、冲突或未决的证据阻止整组补交，禁止把组成员作为单项补交。详见[组回放约束](../design/agents.md)。
 
 ## 项目记忆与知识库
+
+`/memory` 和 `/knowledge` 分别归属 `builtin.memory`、`builtin.knowledge`。宿主在分派前核对插件选择，处理命令时再核对项目、会话及操作权限。显式排除的命令不出现在帮助或补全中，也不能作为普通消息转发。未显式排除 `/memory` 时可查看用法，查看用法不授予笔记访问权。
+
+`builtin.knowledge` 和 `builtin.agents` 单独登记为本地命令插件，不计入旧会话的模型插件摘要。它们仍受当前允许列表和停用列表限制。已有确认或历史记录不能替代当前授权。
 
 `memory` 工具仅在插件和项目授权均有效时出现。`search` 查询笔记。`save` 与 `forget` 返回建议，不修改存储或生成确认码。前台 [记忆命令](../product/manual.md#44-项目记忆)将用户选定的文本或 ID 与版本、会话和授权绑定，锁内重读并核验后才能替换记录。模型请求发送前复核已组装的私有笔记段。
 
