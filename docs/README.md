@@ -4,7 +4,7 @@
 
 **重构阅读顺序**　[当前架构](design/architecture.md#入口与数据流) → [三层架构与插件组合](design/harness-refactor.md) → [服务接口](spec/harness-services.md) → [迁移与验收](product/roadmap.md#harness-refactor)。
 
-**下一阶段提案**　[独立功能插件与组合](design/plugin-packages.md) → [Todo 试点](design/plugin-todo-pilot.md) → [HAR-R7～R15](product/roadmap.md#plugin-migration)。拟议清单与组合包尚未接入运行时。
+**独立功能插件**　[独立功能插件与组合](design/plugin-packages.md) → [Todo 试点](design/plugin-todo-pilot.md) → [HAR-R7～R15](product/roadmap.md#plugin-migration)。随包清单与组合示例见[服务接口](spec/harness-services.md)。
 
 各版本的安装包、主要变化和使用限制见[更新日志](../CHANGELOG.md)。
 

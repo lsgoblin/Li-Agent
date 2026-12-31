@@ -33,12 +33,9 @@ def contribute(config, capability, entries, publish, *, inputs=None):
                 continue
             if capability not in descriptor.capabilities:
                 raise ValueError(f"{key} 未声明 {capability}")
-            entry = entries[key]
-            if entry is None:
-                candidate = PACKAGES[key]
-                entry = candidate.load()
-                checked.append(candidate)
-            yield descriptor, entry
+            candidate = PACKAGES[key]
+            checked.append(candidate)
+            yield descriptor, candidate.load()
 
     checked = []
     try:
@@ -77,7 +74,7 @@ def _bind(tool, **policy):
 
 def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fallback_encoding, discovery_tools,
                    skill_catalog, config, delegation, close_callbacks, scoped):
-    entries = {}
+    entries = set()
     for key, item in PACKAGES.items():
         grant = OPERATIONS.get(key)
         if config is None and grant not in ("files", "shell", "search"):
@@ -87,7 +84,7 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
         if grant == "search" and not discovery_tools:
             continue
         if item.manifest.tools:
-            entries[key] = None
+            entries.add(key)
 
     def inputs(descriptor):
         from ..plugin_runtime.storage import session_operation
@@ -116,7 +113,7 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
 
 
 def register_prompts(registry, config, tools, *, include_role=True, delegated=False, catalog=None):
-    entries = {}
+    entries = set()
     for key, item in PACKAGES.items():
         grant = OPERATIONS.get(key)
         if "prompts" not in item.descriptor.capabilities:
@@ -129,7 +126,7 @@ def register_prompts(registry, config, tools, *, include_role=True, delegated=Fa
             continue
         if item.manifest.tools and not set(item.manifest.tools).intersection(tools):
             continue
-        entries[key] = None
+        entries.add(key)
 
     def options(descriptor):
         grant = OPERATIONS.get(descriptor.id)

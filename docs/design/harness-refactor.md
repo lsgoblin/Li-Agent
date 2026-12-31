@@ -17,7 +17,7 @@
 | --- | --- | --- |
 | `app._configured_stream` 选择协议，`switch_model` 另外检查历史 | 同一个模型适配器提供流和目标协议的历史检查 | 端点确认、图片校验、摘要计量、失败时维持原选择 |
 | `app._execute` 直接传入 `agent_core.loop.run` | 宿主注入唯一选中的循环，并只交给它受控的模型与工具操作 | 受保护暂停、执行前日志、按请求顺序配对、取消收尾 |
-| [内置命令](../../src/coding_agent/builtin/commands.py)接收完整配置和存储，[Review](../../src/coding_agent/builtin/review/__init__.py) 导入预设实现 | 命令提交切换意图与草稿，应用校验并执行 | 已绑定的会话不被覆盖，草稿由用户发送 |
+| [内置命令](../../src/coding_agent/builtin/commands.py)接收完整配置和存储，[Review](../../src/coding_agent/plugins/review/plugin.py) 导入预设实现 | 命令提交切换意图与草稿，应用校验并执行 | 已绑定的会话不被覆盖，草稿由用户发送 |
 | 应用与入口分别构造磁盘或内存存储 | 先解析存储工厂，再打开会话。显式传入的存储保持原所有权 | 离线查看、锁、日志回放和临时会话隔离 |
 | [轮次构建](../../src/coding_agent/harness/runtime.py)和[执行绑定](../../src/coding_agent/harness/capabilities.py)都识别具体工具 | 插件提供声明与绑定方法，宿主集中维护可信来源和限制 | 预检、提示、模型工具表和实际分发共用同一份能力 |
 

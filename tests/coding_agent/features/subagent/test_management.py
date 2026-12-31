@@ -306,3 +306,16 @@ async def test_interrupted_child_needs_explicit_resume_before_delivery(host, mon
     assert "无需重复追加" in await manage(["deliver", child], store, parent, cfg, None)
     assert "recovered" in results(chat.check_open(store, parent).messages)[0]
     assert calls == ["parent", "child"]
+
+
+@pytest.mark.parametrize("operation", ["stop", "deliver"])
+async def test_show_arguments_never_dispatch_an_action(host, operation, monkeypatch):
+    from coding_agent.cli import subagents
+
+    cfg, store = host
+    def unexpected(*args, **kwargs):
+        pytest.fail("show must only inspect records")
+    monkeypatch.setattr(subagents, "deliver_child", unexpected)
+    monkeypatch.setattr(subagents.interface("builtin.subagent"), "stop_child", unexpected)
+    with pytest.raises(ValueError, match="show ID"):
+        await manage(["show", operation, "child-id"], store, "parent", cfg, None)

@@ -1,0 +1,10 @@
+id = "builtin.entry.fullscreen"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["services"]
+tools = []
+commands = []
+requires = []
+optional = []
+provides = ["entry@1"]

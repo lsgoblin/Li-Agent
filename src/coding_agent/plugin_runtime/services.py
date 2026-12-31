@@ -1,6 +1,6 @@
 """Resolve trusted service factories before activation; never publish a partial graph."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from inspect import isawaitable, iscoroutine
@@ -43,6 +43,7 @@ def installed_services(candidates: Iterable[Installed]):
 class _ServiceContext:
     descriptor: PluginDescriptor
     services: Registration
+    verify: Callable[[], None]
 
 
 def _register(ordered):
@@ -59,7 +60,7 @@ def _register(ordered):
                 raise ValueError(f"{descriptor.id} 服务重复、无效或已结束注册")
             factories[descriptor.id, name] = create
 
-        return _ServiceContext(descriptor, Registration(add))
+        return _ServiceContext(descriptor, Registration(add), selected[descriptor.id].check)
 
     try:
         register_plugins(((item.descriptor, item.load()) for item in selected.values()), context_factory=context)
@@ -83,6 +84,11 @@ class ServicePlan:
     @property
     def sources(self) -> dict[str, str]:
         return {p.name: p.plugin_id for p in self.ordered}
+
+    def check_sources(self):
+        for item in self.ordered:
+            if isinstance(item, _Declaration):
+                item.candidate.check()
 
     def _create(self, spec: Service, values: dict):
         dependencies = {k: values[k] for k in (*spec.requires, *spec.optional) if k in values}

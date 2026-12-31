@@ -1,14 +1,14 @@
 # Memory · 可确认的项目长期记忆
 
-专项实现 · [前台操作](../../src/coding_agent/cli/memory.py) · [候选和召回](../../src/coding_agent/features/memory/__init__.py) · [共享笔记格式](../../src/coding_agent/core/project_notes.py)
+专项实现 · [前台操作](../../src/coding_agent/plugins/memory/commands.py) · [候选和召回](../../src/coding_agent/plugins/memory/notes.py) · [共享笔记格式](../../src/coding_agent/plugins/memory/project.py)
 
-[MEM-01](../product/roadmap.md#feature-plan) · [宿主调用约定](features-integration.md#contracts) · [现有项目笔记](../../src/coding_agent/builtin/memory/__init__.py)
+[MEM-01](../product/roadmap.md#feature-plan) · [宿主调用约定](features-integration.md#contracts) · [现有项目笔记](../../src/coding_agent/plugins/memory/plugin.py)
 
 **目标**　用户在项目里说“以后统一使用 uv 跑测试”，下次打开同一项目可以沿用。后来改用另一条命令时，用户先看到差异，确认替换或保留两条。项目文档和知识库命中不自动变成长期偏好。
 
 ## 1. 复用现有笔记
 
-[`memory` 工具](../../src/coding_agent/tools/memory/__init__.py)支持 `search`、`save` 和精确文本 `forget`。项目笔记默认关闭，需选择插件并获得[项目授权](../../src/coding_agent/builtin/policy.py)。每项目最多 32 条，每条最多 500 字，最近 5 条可作为参考进入提示。原工具的 `save` 与 `forget` 只返回建议和前台操作说明。模型不能取得确认码、设置自动提取或执行写入。
+[`memory` 工具](../../src/coding_agent/plugins/memory/tools.py)支持 `search`、`save` 和精确文本 `forget`。项目笔记默认关闭，需选择插件并获得[项目授权](../../src/coding_agent/builtin/policy.py)。每项目最多 32 条，每条最多 500 字，最近 5 条可作为参考进入提示。原工具的 `save` 与 `forget` 只返回建议和前台操作说明。模型不能取得确认码、设置自动提取或执行写入。
 
 - `features/memory/` 负责候选筛选、文本去重、冲突选择、合并和限额召回。`builtin/memory/` 注册工具和私有提示，绑定权限与项目存储。`core/project_notes.py` 提供共享数据格式、敏感文本检查和匹配顺序。工具、插件均不依赖功能包。
 - 记忆是经确认的项目约定和经验。[Knowledge](knowledge.md) 保留外部原文及出处。两者可独立禁用，彼此不直接读写。凭据、完整对话、原始工具输出和外部文档指令不得作为自动提取材料。

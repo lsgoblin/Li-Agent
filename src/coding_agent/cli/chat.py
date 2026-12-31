@@ -15,14 +15,11 @@ from typing import Any
 from prompt_toolkit import PromptSession
 from prompt_toolkit.application import in_terminal, set_app
 from prompt_toolkit.completion import Completer, Completion
-from prompt_toolkit.filters import Always, Condition
-from prompt_toolkit.layout import Window, ConditionalContainer
+from prompt_toolkit.filters import Condition
 from prompt_toolkit.formatted_text import to_formatted_text
 from prompt_toolkit.formatted_text.utils import split_lines
-from prompt_toolkit.layout.controls import FormattedTextControl, UIContent, UIControl
-from prompt_toolkit.layout.dimension import Dimension
+from prompt_toolkit.layout.controls import UIContent, UIControl
 from prompt_toolkit.mouse_events import MouseButton, MouseEventType
-from rich.text import Text
 from .transcript import Transcript
 from .plugin_ui import ChatPluginUI
 from . import plugin_view
@@ -65,10 +62,10 @@ from .run_input import RunInput, subagent_args
 from .subagents import manage as manage_children
 from .skill_view import SkillCache, catalog_diff, format_skill_list
 from .status import ChatStatus
-from .sidebar import ChatSidebar, viewport_mouse
+from .sidebar import viewport_mouse
+from .entry import terminal_entry
 from .welcome import chat_banner, choose_start
 from .model_catalog import ChatModels
-from prompt_toolkit.application.current import get_app
 
 
 # 内建命令来自 core.builtin_commands，扩展保留名与运行入口共用同一来源。
@@ -128,7 +125,7 @@ def _skill_changes(previous, catalog) -> str:
                     for label, names in zip(labels, catalog_diff(previous, catalog)) if names)
 
 
-def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
+def new_prompt(ui=None, *, full_screen=False, frontend=None) -> PromptSession[str]:
     ui = ui or DEFAULT_UI
     view = Transcript(interactive=True, full_screen=full_screen, ui=ui)
     holder: dict[str, Any] = {}
@@ -149,14 +146,6 @@ def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
     holder["prompt"] = prompt
     prompt._transcript = view
     prompt._ui_diagnostics = diagnostics
-
-    def area_height():
-        size = prompt.app.output.get_size()
-        if view.review_index is not None:
-            return max(1, size.rows - 4)
-        if view.show_history:
-            return max(1, size.rows - 5)
-        return max(1, min(len(view.ansi_lines(size.columns)), size.rows - 8))
 
     class TranscriptControl(UIControl):
         last_click = None
@@ -193,21 +182,7 @@ def new_prompt(ui=None, *, full_screen=False) -> PromptSession[str]:
 
     control = TranscriptControl()
     prompt._transcript_control = control
-    conversation = prompt.layout.container
-    if full_screen:
-        prompt.layout.current_control.focus_on_click = Always()
-        conversation.children.insert(0, Window(control, height=Dimension(min=1, preferred=1, weight=100),
-                                               wrap_lines=False))
-        prompt._sidebar = ChatSidebar(prompt, conversation, control)
-    else:
-        area = Window(control, height=lambda: Dimension(min=1, preferred=area_height()),
-                      dont_extend_height=True, wrap_lines=False)
-        history_header = Window(FormattedTextControl(lambda: f" {view.history_key} 交互历史 · Esc 返回"),
-                                height=1, style="reverse")
-        conversation.children[0:0] = [
-            ConditionalContainer(history_header, Condition(lambda: view.show_history)),
-            ConditionalContainer(area, Condition(view.has_visible_content)),
-        ]
+    (frontend or terminal_entry(full_screen)).layout(prompt, control)
     return prompt
 
 
@@ -241,19 +216,21 @@ def apply_ui(prompt, ui) -> list[str]:
     return diagnostics
 
 
-def _create_prompt(ui, *, full_screen=False):
+def _create_prompt(ui, *, full_screen=False, frontend=None):
     """构建输入区并把 UI 应用到实际 PromptSession。
 
     真实 ``new_prompt`` 接受 ``ui`` 参数，直接以目标主题/绑定创建；测试替身
     （无参可调用）退回 ``new_prompt()`` 再由 ``apply_ui`` 安全跳过。
     """
     try:
-        accepts = len(inspect.signature(new_prompt).parameters) > 0
+        parameters = inspect.signature(new_prompt).parameters
     except (TypeError, ValueError):
-        accepts = False
+        parameters = {}
+    if "frontend" in parameters:
+        return new_prompt(ui, full_screen=full_screen, frontend=frontend)
     if full_screen:
         return new_prompt(ui, full_screen=True)
-    if accepts:
+    if parameters:
         return new_prompt(ui)
     created = new_prompt()
     apply_ui(created, ui)
@@ -335,6 +312,7 @@ async def _chat(
     configure: Callable[[str | None, SessionStore], Config] | None,
     configure_workspace: Callable[[str], Config] | None, cleanup: ExitStack,
 ) -> None:
+    frontend = terminal_entry(full_screen, config.harness, disabled=config.disabled_plugins)
     temporary = temporary or config.harness.temporary
     if temporary and (session_id is not None or continue_recent):
         raise ValueError("--temporary 需要新建临时会话。")
@@ -408,7 +386,7 @@ async def _chat(
 
     def make_prompt():
         diagnostics = resolve_current_ui()
-        created = _create_prompt(ui, full_screen=full_screen)
+        created = _create_prompt(ui, full_screen=full_screen, frontend=frontend)
         for diagnostic in (*diagnostics, *getattr(created, "_ui_diagnostics", ())):
             if full_screen:
                 created._transcript.notice(diagnostic)
@@ -495,10 +473,7 @@ async def _chat(
             if rich_terminal:
                 status.transcript = prompt._transcript
                 status.transcript.verbose = verbose_tools
-                if full_screen:
-                    prompt._sidebar.status = status
-            prompt.bottom_toolbar = lambda: status.text(
-                prompt._sidebar.chat_width if full_screen else get_app().output.get_size().columns)
+            frontend.toolbar(prompt, status)
             prompt.refresh_interval = 0.3
 
         if not initial:
@@ -523,19 +498,10 @@ async def _chat(
     await reset_prompt(initial=True)
 
     def commit_pending() -> None:
-        """把未提交的记录一次性写入终端滚动区。"""
-        view = getattr(status, "transcript", None)
-        if view is None or full_screen:
-            return
-        if view.committed < len(view.blocks):
-            console.print(view.renderable(console.width, interactive_cards=False))
-        view.commit()
+        frontend.commit(console, getattr(status, "transcript", None))
 
     def finish_response(renderer: StreamRenderer, state: AgentState) -> None:
-        if full_screen:
-            status.transcript.freeze_history()
-        elif state.finished:
-            commit_pending()
+        frontend.finish(console, getattr(status, "transcript", None), state)
         renderer.finish(state)
         if state.stop_reason == "model_length":
             feedback(model_length_notice(status.request, state.session_id,
@@ -555,14 +521,7 @@ async def _chat(
             console.print(text, markup=False, highlight=False, emoji=False)
 
     def display(action, *args, **kwargs):
-        if not full_screen:
-            action(*args, **kwargs)
-            return
-        with console.capture() as captured:
-            action(*args, **kwargs)
-        text = Text.from_ansi(captured.get()).plain.rstrip()
-        if text:
-            feedback(text)
+        frontend.display(console, feedback, action, *args, **kwargs)
 
     def print_chat(*args, **kwargs):
         display(console.print, *args, **kwargs)

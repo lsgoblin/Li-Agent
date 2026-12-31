@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace, asdict
 from decimal import DecimalException, Underflow, localcontext
 from pathlib import Path
@@ -17,18 +17,15 @@ from coding_agent.config import Config, StartupEnv, load_model_prices, project_r
 from coding_agent.core.images import load_images
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.services import open_store, profile_plan
-from coding_agent.plugin_runtime.services import resolve
-from coding_agent.profile import Service, read_profile, requested_profile
+from coding_agent.profile import read_profile, requested_profile
 from coding_agent.core.export import redact
 from coding_agent.core.approval import StaleApprovalError
 from .approval_choice import choose_approval
 from .render import approval_text, terminal_text
 
 from .render import render_turn_diagnostics, StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
-from .chat import chat
+from .entry import entry_plan as _entry_plan, invocation, rpc_entry
 from .json_events import JsonEvents
-from .rpc import run_rpc
-from .rpc_tcp import run_rpc_tcp
 from .completion import completion, completion_init
 from .setup import config_app, doctor, init
 
@@ -63,7 +60,7 @@ def _version(value: bool) -> None:
 @app.callback(invoke_without_command=True)
 def commands(
     ctx: typer.Context,
-    profile: str | None = typer.Option(None, "--profile", help="选择用户 profiles.toml 中的启动组合"),
+    profile: str | None = typer.Option(None, "--profile", help="选择用户或随包启动组合"),
     install: bool = typer.Option(False, "--install-completion", help="新建补全文件并显示加载方式"),
     preview: bool = typer.Option(False, "--show-completion", help="输出补全脚本"),
     shell: str | None = typer.Option(None, "--shell", help="补全目标，默认读取 SHELL"),
@@ -81,30 +78,33 @@ def commands(
         return
     if ctx.invoked_subcommand is not None:
         return
-    with _command_errors(stderr=True):
-        entry, options = _cli_entry(read_profile(profile))
-    if entry == "chat" and not (sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty()):
-        typer.echo("需要交互式终端。管道输入请用 li-agent run --stdin，帮助请用 li-agent --help。", err=True)
-        raise typer.Exit(2)
-    command = ctx.command.get_command(ctx, entry)
-    with command.make_context(entry, list(options), parent=ctx) as nested:
-        command.invoke(nested)
-
-
-_ENTRIES = (
-    Service("builtin.entry.chat", "entry", lambda _: ("chat", ())),
-    Service("builtin.entry.fullscreen", "entry", lambda _: ("chat", ("--full-screen",))),
-    Service("builtin.entry.rpc", "entry", lambda _: ("rpc", ())),
-)
-
-
-def _entry_plan(profile):
-    choices = {"entry": "builtin.entry.chat", **dict(profile.bindings)}
-    return resolve(replace(profile, bindings=tuple(choices.items())), _ENTRIES, "entry")
+    with ExitStack() as stack:
+        with _command_errors(stderr=True):
+            entry, options = stack.enter_context(invocation(read_profile(profile)))
+        if entry == "chat" and not (sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty()):
+            typer.echo("需要交互式终端。管道输入请用 li-agent run --stdin，帮助请用 li-agent --help。", err=True)
+            raise typer.Exit(2)
+        command = ctx.command.get_command(ctx, entry)
+        with command.make_context(entry, list(options), parent=ctx) as nested:
+            command.invoke(nested)
 
 
 def _cli_entry(profile):
-    return _entry_plan(profile).static()["entry"]
+    with invocation(profile) as route:
+        return route
+
+
+def chat(config, **options):
+    from .chat import chat as launch
+    return launch(config, **options)
+
+
+def run_rpc(config):
+    return rpc_entry(config.harness, disabled=config.disabled_plugins).stdio.run_rpc(config)
+
+
+def run_rpc_tcp(config, listen, token):
+    return rpc_entry(config.harness, disabled=config.disabled_plugins).tcp.run_rpc_tcp(config, listen, token)
 
 
 @app.command("services", rich_help_panel="配置与维护")

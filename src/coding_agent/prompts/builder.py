@@ -4,6 +4,7 @@ import inspect
 
 from ..builtin.contributions import register_prompts
 from ..builtin.policy import selected
+from ..builtin.inventory import OPERATIONS
 from ..builtin.registry import TOOL_GROUPS
 from ..core.project_rules import project_rules
 from .registry import PromptRegistry
@@ -59,7 +60,8 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
     tools = set(env.tools)
     if delegated and config is not None and config.child_profile and config.child_profile.prompt:
         registry.add("host", "role", config.child_profile.prompt, order=10, private=True)
-    elif config is not None and config.preset_role and (config.preset != "review" or selected(config, "builtin.review")):
+    elif config is not None and config.preset_role and all(
+            selected(config, k) for k, grant in OPERATIONS.items() if grant == f"preset.{config.preset}"):
         registry.add("host", "role", config.preset_role, order=10, private=config.preset not in ("minimal", "review"))
     register_prompts(registry, config, env.tools, catalog=catalog, include_role=("host", "role") not in registry.sections,
                      delegated=delegated)
@@ -80,7 +82,8 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
         registry.add("host", "notes_boundary", "Managed notes unavailable. Never guess note paths.", order=26)
     _tool_sections(registry, env.tools, tool_info or {})
     if (config and config.effective_permissions == "read-only"
-            and ("builtin.plan", "plan") not in registry.sections and ("builtin.review", "report") not in registry.sections):
+            and not any(OPERATIONS.get(owner) in ("plan", f"preset.{config.preset}")
+                        for owner, _ in registry.sections)):
         registry.add("host", "read_only", "Read only.", order=40)
     if config and config.effective_permissions == "full-access" and not scoped:
         registry.add("host", "permissions", "File tools may access paths outside the workspace for this task.", order=40)

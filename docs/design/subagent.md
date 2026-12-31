@@ -58,7 +58,7 @@
 
 - [x] **可查可选**　普通和全屏 Chat 的 `/subagents` 展示子会话 ID、轮数、最近状态和能否继续。详情支持逐轮查看结果与交付状态。退出后重开原父会话，仍能选中 A 继续第三轮。临时会话只验证进程内复用。
 - [x] **隔离中止**　第二轮等待审批、执行工具或写入时分别验证单独停止、父级取消、超时和撤权。旧审批失效，锁和进程释放，第一轮结果保留。运行中、待审批、无进展、工具未决或异常中断时，不允许用新一轮绕过原处理流程。
-- [x] **逐轮恢复与补交**　区分追加新要求、恢复未完成轮次、补交已完成结果。更新[补交校验](../../src/coding_agent/features/subagent/tasks.py)，仅匹配原调用及对应子轮次。模拟第二轮写入前后中断，重复补交不得重跑工具或错交第一轮结果。保留混合批次保护、插件屏蔽和脱敏规则。
+- [x] **逐轮恢复与补交**　区分追加新要求、恢复未完成轮次、补交已完成结果。更新[补交校验](../../src/coding_agent/plugins/subagent/tasks.py)，仅匹配原调用及对应子轮次。模拟第二轮写入前后中断，重复补交不得重跑工具或错交第一轮结果。保留混合批次保护、插件屏蔽和脱敏规则。
 
 ### 第三步　验收与交付
 
@@ -89,10 +89,10 @@
 
 | 变更 | 负责位置 |
 | --- | --- |
-| 业务流程与状态转换 | [features/subagent](../../src/coding_agent/features/subagent/) |
+| 业务流程与状态转换 | [plugins/subagent](../../src/coding_agent/plugins/subagent/) |
 | 角色、模型和推理强度 | [subagent_roles.py](../../src/coding_agent/harness/subagent_roles.py) |
 | 工作区、父子会话、锁与审批回调 | [app.py](../../src/coding_agent/app.py) |
 | 父级上限、执行权限与审计 | [delegation.py](../../src/coding_agent/harness/delegation.py)、[security.py](../../src/coding_agent/core/security.py) |
-| 参数、模型可见结果与工具注册 | [tools/subagent](../../src/coding_agent/tools/subagent/)、[builtin/subagent](../../src/coding_agent/builtin/subagent/) |
+| 参数、模型可见结果与工具注册 | [工具](../../src/coding_agent/plugins/subagent/tools.py)、[入口](../../src/coding_agent/plugins/subagent/plugin.py) |
 
 沿用[模块接入约定](architecture.md#接入约定)，复用现有 Agent 循环。每项验收记录前置条件、操作、预期和实测结果，注明平台、测试与未覆盖项。修改公开行为时同步契约、使用说明和对应回归。

@@ -36,7 +36,10 @@ Li-Agent/
 │       ├── profile.py         # 可信服务声明与用户组合
 │       ├── app.py             # 应用组装与会话入口
 │       ├── sdk.py
+│       ├── bundles/、profiles/ # 随包组合与配置模板
 │       ├── plugins/            # 清单、入口、工具与功能实现
+│       │   ├── entry/         # 普通终端、全屏终端、RPC 入口
+│       │   ├── model/、loop/、tools/、context/、session/  # 核心提供者
 │       │   ├── agents/        # 只读任务组的名额、取消与结果核对
 │       │   ├── knowledge/     # 文本分段、检索与引用校验
 │       │   ├── memory/        # 候选、合并、召回与遗忘
@@ -64,8 +67,8 @@ Li-Agent/
 │       │   ├── chat.py
 │       │   ├── keys.py
 │       │   ├── main.py
-│       │   ├── rpc.py           # 标准输入输出上的 RPC 会话
-│       │   ├── rpc_tcp.py       # TCP 入口
+│       │   ├── rpc.py           # RPC 惰性兼容导出
+│       │   ├── rpc_tcp.py       # TCP 惰性兼容导出
 │       │   ├── setup.py          # 本地配置与环境诊断
 │       │   ├── completion.py     # Shell 补全脚本
 │       │   ├── render.py
@@ -153,7 +156,7 @@ __main__ / li-agent → cli.main
           → 所选循环                                    默认由 agent_core.loop.run 推进
 ```
 
-**实现选择。** [内置服务](../../src/coding_agent/builtin/providers.py)由[服务解析器](../../src/coding_agent/plugin_runtime/services.py)按启动组合、协议和当前操作选择，CLI 另行注册可启动的终端与标准输入输出入口。主请求、子任务和摘要使用对应模型适配器，切换模型前也由目标适配器校验历史。上下文工厂取得预算策略和摘要实现。业务插件沿用 [PluginContext](../../src/coding_agent/plugin_runtime/context.py)，没有替换核心服务的权限。
+**实现选择。** [内置服务](../../src/coding_agent/plugins/catalog.toml)由[服务解析器](../../src/coding_agent/plugin_runtime/services.py)按启动组合、协议和当前操作选择，普通终端、全屏终端与 RPC 也由同一解析器选择。主请求、子任务和摘要使用对应模型适配器，切换模型前也由目标适配器校验历史。上下文工厂取得预算策略和摘要实现。业务插件沿用 [PluginContext](../../src/coding_agent/plugin_runtime/context.py)，没有替换核心服务的权限。
 
 **执行与恢复。** [runner](../../src/coding_agent/harness/runner.py) 核验启动与发送决策，只传递通过预算检查的消息副本。[工具执行表](../../src/coding_agent/harness/logged_tools.py)绑定到持锁会话已记录的请求，逐条核对参数和结果。磁盘与内存后端共用日志回放和审批格式，父子预算与审计通过后端事务更新。单项委派和任务组编排在 `harness/children.py` 和 `harness/groups.py` 中，由 `app.py` 注入会话检查、子轮和审批操作。
 

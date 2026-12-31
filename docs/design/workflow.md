@@ -6,7 +6,7 @@
 
 **目标**　用户可以先预览步骤与前置条件，再运行一份可重复使用的任务定义。中断时能查清哪一步已交付、哪一步可以接着做，以及哪一步需要人工核对。
 
-现有 [Plan](../../src/coding_agent/builtin/plan/__init__.py) 限制执行权限，[Todo](../../src/coding_agent/builtin/todo/__init__.py) 跟踪会话进度。拟增的 `features/workflow/` 只管理步骤间的依赖和运行状态。勾选待办不能替代步骤的执行证据，工作流也无权退出规划模式。
+现有 [Plan](../../src/coding_agent/plugins/plan/plugin.py) 限制执行权限，[Todo](../../src/coding_agent/plugins/todo/plugin.py) 跟踪会话进度。拟增的 `features/workflow/` 只管理步骤间的依赖和运行状态。勾选待办不能替代步骤的执行证据，工作流也无权退出规划模式。
 
 ## 1. 定义与首次运行
 

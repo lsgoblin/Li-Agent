@@ -22,7 +22,7 @@ def _resolve(command, config):
             raise ValueError("内置命令归属冲突")
         handlers[name] = handler, render
 
-    contribute(config, "commands", {owner: None}, add,
+    contribute(config, "commands", {owner}, add,
                inputs=lambda _: {"help": dict(candidate.manifest.help)})
     if not handlers:
         raise ValueError(f"{owner} 未启用")

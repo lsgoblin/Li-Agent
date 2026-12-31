@@ -7,6 +7,7 @@ import sys
 from prompt_toolkit import PromptSession
 
 from ..builtin.policy import selected
+from ..builtin.inventory import OPERATIONS
 from ..builtin.registry import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
 from ..config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
@@ -68,7 +69,7 @@ def describe(config, group, key=None):
             state = "已选用"
             if name == "builtin.search" and not config.discovery_tools:
                 state += "（搜索工具开关关闭）"
-            if name == "builtin.skills" and config.no_skills:
+            if OPERATIONS.get(name) == "catalog" and config.no_skills:
                 state += "（自动发现关闭）"
         elif runtime and runtime.active:
             state = "已激活"
@@ -108,7 +109,7 @@ def toggle(config, group, key, enable, blocked, session_id):
     active = configured(config, key) if project_command and not enable else selected(config, key)
     if enable == active:
         return config
-    if key == "builtin.plan" and config.plan_mode:
+    if OPERATIONS.get(key) == "plan" and config.plan_mode:
         raise ValueError("请先 /plan off 退出计划模式")
     if key in config.required_plugins:
         raise ValueError("不能停用预设必需插件")

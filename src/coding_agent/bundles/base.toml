@@ -1,4 +1,7 @@
 plugins = [
+    "builtin.entry.chat",
+    "builtin.entry.fullscreen",
+    "builtin.entry.rpc",
     "builtin.loop.default",
     "builtin.loop.serial",
     "builtin.tools.default",

@@ -52,7 +52,7 @@ def test_wrong_owner_cannot_change_state(host, monkeypatch):
     assert not host.plan_mode
 
     with pytest.raises(ValueError, match="未声明"):
-        contribute(host, "commands", {"builtin.filesystem": register}, pytest.fail)
+        contribute(host, "commands", {"builtin.filesystem"}, pytest.fail)
 
 
 def test_disabled_prompt_keeps_read_only_policy(host):

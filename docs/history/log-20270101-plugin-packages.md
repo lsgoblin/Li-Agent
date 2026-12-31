@@ -1,8 +1,8 @@
-# 独立功能插件迁移设计核验
+# 独立功能插件设计、实施与核验
 
 [独立插件与组合](../design/plugin-packages.md) · [Todo 迁移试点](../design/plugin-todo-pilot.md) · [HAR-R7～R15 计划](../product/roadmap.md#plugin-migration) · [上一阶段验收](log-20270101-harness-refactor.md)
 
-**范围。** 用户指定先编写文档。以 `codex/refactor-harness` 的 `a909d2b` 为基线，登记九步迁移顺序、设计取舍、验收和回退条件。未改源码、测试、配置、依赖或安装包，未发出模型请求。文中 TOML 是提案样例。现有可执行接口以[服务契约](../spec/harness-services.md)为准。
+**设计阶段范围。** 以下为 ad8a884 时的文档核验。后续授权的实现和测试从 [HAR-R7](#har-r7) 开始。用户指定先编写文档。以 `codex/refactor-harness` 的 `a909d2b` 为基线，登记九步迁移顺序、设计取舍、验收和回退条件。未改源码、测试、配置、依赖或安装包，未发出模型请求。文中 TOML 是提案样例。现有可执行接口以[服务契约](../spec/harness-services.md)为准。
 
 ## 实测现状
 
@@ -11,8 +11,8 @@
 | 导入条件 | 导入 `coding_agent.cli.main` | 导入 `coding_agent.sdk` | 最小会话预览 |
 | --- | --- | --- | --- |
 | 原样加载 | 通过 | 通过 | 只出现 `read` |
-| 缺少 `coding_agent.builtin.todo` | 通过 | 通过 | [工具集中导入](../../src/coding_agent/builtin/contributions.py#L37)报 `ModuleNotFoundError` |
-| 缺少 `coding_agent.tools.todo` | 通过 | 通过 | 由同一集中导入进入[旧注册入口](../../src/coding_agent/builtin/todo/__init__.py#L3)，再报 `ModuleNotFoundError` |
+| 缺少 `coding_agent.builtin.todo` | 通过 | 通过 | 基线 `builtin/contributions.py:37`报 `ModuleNotFoundError` |
+| 缺少 `coding_agent.tools.todo` | 通过 | 通过 | 由同一集中导入进入基线 `builtin/todo/__init__.py:3`，再报 `ModuleNotFoundError` |
 
 即使 Todo 未被选中，构建工具表仍会尝试导入它。只跑启动和帮助检查会漏掉该依赖。此处仅模拟模块缺失。物理移除目录、重建并独立安装 wheel、完成真实读文件与追问属于 [R9 验收](../design/plugin-todo-pilot.md#checks)。
 
@@ -82,3 +82,13 @@ R11 的 31 项补测首次有一项并发使用同一份合成历史碰到进程
 初测 504 通过、7 跳过、2 失败。超限样本先超过文件大小限制，缺失依赖样本只替换了部分注册表。修正夹具后扩大检查 507 通过、7 跳过。资源专项 171 通过、6 跳过。独立审核发现 FIX-183、FIX-184，修正后组合、入口、委派与历史复测 95 通过。证据在本地 output/r13b.xml、output/r13c.xml。独立安装 wheel 识别 30 个候选，reader 展开 13 个。补测资源移除、空业务、组合共享和服务移除 7/7 通过。
 
 R12 补测服务单删 12/12 通过，全部移除与样例检查 43/43 通过。交替采样默认预览中位数从 1.82 ms 升到 10.11 ms，主要开销为重复解析与路径核验，继续在保留校验前提下优化。
+
+## HAR-R14
+
+普通终端、全屏和 RPC 经 entry 服务解析。显式命令优先。未选择具体入口时帮助和历史保持可用。保留 cli.rpc、cli.rpc_tcp 和 core.tools 惰性兼容导出。移除空的 tools、features 与可跳过清单的过渡贡献入口，架构测试按 plugin.toml 定位私有实现归属。修正委派 show 参数二次分派（FIX-185）。
+
+最初独立副本扩大回归时 PATH 缺少 rg，补齐后 337 通过、8 跳过。完整及分别缺失一个前端的四个 wheel 均已安装运行。合并后首批 73 通过，扩大 709 通过、7 跳过。独立审核复现缓存复用导致的来源失效（FIX-186），复查已选入口，并在延迟加载每个 RPC 传输前后复核来源。修正后 250 通过。见本地 output/r14a.xml、r14b.xml 和 r14c.xml。
+
+八组摘要、提示、工具顺序与参数均与基线一致。R13 对未挂载命令的帮助做了收紧。minimal 和两个 Todo 允许列表隐藏 /mcp、/skills、/prompts、/subagents，两个 review 组合仍列 /skills，隐藏其余三项。默认、coding 和委派组合连帮助也保持一致。
+
+安装来源以首次读取原始字节核验，同步核对目录、文件身份及同目录 Python 实现，减少重复解析与路径展开。R13 独立副本优化前后交替各 180 次，预览中位数 11.52 → 5.22 ms。初次扫描各 42 次，因核验文件增多，30 个候选中位数 6.81 → 10.03 ms。见本地 output/perf-copy/measurements.json。

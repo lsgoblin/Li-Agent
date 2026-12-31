@@ -52,7 +52,16 @@ class Manifest:
 def read_manifest(key, *, service=False):
     path = directory(key) / "plugin.toml"
     try:
-        data = tomllib.loads(installed_bytes(path).decode("utf-8"))
+        raw = installed_bytes(path)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError(f"{key} 清单不可用") from exc
+    return parse_manifest(key, raw, service=service)
+
+
+def parse_manifest(key, raw, *, service=False):
+    """Validate the very bytes retained by the trusted installation snapshot."""
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"{key} 清单不可用") from exc
     if _REQUIRED - data.keys() or data.keys() - _REQUIRED - {"explicit", "restricted", "help", "session_key"}:

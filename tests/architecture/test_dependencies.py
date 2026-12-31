@@ -44,12 +44,8 @@ def reachable(graph, name):
 @pytest.mark.parametrize("package,forbidden", [
     ("agent_ai", ("agent_core", "coding_agent")),
     ("agent_core", ("coding_agent",)),
-    ("coding_agent.tools", ("coding_agent.app", "coding_agent.builtin", "coding_agent.harness",
-                            "coding_agent.plugin_runtime", "coding_agent.features", "coding_agent.cli")),
-    ("coding_agent.features", ("coding_agent.app", "coding_agent.builtin", "coding_agent.harness",
-                               "coding_agent.plugin_runtime", "coding_agent.tools", "coding_agent.cli")),
     ("coding_agent.harness", ("coding_agent.app", "coding_agent.cli", "coding_agent.sdk")),
-    ("coding_agent.plugin_runtime", ("coding_agent.app", "coding_agent.cli", "coding_agent.features")),
+    ("coding_agent.plugin_runtime", ("coding_agent.app", "coding_agent.cli", "coding_agent.plugins")),
 ])
 def test_dependency_direction(graph, package, forbidden):
     modules = [name for name in graph if name == package or name.startswith(package + ".")]
@@ -62,13 +58,13 @@ def test_dependency_direction(graph, package, forbidden):
 def test_no_cycle_through_composition_or_plugin_loading(graph):
     for name in graph:
         if name.startswith(("coding_agent.plugin_runtime.", "coding_agent.harness.", "coding_agent.builtin.",
-                            "coding_agent.features.", "coding_agent.core.extensions")):
+                            "coding_agent.plugins.", "coding_agent.core.extensions")):
             assert name not in reachable(graph, name), name
 
 
 def test_session_storage_and_replay_do_not_load_plugins(graph):
     forbidden = ("coding_agent.builtin", "coding_agent.plugin_runtime", "coding_agent.harness",
-                 "coding_agent.features", "coding_agent.app", "coding_agent.cli")
+                 "coding_agent.plugins", "coding_agent.app", "coding_agent.cli")
     for module in ("session", "memory_session", "session_log", "security_log", "session_scope"):
         source = "coding_agent.core." + module
         for target in reachable(graph, source):
@@ -81,27 +77,42 @@ def test_static_discovery_and_registration_do_not_load_implementations(graph):
     for name in ("coding_agent.plugin_runtime.discovery", "coding_agent.plugin_runtime.loader",
                  "coding_agent.builtin.registry", "coding_agent.builtin.policy"):
         for target in reachable(graph, name):
-            assert not target.startswith(("coding_agent.tools.", "coding_agent.builtin.contributions",
+            assert not target.startswith(("coding_agent.plugins.", "coding_agent.builtin.contributions",
                                           "coding_agent.core.extensions")), (name, target)
 
 
-def test_features_use_public_entry_points(graph):
-    for source, imports in graph.items():
-        for target in imports:
-            if not target.startswith("coding_agent.features."):
+def test_retired_implementation_paths_have_no_importers():
+    root = Path(__file__).resolve().parents[2] / "src"
+    for name in ("tools", "features"):
+        assert not list((root / "coding_agent" / name).rglob("*.py"))
+    for path in root.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                package = ".".join(path.relative_to(root).parent.parts)
+                target = resolve_name("." * node.level + (node.module or ""), package)
+                names = [target, *(target + "." + alias.name for alias in node.names)]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
                 continue
-            feature = ".".join(target.split(".")[:3])
-            if source == feature or source.startswith(feature + "."):
-                continue
-            assert not source.startswith("coding_agent.features."), (source, target)
-            assert target == feature, (source, target)
+            assert not any(k.startswith(("coding_agent.tools", "coding_agent.features")) for k in names), path
 
 
 def test_private_plugin_modules_have_one_owner(graph):
-    prefix = "coding_agent.plugins."
-    assert any(name.startswith(prefix) for name in graph)
+    root = Path(__file__).resolve().parents[2] / "src"
+    owners = {".".join(path.parent.relative_to(root).parts)
+              for path in (root / "coding_agent/plugins").rglob("plugin.toml")}
+    assert "coding_agent.plugins.entry.rpc" in owners
+    for owner in owners:
+        assert owner + ".plugin" in graph
     for name, imports in graph.items():
         for target in imports:
-            if target.startswith(prefix):
-                owner = ".".join(target.split(".")[:3])
+            if not target.startswith("coding_agent.plugins."):
+                continue
+            owner = next((o for o in owners if target == o or target.startswith(o + ".")), None)
+            if owner is None:
+                # The four protocol factories share stateless adapter functions.
+                assert name.startswith("coding_agent.plugins.model.") and target in {
+                    "coding_agent.plugins.model", "coding_agent.plugins.model.adapters"}, (name, target)
+            else:
                 assert name == owner or name.startswith(owner + "."), (name, target)

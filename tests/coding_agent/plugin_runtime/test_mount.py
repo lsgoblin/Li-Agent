@@ -12,7 +12,7 @@ from coding_agent.plugin_runtime.instance import ExtensionRegistry, ExtensionRun
 from coding_agent.plugin_runtime.storage import session_operation
 
 
-def test_registration_failure_revokes_entire_batch():
+def test_registration_failure_revokes_entire_batch(monkeypatch):
     published, handles = [], []
 
     def good(ctx):
@@ -22,8 +22,11 @@ def test_registration_failure_revokes_entire_batch():
     def bad(ctx):
         raise asyncio.CancelledError
 
+    from coding_agent.plugin_runtime.official import Installed
+    handlers = {"builtin.filesystem": good, "builtin.shell": bad}
+    monkeypatch.setattr(Installed, "load", lambda item: handlers[item.descriptor.id])
     with pytest.raises(asyncio.CancelledError):
-        contribute(None, "tools", {"builtin.filesystem": good, "builtin.shell": bad},
+        contribute(None, "tools", set(handlers),
                    lambda *event: published.append(event))
     with pytest.raises(PermissionError):
         handles[0]("late")

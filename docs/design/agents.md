@@ -10,8 +10,8 @@
 
 | 范围 | 谁负责 | 保留的限制 |
 | --- | --- | --- |
-| 单项委派、审批等待、超时、按轮复用与补交 | 已有 [`features/subagent/`](../../src/coding_agent/features/subagent/) | 原 `delegate_task`、手动命令及旧日志继续可用，不把旧单项记录推断为任务组 |
-| 组的成员顺序、并发名额、部分失败与取消 | [`features/agents/`](../../src/coding_agent/features/agents/) | 给宿主返回应启动和停止的成员，不能直接导入 `subagent`、创建会话或写父历史 |
+| 单项委派、审批等待、超时、按轮复用与补交 | 已有 [`plugins/subagent/`](../../src/coding_agent/plugins/subagent/) | 原 `delegate_task`、手动命令及旧日志继续可用，不把旧单项记录推断为任务组 |
+| 组的成员顺序、并发名额、部分失败与取消 | [`plugins/agents/`](../../src/coding_agent/plugins/agents/) | 给宿主返回应启动和停止的成员，不能直接导入 `subagent`、创建会话或写父历史 |
 | 角色、模型、权限与额度 | [角色解析](../../src/coding_agent/harness/subagent_roles.py)、[安全计数](../../src/coding_agent/core/security.py) | 复用角色定义、端点授权与父子额度。组内成员仍为单层，不继承记忆、知识库或再次委派能力 |
 | 节点先后、定时触发 | [工作流](workflow.md)、[调度](scheduler.md) | 宿主只把当前已就绪的一组独立任务交给 Agents |
 

@@ -93,8 +93,6 @@ async def manage(args, store, parent, config, extensions, *, running=False):
     secrets = (config.api_key, *known_keys(config), *config.export_secrets_from_env())
     if args and args[0] in ("roles", "role", "models"):
         return redact(await run_disk(describe, args, config), secrets)
-    if args[:1] == ["show"] and len(args) in (2, 3):
-        args = args[1:]
     if not parent:
         raise ValueError("请先打开父会话。")
     if args[:1] == ["group"]:
@@ -122,7 +120,11 @@ async def manage(args, store, parent, config, extensions, *, running=False):
             return "定向追问结果已补交，可继续发送消息。"
         return "结果已补交，可用 /resume 继续父任务。" if sent else "结果已交付，无需重复追加。"
     turn = None
-    if args[:1] == ["turn"] and len(args) in (3, 4) and args[2].isdecimal():
+    if args[:1] == ["show"]:
+        if len(args) not in (2, 3) or len(args) == 3 and not args[2].isdecimal():
+            raise ValueError("用法：/subagents show ID [页码]")
+        args = args[1:]
+    elif args[:1] == ["turn"] and len(args) in (3, 4) and args[2].isdecimal():
         turn = int(args[2])
         args = [args[1], *args[3:]]
     if len(args) > 2 or (len(args) == 2 and not args[1].isdecimal()):
