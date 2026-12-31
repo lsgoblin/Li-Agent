@@ -4,8 +4,11 @@ from ..app import deliver_child
 from ..core.export import known_keys, redact
 from ..core.disk import run_disk
 from ..features.subagent import list_children, queue_steering, stop_child
+from ..harness.subagent_roles import check_model, load_role, role_names
 
 PAGE_SIZE = 1600
+ROLE_LABELS = {"explore": "检索代码", "plan": "规划方案", "review": "审查代码",
+               "coding": "实现改动", "test": "编写与运行测试"}
 STATUS = {"running": "运行中", "waiting_approval": "等待审批", "done": "已完成",
           "failed": "失败", "timed_out": "超时", "cancelled": "已取消", "unknown": "状态无法确认"}
 
@@ -16,12 +19,50 @@ def summary(row):
     pending = "、".join(row["pending_tools"]) or "无"
     delivered = {True: "已交付", False: "未交付", None: "交付未知"}[row["delivered"]]
     ready = "可续聊" if row["reusable"] else "不可续聊"
+    source = {"explicit": "指定", "role": "角色", "parent": "父会话"}[row["model_source"]]
     return (f'{row["child_session_id"]} · {STATUS[row["status"]]} · {duration} · {delivered}\n'
+            f'角色 {row["role"] or "默认"} · 模型 {row["model"] or "未知"}（{source}） · '
+            f'推理 {row["reasoning_effort"] or "默认"}\n'
             f'第 {row["turn"]}/{row["turn_count"]} 轮 · {ready}\n'
             f'停止原因 {row["stop_reason"] or "未知"} · 未决工具 {pending}')
 
 
+def describe(args, config):
+    if args == ["roles"]:
+        rows = []
+        for name in role_names(config):
+            try:
+                role = load_role(config, name)
+                detail = f'{"只读" if role.read_only else "按授权"} · {role.model or "跟随父模型"}'
+            except (ValueError, OSError):
+                detail = "配置无效"
+            rows.append(f"{name} · {ROLE_LABELS.get(name, '自定义')} · {detail}")
+        return "\n".join(rows) or "没有启用的角色。"
+    if len(args) == 2 and args[0] == "role":
+        role = load_role(config, args[1])
+        return (f'{role.name} · {ROLE_LABELS.get(role.name, "自定义")} · '
+                f'{"只读" if role.read_only else "按授权"} · {role.model or "跟随父模型"}\n'
+                f'推理 {role.effort or "沿用模型设置"} · 请求上限 {role.max_model_requests or "沿用父级"}'
+                f' · 工具调用上限 {role.max_tool_calls or "沿用父级"}\n'
+                f'角色允许工具（仍受父级限制） {", ".join(role.tools) or "无"}')
+    if args == ["models"]:
+        rows = []
+        for name in config.model_catalog:
+            try:
+                check_model(config, name, config.endpoint_id)
+            except ValueError:
+                continue
+            rows.append(name + (" · 当前父模型" if name == config.model else ""))
+        return "\n".join(rows) or "没有获准的子 Agent 模型。"
+    raise ValueError("用法：/subagents roles、role 名称、models")
+
+
 async def manage(args, store, parent, config, extensions, *, running=False):
+    secrets = (config.api_key, *known_keys(config), *config.export_secrets_from_env())
+    if args and args[0] in ("roles", "role", "models"):
+        return redact(await run_disk(describe, args, config), secrets)
+    if args[:1] == ["show"] and len(args) in (2, 3):
+        args = args[1:]
     if not parent:
         raise ValueError("请先打开父会话。")
     if len(args) == 3 and args[0] == "steer" and running:
@@ -43,7 +84,6 @@ async def manage(args, store, parent, config, extensions, *, running=False):
         args = [args[1], *args[3:]]
     if len(args) > 2 or (len(args) == 2 and not args[1].isdecimal()):
         raise ValueError("用法：/subagents [ID [页码] | turn ID 轮次 [页码] | stop ID | deliver ID | send/steer/follow ID 消息]")
-    secrets = (config.api_key, *known_keys(config), *config.export_secrets_from_env())
     rows = await list_children(store, parent, args[0] if args else None, secrets=secrets, turn=turn)
     for row in rows:
         # 正文、变更和检查已在分页前过滤。日志中的自由文本也必须过滤。

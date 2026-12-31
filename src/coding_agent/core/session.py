@@ -23,7 +23,7 @@ from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
 from .diagnostics import check_context_trace, tool_evidence
-from .delegation_log import apply_delegation, check_turn_binding, direct_request
+from .delegation_log import apply_delegation, check_turn_binding, direct_request, validate_profile
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
@@ -368,6 +368,10 @@ class SessionStore:
             raise ValueError("规划模式无效")
         if "delegated_from" in header:
             self._validate_delegated_from(session_id, header["delegated_from"])
+        if "child_profile" in header:
+            validate_profile(header["child_profile"])
+            if not header.get("delegated_from") or not header.get("delegation_scope"):
+                raise ValueError("子 Agent 绑定缺少委派来源。")
 
         state = AgentState(
             messages=[self._logged_user_message(header["task"], header)], session_id=session_id,
@@ -455,6 +459,9 @@ class SessionStore:
                     raise ValueError("不能移除会话的端点绑定。")
                 header["endpoint_id"] = endpoint
                 model = record["model_selection"]
+                profile = header.get("child_profile")
+                if profile and (model != profile["model"] or endpoint != profile["endpoint"]):
+                    raise ValueError("子 Agent 已绑定模型和端点，不能切换。")
                 if (not isinstance(model, str) or not model or any(c.isspace() for c in model)
                     or pending is not None or state.stop_reason in PROTECTED_STOPS):
                     raise ValueError("当前状态不允许模型切换或模型名称无效。")
@@ -568,7 +575,7 @@ class SessionStore:
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
         initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False, endpoint_id=None,
-        delegation_scope=None, delegation_call=None,
+        delegation_scope=None, delegation_call=None, child_profile=None,
     ) -> str:
         session_id = uuid4().hex
         if not isinstance(task, str) or not task.strip():
@@ -590,6 +597,9 @@ class SessionStore:
         if delegated_from is not None:
             SessionStore._validate_delegated_from(session_id, delegated_from)
             header["delegated_from"] = delegated_from
+            if child_profile is not None:
+                validate_profile(child_profile)
+                header["child_profile"] = child_profile
             if delegation_call is not None:
                 header["delegation_call"] = delegation_call
             if delegation_scope is not None:
@@ -621,9 +631,11 @@ class SessionStore:
         if not isinstance(parent, str) or re.fullmatch(r"[0-9a-f]{32}", parent) is None or parent == session_id:
             raise ValueError("委派来源会话 ID 无效。")
 
-    def begin_direct(self, session_id, child, task, call_id, turn):
+    def begin_direct(self, session_id, child, task, call_id, turn, *, profile=None):
         state, end, header, pending = self._write_head(session_id)
         entry = {"child_session_id": child, "task": task, "call_id": call_id, "turn": turn}
+        if profile is not None:
+            entry["profile"] = profile
         check = {**header, "delegations": header["delegations"].copy(),
                  "delegation_history": header["delegation_history"].copy()}
         _, batch = direct_request(state, check, pending, entry)
@@ -1309,6 +1321,8 @@ class SessionStore:
 
     def select_model(self, session_id: str, model: str, endpoint_id=None) -> None:
         state, end, header, pending = self._read(session_id)
+        if header.get("child_profile"):
+            raise ValueError("子 Agent 已绑定模型和端点，不能切换。")
         if endpoint_id is None:
             endpoint_id = header.get("endpoint_id")
         if endpoint_id is not None and (not isinstance(endpoint_id, str) or not re.fullmatch("[0-9a-f]{64}", endpoint_id)):

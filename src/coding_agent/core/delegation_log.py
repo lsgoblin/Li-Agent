@@ -3,6 +3,31 @@
 import json
 import re
 
+from agent_ai.types import REASONING_EFFORTS
+
+
+def validate_profile(profile):
+    if (not isinstance(profile, dict)
+            or set(profile) != {"role", "model", "source", "digest", "endpoint", "parent_endpoint", "effort"}
+            or profile["source"] not in ("role", "explicit", "parent")
+            or not isinstance(profile["model"], str) or not profile["model"]
+            or any(c.isspace() or not c.isprintable() for c in profile["model"])
+            or profile["effort"] is not None and profile["effort"] not in REASONING_EFFORTS
+            or any(not isinstance(profile[k], str) or not re.fullmatch("[0-9a-f]{64}", profile[k])
+                   for k in ("endpoint", "parent_endpoint"))
+            or (profile["role"] is None and (profile["digest"] is not None or profile["source"] != "explicit"))
+            or (profile["role"] is not None and (
+                not isinstance(profile["role"], str) or not re.fullmatch("[a-z][a-z0-9_-]{0,63}", profile["role"])
+                or not isinstance(profile["digest"], str) or not re.fullmatch("[0-9a-f]{64}", profile["digest"])))):
+        raise ValueError("子 Agent 角色或模型绑定无效。")
+
+
+def first_options(profile):
+    if not profile:
+        return {}
+    return {**({"role": profile["role"]} if profile["role"] else {}),
+            **({"model": profile["model"]} if profile["source"] == "explicit" else {})}
+
 
 def hide_content(record):
     """父级尚未通过结果策略或已被屏蔽时，只保留状态与定位信息。"""
@@ -12,18 +37,29 @@ def hide_content(record):
 def direct_request(state, header, pending, entry):
     """一条本地命令同时开始用户轮、工具批次和委派，不留可被模型接手的半轮。"""
     if (pending or not state.finished or header["version"] != 2 or not isinstance(entry, dict)
-            or set(entry) != {"task", "child_session_id", "turn", "call_id"}
+            or set(entry) - {"profile"} != {"task", "child_session_id", "turn", "call_id"}
             or not isinstance(entry["task"], str) or not entry["task"].strip()
             or not isinstance(entry["call_id"], str) or not re.fullmatch("manual_[0-9a-f]{32}", entry["call_id"])):
         raise ValueError("无效的定向委派命令")
     child, task = entry["child_session_id"], entry["task"]
-    initial = state.next_turn(f"/subagents send {child} {task}")
-    args = json.dumps({"task": task, "child_session_id": child}, ensure_ascii=False)
+    if "profile" in entry:
+        validate_profile(entry["profile"])
+        options = first_options(entry["profile"])
+        if entry["turn"] != 1 or "role" not in options:
+            raise ValueError("无效的手动新建委派")
+        command = "start " + options["role"] + (f' --model {options["model"]}' if "model" in options else "")
+    else:
+        command = f"send {child}"
+        options = {"child_session_id": child}
+    initial = state.next_turn(f"/subagents {command} {task}")
+    args = json.dumps({"task": task, **options}, ensure_ascii=False)
     call = {"id": entry["call_id"], "type": "function", "function": {"name": "delegate_task", "arguments": args}}
     batch = {"step": state.step + 1, "assistant": {"role": "assistant", "content": None, "tool_calls": [call]},
              "tokens_in": state.tokens_in, "tokens_out": state.tokens_out}
     link = {k: v for k, v in entry.items() if k != "task"}
-    apply_delegation(header, batch, len(initial.messages), {"version": 2, **link})
+    if "profile" in entry:
+        del link["turn"]
+    apply_delegation(header, batch, len(initial.messages), {"version": 2 if "turn" in link else 1, **link})
     header["delegations"][child]["direct"] = True
     header["mcp_calls"] = {}
     return initial, batch
@@ -68,6 +104,11 @@ def apply_delegation(header, pending, offset, entry):
         tasks[child]["result"] = result
         return
     call_id = entry.get("call_id")
+    if "profile" in entry and not previous:
+        validate_profile(entry["profile"])
+        if entry["profile"]["parent_endpoint"] != header.get("endpoint_id"):
+            raise ValueError("父会话端点与委派记录不匹配。")
+        fields.add("profile")
     call = next((c for c in pending["assistant"]["tool_calls"] if c["id"] == call_id), None)
     if (set(entry) != fields | {"call_id"} or not call or call["function"]["name"] != "delegate_task"
             or turn != (previous["turn"] + 1 if previous else 1)
@@ -83,9 +124,11 @@ def apply_delegation(header, pending, offset, entry):
             raise ValueError("委派续聊与已交付结果不匹配")
         history = header["delegation_history"]
         history[child] = [*history.get(child, ()), previous]
-    elif set(args) != {"task"}:
-        raise ValueError("首次委派不能指定子会话")
+    elif args != {"task": args["task"], **first_options(entry.get("profile"))}:
+        raise ValueError("首次委派的角色或模型与调用不匹配")
     tasks[child] = {**entry, "turn": turn, "step": pending["step"], "offset": offset}
+    if previous and "profile" in previous:
+        tasks[child]["profile"] = previous["profile"]
 
 
 def check_turn_binding(header, state, added, binding):

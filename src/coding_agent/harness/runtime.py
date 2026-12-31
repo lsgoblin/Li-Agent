@@ -21,6 +21,7 @@ from ..plugin_runtime.network import WEB_TOOLS
 from ..plugin_runtime.permissions import ToolScope, permits
 from ..plugin_runtime.storage import turn_state
 from .preset import check_required
+from .subagent_roles import role_names
 from .capabilities import AgentCapabilities
 from .workspace import shell_path
 
@@ -32,14 +33,16 @@ class AgentRuntime:
     borrowed: WorkspaceExtensions | ExtensionRuntime | None
 
     @asynccontextmanager
-    async def turn(self, messages, *, delegation=False, delegated=False, activate=True, discover_mcp=None, mcp_calls=None):
+    async def turn(self, messages, *, delegation=False, delegated=False, activate=True, discover_mcp=None, mcp_calls=None,
+                   manual_delegation=False):
         config = self.config
         await run_disk(config.check_workspace_binding)
         scoped = config.effective_permissions == "workspace-write" or project_only(messages)
+        delegate = delegation and not scoped and not delegated and (manual_delegation or config.auto_delegate)
         tools = build_default_registry(
             config.workspace, bash_path=shell_path(config), bash_options=config.bash_options,
             bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
-            skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegation and not scoped and not delegated)
+            skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegate)
         builtin_names = set(tools.names())
         extensions = self.borrowed
         if delegated:
@@ -84,6 +87,13 @@ class AgentRuntime:
                 if scoped and (name not in builtin_names or name in {"todo", "memory"}):
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
+                if name == "delegate_task":
+                    roles = await run_disk(role_names, config)
+                    fields = bound.parameters["properties"]
+                    if roles:
+                        fields["role"]["enum"] = roles
+                    else:
+                        del fields["role"]
                 if callable(bound.execute):
                     bound.execute = scope.bind(bound.execute, name)
                 registry.register(bound)

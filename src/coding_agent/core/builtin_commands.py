@@ -37,7 +37,7 @@ COMMANDS = {
     "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",
     "/follow": "排队后续消息：/follow <消息>",
     "/pending": "查看尚未消费的输入",
-    "/subagents": "查看子任务 [ID [页码]]，turn ID 轮次，send/steer/follow ID 消息，stop ID，deliver ID",
+    "/subagents": "roles、role 名称、models、auto [on|off]、start 角色 [--model 模型] 任务、[show] ID [页码]、turn ID 轮次、send/steer/follow ID 消息、stop ID、deliver ID",
     "/take": "将排队消息放回输入区：/take [steer|follow]",
     "/clear-queue": "清空尚未消费的输入",
     "/resume": "在当前进程恢复适用的未完成轮次",

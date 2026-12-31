@@ -243,6 +243,15 @@ class ModelProfile:
     reasoning_efforts: tuple[str, ...] | None = None
 
 
+@dataclass(frozen=True)
+class SubagentProfile:
+    """会话只保存绑定摘要。提示词和调用上限始终从当前角色定义解析。"""
+    binding: dict
+    prompt: str | None = field(repr=False)
+    max_model_requests: int | None = None
+    max_tool_calls: int | None = None
+
+
 def _model_profiles(path: Path, settings: dict) -> dict[str, ModelProfile]:
     raw = settings.get("models", {})
     if not isinstance(raw, dict):
@@ -474,6 +483,10 @@ class Config(PermissionOptions):
     plugin_config: dict[str, dict] = field(default_factory=dict, kw_only=True, repr=False)
     _delegated_from: str | None = field(default=None, repr=False, kw_only=True)
     _delegated_tools: tuple[str, ...] | None = field(default=None, repr=False, kw_only=True)
+    auto_delegate: bool = field(default=True, kw_only=True)
+    subagent_models: tuple[str, ...] | None = field(default=None, kw_only=True)
+    disabled_subagent_roles: tuple[str, ...] = field(default=(), kw_only=True)
+    child_profile: SubagentProfile | None = field(default=None, kw_only=True, repr=False)
     isolate_plugins: bool = field(default=False, kw_only=True)
     plugin_grants: dict[str, tuple[str, ...]] = field(default_factory=dict, kw_only=True, repr=False)
     providers: dict[str, Provider] = field(default_factory=dict, repr=False)
@@ -587,6 +600,12 @@ class Config(PermissionOptions):
             raise ValueError("宿主权限上限无效")
         if type(self.isolate_plugins) is not bool:
             raise ValueError("isolate_plugins 必须是布尔值")
+        if type(self.auto_delegate) is not bool:
+            raise ValueError("autoDelegate 必须是布尔值")
+        for names in (self.subagent_models if self.subagent_models is not None else (), self.disabled_subagent_roles):
+            if not isinstance(names, tuple) or not all(
+                    isinstance(n, str) and n and n.isprintable() and not any(c.isspace() for c in n) for n in names):
+                raise ValueError("子 Agent 名称列表无效")
         if type(self.plan_mode) is not bool or type(self.read_only) is not bool or not isinstance(self.plugin_grants, dict):
             raise ValueError("无效的只读或插件授权配置")
         for name in ("preset_plugin_config", "plugin_config"):
@@ -728,6 +747,8 @@ class Config(PermissionOptions):
 
     @property
     def reasoning_effort(self) -> str | None:
+        if self.child_profile:
+            return self.child_profile.binding["effort"]
         profile = self.model_profiles.get(self.model)
         return profile.reasoning_effort if profile else None
 
@@ -909,7 +930,13 @@ class Config(PermissionOptions):
             set_value("fallback_models",
                       tuple(dict.fromkeys(m.strip() for m in models)),
                       f"{user_path} [fallbackModels]")
-        for key, name in (("maxModelRequests", "max_model_requests"), ("maxToolCalls", "max_tool_calls"),
+        for key, name in (("subagentModels", "subagent_models"), ("disabledSubagentRoles", "disabled_subagent_roles")):
+            if key in user_settings:
+                if not isinstance(user_settings[key], list):
+                    raise ValueError(f"{key} 必须是名称数组。")
+                set_value(name, tuple(user_settings[key]), f"{user_path} [{key}]")
+        for key, name in (("autoDelegate", "auto_delegate"),
+                          ("maxModelRequests", "max_model_requests"), ("maxToolCalls", "max_tool_calls"),
                           ("maxActiveSeconds", "max_active_seconds"), ("maxParallelCalls", "max_parallel_calls"),
                           ("securityAudit", "security_audit")):
             if key in user_settings:

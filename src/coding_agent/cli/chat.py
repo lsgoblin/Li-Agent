@@ -30,7 +30,7 @@ from . import plugin_view
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.config import Config, PERMISSIONS, project_root
-from coding_agent.app import refresh_efforts, send_child
+from coding_agent.app import new_delegation_parent, refresh_efforts, send_child, session_config
 from coding_agent.features.subagent import list_children
 from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
@@ -420,6 +420,11 @@ async def _chat(
     def current_model() -> str:
         return (store.selected_model(session_id) if session_id is not None else None) or config.model
 
+    async def active_config():
+        if session_id and await run_disk(store.delegated_from, session_id):
+            return await run_disk(session_config, config, store, session_id)
+        return replace(config, model=current_model())
+
     status.model = current_model()
 
     def image_supported() -> bool:
@@ -442,6 +447,7 @@ async def _chat(
         # Reopening a session must neither restore an earlier grant nor carry a
         # chat-only elevation beyond the new host configuration.
         updated = replace(models.apply(updated), model=config.model, fallback_models=config.fallback_models,
+                          auto_delegate=config.auto_delegate,
                           permissions=min(updated.permissions, config.permissions, key=PERMISSIONS.index),
                           approval_policy="never" if updated.approval_policy == config.approval_policy == "never" else "ask")
         if selected is not None and session_id is None and disabled_here:
@@ -545,13 +551,13 @@ async def _chat(
     inputs.notify = print_chat
     child_queue = deque()
 
-    async def send_to_child(child, text):
+    async def send_to_child(child, text, **options):
         def update(result):
             feedback(result.content)
 
         result = await run_interruptibly(inputs.run(send_child(
             session_id, child, text, config, store=store, choose_child_approval=child_approval,
-            extension_runtime=extension_runtime, on_update=update,
+            extension_runtime=extension_runtime, on_update=update, **options,
         ), prompt))
         if result is None:
             feedback("定向委派已中止，请核对 /subagents 和未决工具。")
@@ -559,7 +565,24 @@ async def _chat(
             feedback(result.to_message(), error=not result.ok)
 
     async def subagents(args, *, running=False):
+        nonlocal config, session_id
         try:
+            if args[:1] == ["auto"]:
+                if len(args) > 1:
+                    if running or args[1:] not in (["on"], ["off"]):
+                        raise ValueError("请在空闲时使用 /subagents auto on 或 off。")
+                    config = replace(config, auto_delegate=args[1] == "on")
+                feedback("自动委派已开启。" if config.auto_delegate else "自动委派已关闭，仍可使用 /subagents start。")
+                return
+            if args[:1] == ["start"]:
+                if running:
+                    raise ValueError("请等待父任务结束后新建子任务。")
+                if not (len(args) == 3 and args[2] != "--model" or len(args) == 5 and args[2] == "--model"):
+                    raise ValueError("用法：/subagents start 角色 [--model 模型] 任务")
+                if session_id is None:
+                    session_id = await run_disk(new_delegation_parent, config, store)
+                await send_to_child(None, args[-1], role=args[1], model=args[3] if len(args) == 5 else None)
+                return
             if args[:1] in (["send"], ["steer"], ["follow"]):
                 if not session_id or len(args) != 3 or not args[2].strip():
                     raise ValueError("请在父会话输入 /subagents send、steer 或 follow，后接子会话 ID 和消息。")
@@ -580,7 +603,8 @@ async def _chat(
                     feedback("子任务追问已排队，父任务正常完成后发送。")
                     return
             # 子任务已按字段脱敏。再次全文替换会破坏可复制的会话 ID。
-            show_notice(await manage_children(args, store, session_id, config, extension_runtime, running=running))
+            view = replace(config, model=current_model()) if args == ["models"] else config
+            show_notice(await manage_children(args, store, session_id, view, extension_runtime, running=running))
         except (ValueError, RuntimeError, OSError) as exc:
             feedback(str(exc), error=True)
 
@@ -741,7 +765,7 @@ async def _chat(
         except (OSError, RuntimeError, ValueError) as exc:
             feedback(str(exc), error=True)
             return
-        bound = config.for_workspace(Path(bound_workspace()))
+        bound = (await active_config()).for_workspace(Path(bound_workspace()))
         if not await check_tool(bound, extension_runtime, "bash", {"command": command}):
             feedback("当前工具权限禁止执行命令", error=True)
             return
@@ -987,7 +1011,7 @@ async def _chat(
                         feedback(await run_disk(plugin_view.presets, config))
                     else:
                         view = "doctor" if command == "/plugins" else command
-                        current = replace(config, model=current_model())
+                        current = await active_config()
                         if view == "doctor":
                             issues = list(load_errors)
                             try:
@@ -1003,7 +1027,9 @@ async def _chat(
                                 terminal=prompt if rich_terminal else None))
                     continue
                 if command == "/effort":
-                    current = replace(config, model=current_model())
+                    current = await active_config()
+                    if current.child_profile and args:
+                        raise ValueError("子 Agent 沿用创建时的推理强度，不能在续聊中调整。")
                     if args == ["refresh"]:
                         try:
                             levels = await refresh_efforts(current, store, session_id, extension_runtime)
@@ -1025,6 +1051,9 @@ async def _chat(
                         raise ValueError("用法：/model [已配置名称 [--confirm-history]]")
                     if not args:
                         current = current_model()
+                        active = None
+                        if session_id and await run_disk(store.delegated_from, session_id):
+                            active = await active_config()
                         feedback(f"当前模型：{current}")
                         for name in config.model_catalog:
                             try:
@@ -1034,7 +1063,8 @@ async def _chat(
                                 continue
                             profile = config.model_profiles.get(name)
                             image = "图片已启用" if name in config.image_models else "图片未启用"
-                            effort = (profile.reasoning_effort if profile else None) or "沿用端点默认"
+                            effort = active.reasoning_effort if active and name == current else profile and profile.reasoning_effort
+                            effort = effort or "沿用端点默认"
                             provider = name[1:].partition("/")[0] if name.startswith("@") else ""
                             suffix = f" · {config.providers[provider].protocol}" if config.providers else ""
                             feedback(f"{name} · {image} · 推理级别：{effort}{suffix}")

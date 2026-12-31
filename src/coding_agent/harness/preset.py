@@ -38,15 +38,17 @@ BUILTIN_PRESETS = {
 }
 
 
-def load_preset(config, name):
-    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
-        raise ValueError("预设名称无效")
-    if name in BUILTIN_PRESETS:
-        return BUILTIN_PRESETS[name]
+def preset_roots(config):
     user = Path.home().resolve() / ".coding-agent"
     roots = [user]
     if project_resource_trust(config._bound_root, read_settings(user / "settings.json"), config.trust_project_resources):
         roots.insert(0, config._bound_workspace / ".coding-agent")
+    return roots
+
+
+def read_preset(roots, name):
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name):
+        raise ValueError("预设名称无效")
     for root in roots:
         path = root / "presets" / (name + ".toml")
         if path.resolve() != path:
@@ -58,6 +60,15 @@ def load_preset(config, name):
             continue
         except (ValueError, RecursionError) as exc:
             raise ValueError(f"预设格式无效：{path}") from exc
+        return path, data
+    return None, {}
+
+
+def load_preset(config, name):
+    if isinstance(name, str) and name in BUILTIN_PRESETS:
+        return BUILTIN_PRESETS[name]
+    path, data = read_preset(preset_roots(config), name)
+    if path:
         if data.keys() - {"role", "model", "enabled_plugins", "disabled_plugins", "allowed_tools",
                           "read_only", "plugin_config"} or type(data.get("read_only", False)) is not bool:
             raise ValueError(f"预设字段或权限无效：{path}")

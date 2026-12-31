@@ -61,7 +61,9 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
     registry = PromptRegistry()
     env = Environment(workspace, tuple(tool_names))
     tools = set(env.tools)
-    if config is not None and config.preset_role:
+    if delegated and config is not None and config.child_profile and config.child_profile.prompt:
+        registry.add("host", "role", config.child_profile.prompt, order=10, private=True)
+    elif config is not None and config.preset_role:
         registry.add("host", "role", config.preset_role, order=10, private=config.preset not in ("minimal", "review"))
     elif config is None or selected(config, "builtin.coding"):
         descriptor = next(item for item in BUILTINS if item.id == "builtin.coding")
@@ -79,7 +81,7 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
         register_prompts(registry, config, env.tools)
     if delegated:
         registry.add("host", "delegated", (
-            "Stay on the assigned task. Respect read-only limits. Never delegate. "
+            "Stay on the assigned task. Use supplied relative paths as given. Respect read-only limits. Never delegate. "
             "Return evidence (file and line if relevant), gaps and denials."
         ), order=14)
     registry.add("host", "environment", env.render(bash_path), order=20, kind="fact")

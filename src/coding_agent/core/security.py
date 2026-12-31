@@ -34,13 +34,20 @@ def _account(state, now):
 
 def _validate(state):
     from ..builtin.registry import TOOL_GROUPS
+    if isinstance(state, dict) and "children" in state:
+        children = state["children"]
+        if not isinstance(children, dict) or any(
+                not re.fullmatch("[0-9a-f]{32}", key) or not isinstance(value, dict)
+                or set(value) != {"model", "tool"} or any(type(n) is not int or n < 0 for n in value.values())
+                for key, value in children.items()):
+            raise ValueError("子会话预算损坏")
     if isinstance(state, dict) and "running" in state:
         if (not isinstance(state["running"], dict)
                 or any(not re.fullmatch("[0-9a-f]{32}", k) or type(v) is not bool
                        for k, v in state["running"].items())
                 or any(type(state.get(k)) is not int or state[k] < 0 for k in ("active_ns", "active_since_ns"))):
             raise ValueError("安全预算损坏")
-    if (not isinstance(state, dict) or set(state) not in (
+    if (not isinstance(state, dict) or set(state) - {"children"} not in (
             {"model", "tool", "events"},
             {"model", "tool", "events", "active_ns", "active_since_ns", "running"})
             or not isinstance(state["events"], list) or len(state["events"]) > 2048
@@ -146,7 +153,11 @@ class Security:
         self.session = session_id
         self.config = config
         self.limited = bool(config.max_active_seconds or config.max_parallel_calls)
-        self.enabled = bool(self.limited or config.security_audit or config.max_model_requests or config.max_tool_calls)
+        profile = config.child_profile
+        self.child_limits = ({"model": profile.max_model_requests, "tool": profile.max_tool_calls}
+                             if profile else {})
+        self.enabled = bool(self.limited or config.security_audit or config.max_model_requests or config.max_tool_calls
+                            or any(self.child_limits.values()))
 
     async def _update(self, update):
         def write():
@@ -178,9 +189,13 @@ class Security:
             decision = phase
             deadline = None
             if phase == "dispatch":
+                child_limit = self.child_limits.get(kind)
+                child = state.get("children", {}).get(self.session)
                 if self.config.execution_stopped():
                     decision = "stopped"
                 elif limit and state[kind] >= limit:
+                    decision = "exhausted"
+                elif child_limit and child and child[kind] >= child_limit:
                     decision = "exhausted"
                 elif reserve:
                     if "running" not in state:
@@ -200,6 +215,10 @@ class Security:
                         state["running"][request] = slot
                 if decision == "dispatch":
                     state[kind] += 1
+                    if child_limit:
+                        # 与共享计数在同一把锁中预留，跨轮累计，不依赖有限长度的事件窗口。
+                        counts = state.setdefault("children", {}).setdefault(self.session, {"model": 0, "tool": 0})
+                        counts[kind] += 1
             events = state["events"]
             events.append(dict(time_ns=time_ns(), session=self.session, request=request, kind=kind,
                                source=source, phase=decision, limit=limit))
@@ -208,7 +227,7 @@ class Security:
 
         decision, deadline = await self._update(update)
         errors = {
-            "exhausted": "父子会话累计调用预算已耗尽。",
+            "exhausted": "父子会话或角色累计调用预算已耗尽。",
             "stopped": "宿主已停用新请求。",
             "parallel_limit": "父子会话已达并发上限。",
             "time_exhausted": "父子会话累计运行时间已耗尽。",

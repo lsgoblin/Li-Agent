@@ -7,7 +7,7 @@ from time import monotonic
 
 from agent_core.state import PROTECTED_STOPS
 
-from ...core.delegation_log import hide_content
+from ...core.delegation_log import first_options, hide_content
 from ...core.diagnostics import tool_evidence
 from ...core.disk import run_disk
 from ...core.export import redact
@@ -77,7 +77,7 @@ def queue_steering(store, parent, child, text):
 
 def _redact_text(record, secrets):
     # 只过滤内容。短占位密钥可能恰好是协议键、状态或会话 ID 的子串。
-    return {key: redact(value, secrets) if key in ("body", "changes", "tests", "unresolved") else value
+    return {key: redact(value, secrets) if key in ("body", "changes", "tests", "unresolved", "role", "model") else value
             for key, value in record.items()}
 
 
@@ -103,6 +103,12 @@ def result_record(snapshot, status, detail, elapsed_ms, secrets):
 
 def _matches(source, snapshot, link):
     header = snapshot.header
+    profile = header.get("child_profile")
+    same_endpoint = header.get("endpoint_id") == source.header.get("endpoint_id")
+    if profile:
+        same_endpoint = (profile["endpoint"] == header.get("endpoint_id")
+                         and profile["model"] == header.get("selected_model")
+                         and profile["parent_endpoint"] == source.header.get("endpoint_id"))
     return bool(link and header.get("delegated_from") == source.state.session_id
                 and header.get("delegation_call") == [link["step"], link["call_id"]]
                 and header["delegation_turn"] == link["turn"]
@@ -110,7 +116,7 @@ def _matches(source, snapshot, link):
                 and not source.header.get("imported_from_session_id")
                 and header.get("delegation_scope") and header.get("workspace")
                 and header["workspace"] == source.header.get("workspace")
-                and header.get("endpoint_id") and header["endpoint_id"] == source.header.get("endpoint_id")
+                and header.get("endpoint_id") and same_endpoint and link.get("profile") == profile
                 and header.get("preset") == source.header.get("preset"))
 
 
@@ -162,7 +168,10 @@ def _read_tasks(store, parent, child, secrets, turn):
             saved = result_record(snapshot, status, body, None, secrets)
             if link:
                 saved = hide_content(saved)
+        profile = (link or {}).get("profile", {})
         rows.append({
+            "role": profile.get("role"), "model": profile.get("model", header.get("selected_model")),
+            "model_source": profile.get("source", "parent"), "reasoning_effort": profile.get("effort"),
             **saved, "parent_session_id": parent, "child_session_id": sid,
             "turn": turn or count, "turn_count": count,
             "reusable": not historical and reusable(source, snapshot),
@@ -200,10 +209,10 @@ def delivery_request(source, child):
         raise ValueError("无法独立确认该批工具的结果，禁止补交。")
     call = pending["assistant"]["tool_calls"][0]
     args = json.loads(call["function"]["arguments"])
-    keys = {"task"} if link["turn"] == 1 else {"task", "child_session_id"}
+    options = first_options(link.get("profile")) if link["turn"] == 1 else {"child_session_id": child}
     if (call["id"] != link["call_id"] or call["function"]["name"] != "delegate_task"
-            or not isinstance(args, dict) or set(args) != keys or not isinstance(args["task"], str)
-            or args.get("child_session_id", child) != child):
+            or not isinstance(args, dict) or not isinstance(args.get("task"), str)
+            or args != {"task": args["task"], **options}):
         raise ValueError("原委派参数不匹配。")
     return args
 
