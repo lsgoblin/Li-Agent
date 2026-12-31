@@ -7,7 +7,7 @@ import sys
 from prompt_toolkit import PromptSession
 
 from ..builtin.policy import selected
-from ..builtin.registry import BUILTINS, TOOL_GROUPS
+from ..builtin.registry import BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
 from ..config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
 from ..core.disk import run_disk
@@ -16,7 +16,7 @@ from ..core.extensions import (
 )
 from ..harness.builder import AgentBuilder
 from ..harness.preset import BUILTIN_PRESETS, apply_preset, load_preset
-from ..plugin_runtime.discovery import discover, package_id
+from ..plugin_runtime.discovery import configured, discover, package_id
 from ..plugin_runtime.permissions import authorized
 
 
@@ -33,7 +33,7 @@ def inventory(config, group):
     root = config._bound_root
     # 仅为列举已关闭的入口而放开选择过滤，不调整信任或授权，不导入入口。
     scan = replace(config, plan_mode=False, enabled_plugins=None, disabled_plugins=(), preset_plugins=None)
-    rows = {d.id: Entry("builtin", d.version, d.capabilities) for d in BUILTINS}
+    rows = {d.id: Entry("builtin", d.version, d.capabilities) for d in (*BUILTINS, *PROJECT_PLUGINS)}
     packages, _ = _package_sources(root, scan)
     for key in packages:
         rows[package_id(key[1])] = Entry(f"package {key[0]}", runtime=group.packages.get(key))
@@ -96,7 +96,10 @@ def toggle(config, group, key, enable, blocked, session_id):
         raise ValueError(f"未知插件：{key}")
     if enable and not rows[key].allowed:
         raise ValueError(f"{key} 未授权，启用命令不授予执行权限")
-    if enable == selected(config, key):
+    # 未获项目授权时仍可能提供命令帮助。显式停用也要关闭这个入口。
+    project_command = any(owner == key for owner, _ in PROJECT_COMMANDS.values())
+    active = configured(config, key) if project_command and not enable else selected(config, key)
+    if enable == active:
         return config
     if key == "builtin.plan" and config.plan_mode:
         raise ValueError("请先 /plan off 退出计划模式")
@@ -204,7 +207,7 @@ async def inspect_turn(command, config, group, store, session_id, *, terminal=No
         if command == "doctor":
             await run_disk(lambda: caps.preview)
             return [format_extension_diagnostic(d) for d in caps.diagnostics if d.kind != "info"]
-        plugins = [d.id for d in BUILTINS if selected(config, d.id)]
+        plugins = [d.id for d in (*BUILTINS, *PROJECT_PLUGINS) if selected(config, d.id)]
         plugins.extend(key for key, runtime in caps.extensions.plugins.items() if runtime.active)
         plugins.extend(package_id(key[1]) for key, runtime in caps.extensions.packages.items() if runtime.active)
         if caps.extensions.local.active:

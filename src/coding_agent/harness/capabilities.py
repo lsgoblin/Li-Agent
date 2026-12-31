@@ -1,6 +1,7 @@
 """在一次输入预检和执行间共享同一份工具、技能和提示词。"""
 
 from dataclasses import dataclass, field, replace
+from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
 
@@ -32,11 +33,15 @@ class AgentCapabilities:
     scope: ToolScope
     tool_info: dict = field(default_factory=dict)
     delegated: bool = False
+    services: Mapping = field(default_factory=dict, repr=False)
+
+    def new_registry(self) -> ToolRegistry:
+        return self.services.get("tools", ToolRegistry)()
 
     def execution_tools(self, security: Security, *, dispatch_child=None, on_child_result=None) -> ToolRegistry:
         """在会话锁内完成绑定，保留预检的声明、顺序、提示词及已激活的资源。"""
         self.scope.bind_session(security)
-        tools = ToolRegistry()
+        tools = self.new_registry()
         for tool in self.registry:
             if tool.name == DELEGATE_TASK.name:
                 if self.delegated or self.scoped or not callable(dispatch_child):
@@ -45,7 +50,7 @@ class AgentCapabilities:
                 tool = replace(tool, execute=self.scope.bind(execute, tool.name, on_result=on_child_result))
             elif not callable(tool.execute):
                 tool = replace(tool, execute=_unavailable_tool)
-            tools.register(tool)
+            tools.register(replace(tool))
         return tools
 
     @property

@@ -34,6 +34,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
                        initial_state, on_checkpoint, before_tools, on_event):
         assert initial_state.messages == [{"role": "user", "content": task}]
         assert initial_state.session_id
+        expected.session_id = initial_state.session_id
         assert callable(on_checkpoint) and callable(before_tools)
         assert callable(on_event)  # 应用内部始终记录执行片段指标。
         assert (max_steps, no_progress_limit) == (7, 2)

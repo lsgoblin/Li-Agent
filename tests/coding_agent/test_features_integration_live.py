@@ -31,7 +31,8 @@ async def test_live_group_memory_and_cited_answer(tmp_path, monkeypatch, capsys)
     monkeypatch.chdir(root)
     base = Config.from_env(workspace=str(root), session_dir=str(tmp_path / "sessions"),
                            trust_project_resources=False, trust_project_extensions=False)
-    cfg = replace(base, enabled_plugins=("builtin.memory", "builtin.filesystem", "builtin.subagent"),
+    cfg = replace(base, enabled_plugins=("builtin.memory", "builtin.filesystem", "builtin.subagent",
+                                         "builtin.knowledge", "builtin.agents"),
                   allowed_tools=("memory", "delegate_task", "read"), no_skills=True, auto_delegate=False,
                   use_summary=False, security_audit=True, max_parallel_calls=2, max_model_requests=8,
                   max_tool_calls=4, max_steps=3, model_max_retries=0)

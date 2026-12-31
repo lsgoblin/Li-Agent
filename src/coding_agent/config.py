@@ -16,6 +16,16 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from agent_ai.types import REASONING_EFFORTS
+from .profile import HarnessProfile, read_profile, requested_profile
+
+
+def startup_profile(user_settings=None):
+    name = requested_profile.get()
+    if name is None:
+        if user_settings is None:
+            user_settings = read_settings(Path.home() / ".coding-agent/settings.json")
+        name = user_settings.get("harnessProfile")
+    return read_profile(name)
 
 
 BUDGET_FIELDS = ("context_token_budget", "max_output_tokens", "context_safety_margin")
@@ -415,6 +425,7 @@ class ApprovalConfig(PermissionOptions):
 @dataclass(frozen=True)
 class Config(PermissionOptions):
     permission_limit: str = field(default="full-access", kw_only=True)
+    harness: HarnessProfile = field(default_factory=HarnessProfile, kw_only=True, repr=False)
 
     @property
     def effective_permissions(self):
@@ -584,6 +595,10 @@ class Config(PermissionOptions):
 
     def __post_init__(self) -> None:
         super().__post_init__()
+        if not isinstance(self.harness, HarnessProfile):
+            raise ValueError("无效的启动组合")
+        if self.preset is None and self.harness.preset is not None:
+            object.__setattr__(self, "preset", self.harness.preset)
         if self.providers:
             if self.model not in self.model_catalog:
                 raise ValueError("服务商或模型未配置。")
@@ -818,7 +833,7 @@ class Config(PermissionOptions):
         user_path = Path.home() / ".coding-agent/settings.json"
         user_settings = read_settings(user_path)
 
-        values = {}
+        values = {"harness": startup_profile(user_settings)}
         sources = {}
 
         def set_value(field: str, value, source: str) -> None:

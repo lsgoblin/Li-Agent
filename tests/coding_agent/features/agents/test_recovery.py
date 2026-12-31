@@ -64,6 +64,11 @@ async def test_reopen_incomplete_group(setup, monkeypatch, storage, failure):
     view, = await app.list_groups(parent, cfg, store=store)
     assert view["status"] == "blocked" and not view["delivered"]
     gid = view["group_id"]
+    restricted = replace(cfg, disabled_plugins=("builtin.agents",))
+    with pytest.raises(PermissionError, match="builtin.agents"):
+        await app.deliver_group(parent, gid, restricted, store=store)
+    assert store.pending(parent) and requests == before
+    assert await app.list_groups(parent, restricted, store=store) == [view]
     assert not await app.stop_group(store, parent, gid)
     with pytest.raises(UncertainSessionError):
         await app.resume_task(parent, cfg, store=store)

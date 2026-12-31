@@ -15,17 +15,25 @@ from agent_core.state import AgentState
 
 from .app import resume_task, run_task, submit_turn
 from .config import Config
-from .core.session import SessionStore
+from .harness.services import open_store
+from .profile import HarnessProfile, Service
 
-__all__ = ["AgentSession", "AgentState", "Config", "RunEvent"]
+__all__ = ["AgentSession", "AgentState", "Config", "RunEvent", "HarnessProfile", "Service"]
 
 
-class _CreatingStore(SessionStore):
-    session_id: str | None = None
+class _CreatingStore:
+    """Keep the ID even when cancellation lands during a provider's new_session."""
+
+    def __init__(self, store):
+        self._store = store
+        self.session_id: str | None = None
+
+    def __getattr__(self, name):
+        return getattr(self._store, name)
 
     def new_session(self, task: str, **options) -> str:
         # 记录已安全写入的 ID，即使应用还未发出 run_start 就收到取消。
-        session_id = super().new_session(task, **options)
+        session_id = self._store.new_session(task, **options)
         self.session_id = session_id
         return session_id
 
@@ -33,9 +41,10 @@ class _CreatingStore(SessionStore):
 class AgentSession:
     """在同一 asyncio 事件循环上使用的持久会话句柄。"""
 
-    def __init__(self, config: Config, *, session_id: str | None = None, preset: str | None = None) -> None:
+    def __init__(self, config: Config, *, session_id: str | None = None, preset: str | None = None,
+                 store=None) -> None:
         self._config = config if preset is None else replace(config, preset=preset)
-        self._store = _CreatingStore(config.session_dir)
+        self._store = _CreatingStore(open_store(self._config, store))
         self._session_id = session_id
         self._run_task: asyncio.Task[AgentState] | None = None
         self._subscriptions: dict[object, EventHook] = {}

@@ -1,6 +1,7 @@
 """在同一轮能力范围内准备模型视图，记录检查点并运行通用循环。"""
 
 from contextlib import aclosing
+from copy import deepcopy
 from dataclasses import asdict, replace
 from inspect import isawaitable
 import logging
@@ -24,6 +25,7 @@ from ..core.session import SessionStore
 from ..core.skills import format_diagnostic
 from ..plugin_runtime.events import PluginEvents
 from .capabilities import AgentCapabilities
+from .logged_tools import LoggedTools
 
 
 async def run_turn(
@@ -32,6 +34,8 @@ async def run_turn(
     run_loop, on_event: EventHook | None, has_steering, recover_context: bool, branch_summaries,
 ) -> AgentState:
     config, skill_catalog = capabilities.config, capabilities.catalog
+    session_id = initial.session_id
+    closed = False
     extensions = capabilities.extensions
     extension_diagnostics = capabilities.diagnostics
     context.restore(initial)
@@ -43,11 +47,34 @@ async def run_turn(
     request_details: dict = {}
     request_usage = None
     pending_sample = None
+    logged = LoggedTools(tools, initial, store, capabilities.scope.prepare)
+    guarded = plugins.protected or any(r.decisions or "agent_start" in r.hooks for r in extensions._runtimes())
+    agent_allowed = None
+    model_allowed = None
+    prepared = None
+
+    async def start_agent():
+        nonlocal agent_allowed
+        logged.check_ready()
+        if agent_allowed is None:
+            agent_allowed = False
+            agent_allowed = await plugins.start() if guarded else True
+        return agent_allowed
+
+    async def begin_tools(state):
+        nonlocal prepared, model_allowed
+        prepared = model_allowed = None
+        if not await start_agent():
+            raise PermissionError("插件拒绝启动")
+        await logged.begin(state)
 
     convergence = Convergence() if config.convergence_hints else None
 
     async def prepare_messages(messages, schemas):
-        nonlocal request_details, prompt_sections, rule_files
+        nonlocal request_details, prompt_sections, rule_files, prepared, model_allowed
+        prepared = model_allowed = None
+        if not await start_agent():
+            raise PermissionError("插件拒绝启动")
         messages = model_view(messages, supported=config.image_input_supported)
         if not context.system_prompt:
             context.system_prompt, prompt_sections, rule_files = await _disk(lambda: capabilities.prompt)
@@ -102,12 +129,16 @@ async def run_turn(
         }
         if config.output_token_reserve is not None:
             request_details["output_token_reserve"] = config.output_token_reserve
+        # 只发送经过宿主预算核验的副本。循环不能在检查后原地改写。
+        prepared = deepcopy((view, schemas))
         return view
 
     started = monotonic()
 
     async def observe(event: RunEvent):
         nonlocal pending_sample, on_event
+        if closed or event.session_id != session_id:
+            raise ValueError("循环事件不属于当前会话或轮次已关闭")
         # 核心循环确认响应与工具调用有效后才发出 message_end。
         if event.kind == "message_end" and pending_sample is not None:
             context.observe_request(*pending_sample)
@@ -123,7 +154,7 @@ async def run_turn(
                 "skill_diagnostics": tuple(format_diagnostic(d) for d in skill_catalog.diagnostics),
                 "extension_diagnostics": tuple(format_extension_diagnostic(d) for d in extension_diagnostics)})
         if event.kind == "run_end" and not initial.finished:
-            await _disk(store.record_execution, initial.session_id, {
+            await _disk(store.record_execution, session_id, {
                 "elapsed": max(0.0, monotonic() - started),
                 "tokens_in": event.data["tokens_in"] - initial.tokens_in,
                 "tokens_out": event.data["tokens_out"] - initial.tokens_out,
@@ -146,6 +177,8 @@ async def run_turn(
     baseline = initial
 
     async def save_batch():
+        if closed or baseline.session_id != session_id:
+            raise ValueError("摘要检查点不属于当前会话或轮次已关闭")
         snapshot = replace(baseline)
         context.flush(snapshot, consume=False)
         await _disk(store.append_step, snapshot.session_id, snapshot)
@@ -157,10 +190,7 @@ async def run_turn(
         baseline = state
         request_step = state.step + 1
         context.flush(state)
-        await _disk(store.append_step, state.session_id, state)
-
-    async def before_tools(state: AgentState) -> None:
-        await _disk(store.begin_tools, state.session_id, state)
+        await logged.checkpoint(state)
 
     request_step = initial.step + 1
 
@@ -178,18 +208,27 @@ async def run_turn(
                 yield event
 
     async def task_stream(messages, schemas):
-        nonlocal request_usage, pending_sample
+        nonlocal request_usage, pending_sample, model_allowed, prepared
+        logged.check_ready()
+        if prepared is None or prepared != (messages, schemas):
+            raise PermissionError("发送视图未经宿主核验或已失效")
+        if model_allowed is None:
+            await before_model_request()
+        if not model_allowed:
+            raise PermissionError("插件拒绝模型请求")
+        model_allowed = None
+        messages, schemas = prepared
         request_usage = pending_sample = None
         context.clear_sample()
         if await _disk(config.execution_stopped):
             raise PermissionError("宿主已停用模型请求。")
         require_image_support(messages, model=config.model, supported=config.image_input_supported)
-        await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
+        await _disk(store.record_request, session_id, {"step": request_step, **request_details})
         if extensions.active and not await _disk(sources_current, extensions):
             raise PermissionError("扩展入口已变化，请重新加载。")
         stream = checked_stream if "builtin.memory" in plugins.protected else raw_stream
         response = measured_stream(stream, to_wire_messages(messages), schemas, store=store,
-                                   session_id=initial.session_id, config=config, purpose="main")
+                                   session_id=session_id, config=config, purpose="main")
         prompt_tokens = None
         usage_events = 0
         finish_reason = None
@@ -208,31 +247,47 @@ async def run_turn(
         if usage_events != 1 or finish_reason not in ("stop", "tool_calls"):
             prompt_tokens = None
         pending_sample = (messages, schemas, prompt_tokens)
+        prepared = None
 
     async def before_model_request():
+        nonlocal model_allowed
+        if model_allowed is not None:
+            return model_allowed
+        model_allowed = False
+        if not await start_agent() or prepared is None:
+            return False
+        if not guarded:
+            model_allowed = True
+            return True
         if not await plugins.allow("before_model_request", purpose="main"):
             return False
         # 同一轮可能多次发送已组装的提示。另一会话合并或遗忘后，旧正文不能再发。
-        return "builtin.memory" not in plugins.protected or await memory_current()
+        model_allowed = "builtin.memory" not in plugins.protected or await memory_current()
+        return model_allowed
 
     options = {"has_steering": has_steering} if has_steering is not None else {}
-    if plugins.protected or any(r.decisions or "agent_start" in r.hooks for r in extensions._runtimes()):
-        options.update(before_agent_start=plugins.start,
+    if guarded:
+        options.update(before_agent_start=start_agent,
                        before_model_request=before_model_request,
-                       prepare_tool=capabilities.scope.prepare)
-    state = await run_loop(
-        task,
-        stream=task_stream,
-        tools=tools,
-        max_steps=config.max_steps,
-        max_retries=config.model_max_retries,
-        no_progress_limit=config.no_progress_limit,
-        prepare_messages=prepare_messages,
-        initial_state=initial,
-        on_checkpoint=checkpoint,
-        before_tools=before_tools,
-        on_event=observe,
-        **options,
-    )
+                       prepare_tool=logged.prepare)
+    try:
+        state = await run_loop(
+            task,
+            stream=task_stream,
+            tools=tools,
+            max_steps=config.max_steps,
+            max_retries=config.model_max_retries,
+            no_progress_limit=config.no_progress_limit,
+            prepare_messages=prepare_messages,
+            initial_state=initial,
+            on_checkpoint=checkpoint,
+            before_tools=begin_tools,
+            on_event=observe,
+            **options,
+        )
+        logged.check_return(state)
+    finally:
+        closed = True
+        await logged.close()
     context.flush(state)
     return state

@@ -11,6 +11,8 @@ WEB_TOOLS = ("web_fetch", "web_search", "browser")
 WEB_PLUGINS = tuple("builtin." + name for name in WEB_TOOLS)
 MCP_ID = "builtin.mcp"
 MEMORY_ID = "builtin.memory"
+KNOWLEDGE_ID = "builtin.knowledge"
+AGENTS_ID = "builtin.agents"
 MEMORY_CAPABILITIES = ("tools", "storage", "prompts")
 
 
@@ -76,6 +78,8 @@ def web_enabled(config, plugin):
 def selected(config, plugin_id):
     if not configured(config, plugin_id):
         return False
+    if plugin_id == AGENTS_ID:
+        return configured(config, "builtin.subagent")
     if plugin_id == MCP_ID:
         return mcp_enabled(config)
     if plugin_id in WEB_PLUGINS:

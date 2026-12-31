@@ -13,10 +13,12 @@ import typer
 
 from coding_agent import __version__
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
-from coding_agent.config import Config, StartupEnv, load_model_prices, project_root
+from coding_agent.config import Config, StartupEnv, load_model_prices, project_root, startup_profile
 from coding_agent.core.images import load_images
 from coding_agent.core.session import SessionStore
-from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.harness.services import open_store, profile_plan
+from coding_agent.plugin_runtime.services import resolve
+from coding_agent.profile import Service, read_profile, requested_profile
 from coding_agent.core.export import redact
 from coding_agent.core.approval import StaleApprovalError
 from .approval_choice import choose_approval
@@ -61,6 +63,7 @@ def _version(value: bool) -> None:
 @app.callback(invoke_without_command=True)
 def commands(
     ctx: typer.Context,
+    profile: str | None = typer.Option(None, "--profile", help="选择用户 profiles.toml 中的启动组合"),
     install: bool = typer.Option(False, "--install-completion", help="新建补全文件并显示加载方式"),
     preview: bool = typer.Option(False, "--show-completion", help="输出补全脚本"),
     shell: str | None = typer.Option(None, "--shell", help="补全目标，默认读取 SHELL"),
@@ -68,6 +71,9 @@ def commands(
 ) -> None:
     if ctx.resilient_parsing:
         return
+    if profile is not None:
+        token = requested_profile.set(profile)
+        ctx.call_on_close(lambda: requested_profile.reset(token))
     if install or preview or shell is not None:
         if install == preview or ctx.invoked_subcommand is not None:
             raise typer.BadParameter("请选择一项补全操作，不能与子命令一起使用。")
@@ -75,12 +81,43 @@ def commands(
         return
     if ctx.invoked_subcommand is not None:
         return
-    if not (sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty()):
+    with _command_errors(stderr=True):
+        entry, options = _cli_entry(read_profile(profile))
+    if entry == "chat" and not (sys.stdin and sys.stdin.isatty() and sys.stdout and sys.stdout.isatty()):
         typer.echo("需要交互式终端。管道输入请用 li-agent run --stdin，帮助请用 li-agent --help。", err=True)
         raise typer.Exit(2)
-    command = ctx.command.get_command(ctx, "chat")
-    with command.make_context("chat", [], parent=ctx) as chat_ctx:
-        command.invoke(chat_ctx)
+    command = ctx.command.get_command(ctx, entry)
+    with command.make_context(entry, list(options), parent=ctx) as nested:
+        command.invoke(nested)
+
+
+_ENTRIES = (
+    Service("builtin.entry.chat", "entry", lambda _: ("chat", ())),
+    Service("builtin.entry.fullscreen", "entry", lambda _: ("chat", ("--full-screen",))),
+    Service("builtin.entry.rpc", "entry", lambda _: ("rpc", ())),
+)
+
+
+def _entry_plan(profile):
+    choices = {"entry": "builtin.entry.chat", **dict(profile.bindings)}
+    return resolve(replace(profile, bindings=tuple(choices.items())), _ENTRIES, "entry")
+
+
+def _cli_entry(profile):
+    return _entry_plan(profile).static()["entry"]
+
+
+@app.command("services", rich_help_panel="配置与维护")
+def services_command() -> None:
+    """离线检查指定启动组合的内置服务与预设，不激活模型、工具或会话。"""
+    with _command_errors():
+        profile = startup_profile()
+        services = profile_plan(profile, "loop", "session_store", "tools", "context",
+                                "model.openai", "model.responses", "model.anthropic", "model.gemini")
+        typer.echo(f"profile = {profile.name}")
+        typer.echo(f"preset = {profile.preset or 'coding'}")
+        for name, source in {**_entry_plan(profile).sources, **services.sources}.items():
+            typer.echo(f"{name} = {source}")
 
 
 @app.command("update", rich_help_panel="配置与维护")
@@ -252,7 +289,8 @@ def run_command(
                 raise typer.Exit(code=2)
             attachments = load_images(image)
         with _turn_output(config, json_events, stream, verbose_tools) as (on_event, renderer):
-            options = {"store": MemorySessionStore(config.session_dir)} if temporary else {}
+            temporary = temporary or config.harness.temporary
+            options = {"store": open_store(config, temporary=True)} if temporary else {}
             if attachments:
                 options["images"] = attachments
             state = asyncio.run(run_task(task, config, on_event=on_event, **options))

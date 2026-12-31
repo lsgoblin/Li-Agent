@@ -27,6 +27,7 @@ from typing import Any
 from agent_core.events import RunEvent
 from coding_agent.app import run_task, submit_turn
 from coding_agent.config import Config
+from coding_agent.harness.services import open_store
 from coding_agent.core.export import known_keys, redact
 from .delta_guard import DeltaGuard
 
@@ -83,6 +84,7 @@ class RpcServer:
 
     def __init__(self, config: Config, *, stdin=None, stdout=None, transport_secrets=()) -> None:
         self.config = config
+        self._store = open_store(config)
         self._stdin = stdin
         self._stdout = stdout
         self._writer = None
@@ -229,9 +231,13 @@ class RpcServer:
         async def drive():
             try:
                 if fresh or old_session is None:
-                    state = await run_task(message, self.config, on_event=handler)
+                    state = await run_task(message, self.config, store=self._store, on_event=handler)
                 else:
-                    state = await submit_turn(old_session, message, self.config, on_event=handler)
+                    state = await submit_turn(old_session, message, self.config, store=self._store, on_event=handler)
+                if not started["ok"]:
+                    raise RuntimeError("循环未报告 run_start，未绑定新会话。")
+                if state.session_id != started["session_id"]:
+                    raise RuntimeError("循环返回的会话与 run_start 不匹配。")
                 self.last_state = state
                 self.session_id = state.session_id
                 return state

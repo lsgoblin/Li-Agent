@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from itertools import chain
 
-from agent_core.tools import ToolRegistry
+from ..plugin_runtime.services import ServicePlan
 
 from ..builtin.policy import selected
 from ..builtin.registry import ToolInfo
@@ -31,12 +31,21 @@ class AgentRuntime:
     config: Config
     catalog: SkillCatalog
     borrowed: WorkspaceExtensions | ExtensionRuntime | None
+    services: ServicePlan
 
     @asynccontextmanager
     async def turn(self, messages, *, delegation=False, delegated=False, activate=True, discover_mcp=None, mcp_calls=None,
                    manual_delegation=False):
+        await run_disk(self.config.check_workspace_binding)
+        async with self.services.open(activate=activate) as bound:
+            async with self._bind(messages, bound, delegation, delegated, activate, discover_mcp,
+                                  mcp_calls, manual_delegation) as caps:
+                yield caps
+
+    @asynccontextmanager
+    async def _bind(self, messages, bound_services, delegation, delegated, activate, discover_mcp,
+                    mcp_calls, manual_delegation):
         config = self.config
-        await run_disk(config.check_workspace_binding)
         scoped = config.effective_permissions == "workspace-write" or project_only(messages)
         delegate = delegation and not scoped and not delegated and (manual_delegation or config.auto_delegate)
         tools = build_default_registry(
@@ -61,7 +70,7 @@ class AgentRuntime:
         try:
             check_required(config, extensions)
             # 扩展可能跨轮复用工具对象，仅复制声明，保留原回调及其资源。
-            registry = ToolRegistry()
+            registry = bound_services["tools"]()
             records = {}
             dynamic, sources = (), {}
             if config.isolate_plugins and not scoped and not delegated:
@@ -105,7 +114,8 @@ class AgentRuntime:
                     info = ToolInfo(name, tool.description, source, "tools", tool.description, "")
                 records[name] = info
             with turn_state(config, extensions, activate):
-                yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope, records, delegated)
+                yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope,
+                                        records, delegated, bound_services)
         finally:
             scope.close()
             try:

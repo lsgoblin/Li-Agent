@@ -4,12 +4,11 @@
 带斜杠或不带斜杠的副本而漏判。名称统一不带前导 `/`。
 """
 
-from ..builtin.registry import PLUGIN_COMMANDS
+from ..builtin.policy import AGENTS_ID, selected
+from ..builtin.registry import PLUGIN_COMMANDS, PROJECT_COMMANDS
+from ..plugin_runtime.discovery import configured
 
-PROJECT_COMMANDS = {
-    "/memory": "查看项目记忆、预览和确认笔记变更",
-    "/knowledge": "管理项目文档索引，检索带出处的内容",
-}
+_GROUP_HELP = "group [start JSON | show 组ID | stop 组ID [成员] | deliver 组ID]"
 
 COMMANDS = {
     "/permissions": "查看或切换权限 /permissions [模式 [ask|never]]",
@@ -20,7 +19,7 @@ COMMANDS = {
     "/prompt": "查看提示段、估算和预览：/prompt [sections|stats|show [raw]]",
     "/presets": "列出可用预设和当前选择",
     "/capabilities": "查看当前模型、权限、插件与工具",
-    **PROJECT_COMMANDS,
+    **{name: description for name, (_, description) in PROJECT_COMMANDS.items()},
     **{name: description for name, (_, description) in PLUGIN_COMMANDS.items()},
     "/model": "查看或切换模型：/model [名称]；/model refresh 刷新目录，切换后用 /resume 继续",
     "/effort": "查看推理档位，/effort refresh 探测（可能计费），/effort <档位> 调整，/effort default 恢复端点默认",
@@ -43,7 +42,7 @@ COMMANDS = {
     "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",
     "/follow": "排队后续消息：/follow <消息>",
     "/pending": "查看尚未消费的输入",
-    "/subagents": "roles、role 名称、models、auto [on|off]、start 角色 [--model 模型] 任务、group [start JSON | show 组ID | stop 组ID [成员] | deliver 组ID]、[show] ID [页码]、turn ID 轮次、send/steer/follow ID 消息、stop ID、deliver ID",
+    "/subagents": f"roles、role 名称、models、auto [on|off]、start 角色 [--model 模型] 任务、{_GROUP_HELP}、[show] ID [页码]、turn ID 轮次、send/steer/follow ID 消息、stop ID、deliver ID",
     "/take": "将排队消息放回输入区：/take [steer|follow]",
     "/clear-queue": "清空尚未消费的输入",
     "/resume": "在当前进程恢复适用的未完成轮次",
@@ -54,3 +53,14 @@ COMMANDS = {
 
 # 扩展命令名不带 `/`，与 register_command 的校验规则一致。
 COMMAND_NAMES = frozenset(name.removeprefix("/") for name in COMMANDS)
+
+
+def visible_commands(config):
+    """隐藏未启用的插件命令，同时保留全部受保护名称。"""
+    # /memory 默认仍可查看授权说明，实际读取与修改另外核对项目授权。
+    visible = {key: text for key, text in COMMANDS.items()
+               if (key not in PLUGIN_COMMANDS or selected(config, PLUGIN_COMMANDS[key][0]))
+               and (key not in PROJECT_COMMANDS or configured(config, PROJECT_COMMANDS[key][0]))}
+    if not selected(config, AGENTS_ID):
+        visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP, "group [show 组ID | stop 组ID [成员]]")
+    return visible

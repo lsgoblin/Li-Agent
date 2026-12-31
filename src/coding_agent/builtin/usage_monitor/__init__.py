@@ -3,6 +3,7 @@
 from collections import defaultdict
 
 from ...core.metrics import usage_totals
+from ..registry import CommandAction
 
 
 def report(items):
@@ -23,11 +24,7 @@ def report(items):
     return "\n".join([line("会话", items), *(line(name, rows) for name, rows in sorted(by_model.items()))])
 
 
-def command(args, config, store, session_id):
+def command(args, _):
     if args:
         raise ValueError("用法：/usage")
-    return config, report(store.metrics(session_id) if session_id else []), None
-
-
-def register(ctx):
-    ctx.commands.register("usage", "查看当前会话按模型汇总的用量和耗时", command)
+    return CommandAction.USAGE, "", None

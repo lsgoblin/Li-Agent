@@ -15,6 +15,7 @@ from agent_ai.types import StreamResponse
 from agent_core.state import AgentState, PROTECTED_STOPS
 
 from .. import app
+from ..builtin.policy import KNOWLEDGE_ID, selected
 from ..config import valid_provider_url
 from ..core.disk import run_disk
 from ..core.export import redact, safe_text
@@ -67,6 +68,8 @@ def _bind(config, store, session_id, temporary, *, revoking=False):
     else:
         header, agent = {}, AgentState()
         bound = apply_preset(config)
+    if not selected(bound, KNOWLEDGE_ID):
+        raise KnowledgeError(f"{KNOWLEDGE_ID} 未启用")
     if bound._delegated_from or (not revoking and not permits(bound, "read")):
         raise KnowledgeError("当前会话未获准读取项目文件。")
     scope = (bound._bound_workspace, bound._workspace_identity, Path.home().resolve(),
@@ -213,7 +216,7 @@ async def _send(pending, config, store, session_id, temporary, state):
         # 额度预留与插件决策可能等待。紧邻模型适配器再次核对授权和实际输入。
         if await run_disk(verified) != sent or view != messages(question, sent) or tools:
             raise KnowledgeError("发送内容已变化，请重新提问。")
-        async with aclosing(app._configured_stream(bound)(view, [])) as stream:
+        async with aclosing(app._configured_stream(bound, caps.services)(view, [])) as stream:
             async for event in stream:
                 yield event
 
@@ -226,7 +229,7 @@ async def _send(pending, config, store, session_id, temporary, state):
                 yield event
 
     reply = StreamResponse(summary=True)
-    async with app._model_turn(bound, agent, header, None, False) as (_, plugins):
+    async with app._model_turn(bound, agent, header, None, False) as (caps, plugins):
         if not await plugins.allow("before_model_request", purpose="main"):
             raise KnowledgeError("宿主或插件拒绝发送。")
         response = (measured_stream(checked, request, [], store=store, session_id=session_id,
@@ -249,6 +252,9 @@ async def _send(pending, config, store, session_id, temporary, state):
 
 
 async def manage(raw_arg: str, *, config, store, session_id, temporary: bool, state: dict) -> str:
+    if config is not None and not selected(config, KNOWLEDGE_ID):
+        state.pop("pending", None)
+        raise ValueError(f"{KNOWLEDGE_ID} 未启用")
     if not raw_arg.strip():
         return USAGE
     command, *rest = raw_arg.strip().split(maxsplit=1)

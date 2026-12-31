@@ -53,6 +53,23 @@ async def build(chat):
     return await manage(await confirm(chat), **chat)
 
 
+@pytest.mark.parametrize("policy", [dict(disabled_plugins=("builtin.knowledge",)),
+                                    dict(enabled_plugins=("builtin.filesystem",))])
+async def test_disabled_commands_cannot_consume_an_old_confirmation(chat, policy):
+    restricted = dict(chat, config=replace(chat["config"], **policy))
+    index = await confirm(chat)
+    with pytest.raises(ValueError, match="builtin.knowledge"):
+        await manage(index, **restricted)
+    assert "pending" not in chat["state"] and not db(chat).path.exists()
+    await build(chat)
+    send = await confirm(chat, "ask 回退")
+    with pytest.raises(ValueError, match="builtin.knowledge"):
+        await manage(send, **restricted)
+    with pytest.raises(ValueError, match="确认码"):
+        await manage(send, **chat)
+    assert "docs/release.md" in await manage("list", **chat)
+
+
 async def test_no_side_effects_and_file_selection(chat, monkeypatch):
     state = chat["state"]
     state["pending"] = object()

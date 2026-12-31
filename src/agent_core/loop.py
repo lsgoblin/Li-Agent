@@ -18,7 +18,7 @@ from agent_ai.retry import retry_delay
 
 from .state import AgentState, PROTECTED_STOPS
 from .events import EventHook, RunEvent, event_emitter
-from .tools import ToolPersistenceError, ToolRegistry, ToolResult, current_tool_call_id
+from .tools import Tool, ToolPersistenceError, ToolRegistry, ToolResult, current_tool_call_id
 
 StreamFn = Callable[
     [list[dict[str, Any]], list[dict[str, Any]]], AsyncIterator[StreamEvent]
@@ -31,6 +31,31 @@ PrepareMessagesFn = Callable[
 
 StateHook = Callable[[AgentState], None | Awaitable[None]]
 MAX_PARALLEL_TOOLS = 4
+
+
+def resolve_tool(tools: ToolRegistry, name: str, arguments: dict) -> Tool:
+    """按已发布的声明校验单个工具请求。"""
+    if not isinstance(arguments, dict):
+        raise ValueError("工具参数必须是 JSON 对象。")
+    tool = tools.get(name)
+    if set(arguments) - set(tool.parameters.get("properties", {})):
+        raise ValueError("工具参数包含未声明的字段。")
+    return tool
+
+
+def tool_message(call_id: str, result: ToolResult, *, approval_created_ns: int | None = None) -> dict[str, Any]:
+    """只保留允许进入历史的结果字段。审批时间由追加消息的一方记录。"""
+    message: dict[str, Any] = {"role": "tool", "tool_call_id": call_id, "content": result.to_message()}
+    if result.ok and result.images:
+        message["images"] = result.images
+    if result.meta.get("requires_approval"):
+        message["approval_required"] = True
+        if approval_created_ns is not None:
+            message["approval_created_ns"] = approval_created_ns
+        for key in ("approval_permissions", "approval_contract", "approval_binding"):
+            if key in result.meta:
+                message[key] = result.meta[key]
+    return message
 
 
 async def run(
@@ -51,6 +76,7 @@ async def run(
     prepare_tool: Callable[[Callable, dict], Awaitable[Callable | None]] | None = None,
     on_event: EventHook | None = None,
     has_steering: Callable[[], bool] | None = None,
+    serial_tools: bool = False,
 ) -> AgentState:
     """每步调用一次模型；仅在完整响应结束后执行工具。"""
     if not isinstance(task, str) or not task.strip():
@@ -63,6 +89,8 @@ async def run(
         raise ValueError("retry_base_delay 必须在 0～30 之间。")
     if type(no_progress_limit) is not int or no_progress_limit < 1:
         raise ValueError("no_progress_limit 必须是正整数。")
+    if type(serial_tools) is not bool:
+        raise ValueError("serial_tools 必须是布尔值。")
 
     if initial_state is not None and not isinstance(initial_state, AgentState):
         raise ValueError("initial_state 必须是 AgentState。")
@@ -125,17 +153,19 @@ async def run(
         if not skipped:
             try:
                 arguments = json.loads(call.tool_args_raw)
-                if not isinstance(arguments, dict):
-                    raise ValueError("工具参数必须是 JSON 对象。")
-                tool = tools.get(call.tool_name)
-                if set(arguments) - set(tool.parameters.get("properties", {})):
-                    raise ValueError("工具参数包含未声明的字段。")
+                tool = resolve_tool(tools, call.tool_name, arguments)
                 if prepare_tool is None:
                     execute = partial(tool.execute, **arguments)
                 else:
-                    execute = await prepare_tool(tool.execute, arguments)
+                    token = current_tool_call_id.set(call.tool_call_id)
+                    try:
+                        execute = await prepare_tool(tool.execute, arguments)
+                    finally:
+                        current_tool_call_id.reset(token)
                     if execute is None:
                         error = ToolResult(False, "宿主或插件安全策略拒绝执行")
+            except ToolPersistenceError:
+                raise
             except Exception as exc:
                 error = ToolResult(False, f"{type(exc).__name__}: {exc}")
         started = monotonic()
@@ -179,20 +209,8 @@ async def run(
                 signature = json.dumps(action, ensure_ascii=False, sort_keys=True)
                 if state.record_action(signature, no_progress_limit) and not state.stop_reason:
                     state.stop_reason = "no_progress"
-        message: dict[str, Any] = {
-            "role": "tool",
-            "tool_call_id": call.tool_call_id,
-            "content": result.to_message(),
-        }
-        if result.ok and result.images:
-            message["images"] = result.images
-        if result.meta.get("requires_approval"):
-            message["approval_required"] = True
-            message["approval_created_ns"] = time_ns()
-            for key in ("approval_permissions", "approval_contract", "approval_binding"):
-                if key in result.meta:
-                    message[key] = result.meta[key]
-        state.messages.append(message)
+        state.messages.append(tool_message(call.tool_call_id, result,
+                                           approval_created_ns=time_ns() if result.meta.get("requires_approval") else None))
         if (not state.stop_reason and not result.ok and len(calls) == 1
                 and result.meta.get("compare_across_arguments")
                 and result.meta.get("error_signature")
@@ -356,7 +374,7 @@ async def run(
                 call = calls[index]
                 group = [call]
                 skipped = bool(state.stop_reason)
-                if not skipped and can_run_parallel(call):
+                if not serial_tools and not skipped and can_run_parallel(call):
                     for following in calls[index + 1:index + MAX_PARALLEL_TOOLS]:
                         if not can_run_parallel(following):
                             break

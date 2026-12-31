@@ -8,6 +8,7 @@ import httpx2
 from agent_ai.catalog import list_models
 from agent_ai.types import REASONING_EFFORTS
 from ..config import ModelProfile, Provider, valid_provider_url
+from ..harness.services import model_adapter
 
 
 class ChatModels:
@@ -29,7 +30,10 @@ class ChatModels:
             label = name or "默认端点"
             try:
                 async with asyncio.timeout(1.5 if startup else 5):
-                    models = await list_models(provider.protocol, provider.url, provider.key)
+                    discover = model_adapter(config, provider.protocol).catalog
+                    if discover is None:
+                        return f"{label} 不支持远程发现，保留原目录"
+                    models = await discover(list_models, provider)
             except (httpx2.HTTPError, TimeoutError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 return f"{label} 刷新失败，保留原目录"
             scope = self._scope(name, provider)

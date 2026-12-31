@@ -205,7 +205,7 @@ async def test_live_chat_keeps_local_search_out_of_memory_proposal(tmp_path, mon
     cfg = Config.from_env(workspace=str(root), session_dir=str(tmp_path / "sessions"),
                           trust_project_resources=False, trust_project_extensions=False)
     config = replace(memory_config(cfg, root), allowed_tools=("memory", "read"),
-                     enabled_plugins=("builtin.memory", "builtin.filesystem"), max_model_requests=1)
+                     enabled_plugins=("builtin.memory", "builtin.filesystem", "builtin.knowledge"), max_model_requests=1)
     store = SessionStore(config.session_dir)
     parent = app.new_delegation_parent(config, store)
     (root / "guide.md").write_text("发布回退代号 LOCAL_ONLY_738。", encoding="utf-8")

@@ -2,11 +2,8 @@
 
 from agent_core.tools import ToolRegistry
 
-from ..builtin.contributions import tool_entries
-from ..builtin.policy import selected
-from ..builtin.registry import BUILTINS, TOOL_GROUPS, ToolInfo
-from ..plugin_runtime import PluginContext, register_plugins
-from ..plugin_runtime.registry import Registration
+from ..builtin.contributions import register_tools
+from ..builtin.registry import TOOL_GROUPS, ToolInfo
 from ..plugin_runtime.permissions import permits
 
 
@@ -26,26 +23,21 @@ def build_default_registry(
     discovery_tools: bool = False, bash_options=None, skill_catalog=None, config=None, delegation=False, scoped=False,
 ) -> ToolRegistry:
     registry = BuiltinTools()
-    entries = tool_entries(
-        workspace_root, bash_path=bash_path, bash_options=bash_options, bash_fallback_encoding=bash_fallback_encoding,
+    tools = {}
+
+    def add(owner, tool, *, summary, guidance):
+        if tool.name in tools or TOOL_GROUPS.get(tool.name) != owner:
+            raise ValueError(f"内置工具归属冲突：{tool.name}")
+        tools[tool.name] = tool, ToolInfo(tool.name, tool.description, owner, "tools", summary, guidance)
+
+    register_tools(
+        add, workspace_root, bash_path=bash_path, bash_options=bash_options, bash_fallback_encoding=bash_fallback_encoding,
         discovery_tools=discovery_tools, skill_catalog=skill_catalog, config=config,
         delegation=delegation, close_callbacks=registry.close_callbacks,
     )
-    tools = {}
-
-    def context(descriptor):
-        def add(tool, *, summary, guidance):
-            if tool.name in tools or TOOL_GROUPS.get(tool.name) != descriptor.id:
-                raise ValueError(f"内置工具归属冲突：{tool.name}")
-            tools[tool.name] = tool
-            registry.records[tool.name] = ToolInfo(tool.name, tool.description, descriptor.id, "tools", summary, guidance)
-        return PluginContext(descriptor, tools=Registration(add))
-
-    register_plugins(((d, entries[d.id]) for d in BUILTINS if d.id in entries and
-                      (config is None or selected(config, d.id))), context_factory=context)
     for name, owner in TOOL_GROUPS.items():
         if name in tools:
-            tool = tools[name]
+            tool, info = tools[name]
             if name == "read_image" and config is None:
                 continue
             if config is not None and not permits(config, name):
@@ -58,6 +50,7 @@ def build_default_registry(
             elif owner in {"builtin.filesystem", "builtin.search"}:
                 tool.execute = _bind(tool, full_access=mode == "full-access" and not scoped)
             registry.register(tool)
+            registry.records[name] = info
     return registry
 
 

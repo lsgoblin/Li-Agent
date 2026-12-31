@@ -35,9 +35,11 @@ from coding_agent.features.subagent import list_children
 from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
-from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.harness.services import open_store
 from coding_agent.builtin.registry import PLUGIN_COMMANDS
-from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, PROJECT_COMMANDS
+from coding_agent.builtin.policy import AGENTS_ID, selected as plugin_selected
+from coding_agent.plugin_runtime.discovery import configured as plugin_configured
+from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, PROJECT_COMMANDS, visible_commands
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import export_text, known_keys, mask_known, redact
 from coding_agent.harness.preset import apply_preset, check_required
@@ -78,6 +80,7 @@ class CommandCompleter(Completer):
         self.skills = skills or (lambda: ())
         self.workspace = workspace
         self.templates = lambda: ()
+        self.builtins = lambda: COMMANDS
         self.commands = commands or (lambda: {})
 
     def get_completions(self, document, complete_event):
@@ -107,7 +110,7 @@ class CommandCompleter(Completer):
                     meta = ("隐藏 · " if hidden else "") + description
                     yield Completion(name, start_position=-len(prefix), display_meta=meta)
             return
-        available = {**COMMANDS, **{
+        available = {**self.builtins(), **{
             f"/{name}": command.description for name, command in self.commands().items()
         }}
         if text in available or not text.startswith("/") or any(c.isspace() for c in text):
@@ -337,9 +340,10 @@ async def _chat(
     configure: Callable[[str | None, SessionStore], Config] | None,
     configure_workspace: Callable[[str], Config] | None, cleanup: ExitStack,
 ) -> None:
+    temporary = temporary or config.harness.temporary
     if temporary and (session_id is not None or continue_recent):
         raise ValueError("--temporary 需要新建临时会话。")
-    store = MemorySessionStore(config.session_dir) if temporary else SessionStore(config.session_dir)
+    store = open_store(config, temporary=temporary)
     if continue_recent:
         if session_id is not None:
             raise ValueError("--continue 与 --session 只能选择一个。")
@@ -515,6 +519,7 @@ async def _chat(
 
         completer = getattr(prompt, "completer", None)
         if isinstance(completer, CommandCompleter):
+            completer.builtins = lambda: visible_commands(config)
             completer.skills = completion_rows
             completer.templates = template_names
             completer.workspace = lambda: status.workspace or config.workspace
@@ -592,6 +597,8 @@ async def _chat(
 
                 if running:
                     raise ValueError("请等待父任务结束后启动任务组。")
+                if not plugin_selected(config, AGENTS_ID):
+                    raise ValueError(f"{AGENTS_ID} 未启用")
                 items = group_items(args)
                 if session_id is None:
                     session_id = await run_disk(new_delegation_parent, config, store)
@@ -614,6 +621,8 @@ async def _chat(
             if args[:1] == ["start"]:
                 if running:
                     raise ValueError("请等待父任务结束后新建子任务。")
+                if not plugin_selected(config, "builtin.subagent"):
+                    raise ValueError("builtin.subagent 未启用")
                 if not (len(args) == 3 and args[2] != "--model" or len(args) == 5 and args[2] == "--model"):
                     raise ValueError("用法：/subagents start 角色 [--model 模型] 任务")
                 if session_id is None:
@@ -965,6 +974,9 @@ async def _chat(
                         raise ValueError("当前会话不允许使用项目记忆或知识库。")
                     bound = await active_config()
                     await run_disk(bound.check_workspace_binding)
+                    owner, _ = PROJECT_COMMANDS[first_word]
+                    if not plugin_configured(bound, owner):
+                        raise ValueError(f"{owner} 未启用")
                     manage = project_manager(first_word)
                     notice = await run_interruptibly(manage(
                         stripped[len(first_word):].lstrip(), config=bound, store=store,
@@ -1281,7 +1293,7 @@ async def _chat(
                     commit_pending()
                     return
                 if command == "/help":
-                    for name, description in COMMANDS.items():
+                    for name, description in visible_commands(config).items():
                         print_chat(f"{name}  {description}", markup=False)
                     for name, extension_command in extension_runtime.commands.items():
                         print_chat(f"/{name}  {extension_command.description}", markup=False)
