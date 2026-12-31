@@ -1348,7 +1348,7 @@
 ## FIX-150 交付前自验未覆盖全部要求，正常结束后仍有检查失败
 
 - 2026-12-24，已修待验证。`session-window-debug`、`wal-recovery-ordering` 均以 done、退出码 0 结束，独立检查分别通过 6/9、95/97，reward 均为 0。无法据此断言从未自测。
-- 位置为[编程提示](../../src/coding_agent/builtin/coding/__init__.py)和[结束判断](../../src/agent_core/loop.py)。[离线检查](../history/log-20261226-runtime-checks.md)不覆盖实际验收结果。补充[写入后请求及恢复检查](../history/log-20261226-model-catalog.md)，原题未复验。
+- 位置为[编程提示](../../src/coding_agent/plugins/coding/plugin.py)和[结束判断](../../src/agent_core/loop.py)。[离线检查](../history/log-20261226-runtime-checks.md)不覆盖实际验收结果。补充[写入后请求及恢复检查](../history/log-20261226-model-catalog.md)，原题未复验。
 
 <a id="fix-151"></a>
 
@@ -1380,13 +1380,13 @@
 ## FIX-154 子任务等待审批时撤权无响应，取消后迟到选择仍能执行
 
 - 2026-12-29，已修。委派审批等待期间设置父级 STOP 后 3 秒仍未结束。超时或取消时面板捕获取消并返回批准，临时文件被写入。复验见[离线回归](../history/log-20261229-subagent.md)。
-- 位置为 [Security.guard](../../src/coding_agent/core/security.py) 与[委派审批](../../src/coding_agent/features/subagent/service.py)。见 [test_stop_while_waiting_rejects_late_approval](../../tests/coding_agent/test_child_limits.py)。
+- 位置为 [Security.guard](../../src/coding_agent/core/security.py) 与[委派审批](../../src/coding_agent/plugins/subagent/service.py)。见 [test_stop_while_waiting_rejects_late_approval](../../tests/coding_agent/test_child_limits.py)。
 
 <a id="fix-155"></a>
 
 ## FIX-155 短占位凭据会破坏委派结果字段和查询标识
 
-- 2026-12-29，已修。使用本地模型常见的短占位配置时，[委派结果与查询](../../src/coding_agent/features/subagent/tasks.py)会改写 `tests` 等键名或会话 ID。结果写入失败，详情查询可触发 KeyError。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。
+- 2026-12-29，已修。使用本地模型常见的短占位配置时，[委派结果与查询](../../src/coding_agent/plugins/subagent/tasks.py)会改写 `tests` 等键名或会话 ID。结果写入失败，详情查询可触发 KeyError。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。
 - 复审时另在 [Chat](../../src/coding_agent/cli/chat.py) 复现列表及详情中的子会话 ID 被替换，无法直接复制。见[界面回归](../../tests/coding_agent/test_chat.py)。
 
 <a id="fix-156"></a>
@@ -1417,7 +1417,7 @@
 
 ## FIX-160 子任务已完成时仍接受并丢弃方向调整
 
-- 2026-12-30，已修。独立复核中阻塞执行统计写入，[子会话](../../src/coding_agent/features/subagent/tasks.py)已完成但调整仍显示排队成功。内存与磁盘均未保存或执行调整。
+- 2026-12-30，已修。独立复核中阻塞执行统计写入，[子会话](../../src/coding_agent/plugins/subagent/tasks.py)已完成但调整仍显示排队成功。内存与磁盘均未保存或执行调整。
 
 <a id="fix-161"></a>
 

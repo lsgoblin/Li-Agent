@@ -57,6 +57,8 @@
 <a id="checks"></a>
 ## 3. 验收矩阵
 
+[先行试点](../history/log-20270101-plugin-packages.md#har-r9)记录移除和装回时的真实请求。[发布验收](../reports/20270101-plugin-acceptance.md)记录最终版本的复验。
+
 核验结果见[验收记录](../history/log-20270101-plugin-packages.md#har-r9)。每项记录配置、实际调用和写入次数、预期与实测差异。
 
 | 场景 | 通过条件 |

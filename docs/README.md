@@ -90,7 +90,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [独立插件迁移设计核验](history/log-20270101-plugin-packages.md) | 文档范围、现状核对与后续验收边界，当前本地接续 `history/handoff-20270101-plugin-packages.md` |
+| [独立插件设计与实施](history/log-20270101-plugin-packages.md) | [安装与真实验收](reports/20270101-plugin-acceptance.md) · 原设计交接 `history/handoff-20270101-plugin-packages.md` · 当前本地接续 `history/handoff-20270101-plugin-packages-2.md` |
 | [三层架构与插件化重构验收](history/log-20270101-harness-refactor.md) | 服务装配、旧会话双向兼容、真实请求及平台边界，原本地接续 `history/handoff-20270101-harness-refactor.md` |
 | [三层架构与插件化重构基线](history/log-20270101-harness-baseline.md) | 分支范围、隔离环境、回归结果与复现步骤 |
 | [应用模块边界与单轮执行](history/log-20261229-architecture.md) | 插件生命周期、会话权限绑定、单层委派与架构回归验证 |
