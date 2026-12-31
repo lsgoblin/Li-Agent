@@ -20,10 +20,8 @@ from coding_agent.tools.subagent import create_delegate_tool
 from coding_agent.tools.shell.bash import create_bash_tool
 from agent_core.tools import ToolResult
 
-notes = []
-def storage(*, default=None, value=None):
-    if value is not None:
-        notes[:] = value
+notes = ["confirmed"]
+def storage(*, default=None):
     return notes
 
 async def dispatch(*, task, on_update):
@@ -32,8 +30,10 @@ async def dispatch(*, task, on_update):
 async def check():
     memory = create_memory_tool(storage, lambda: ("private-token",))
     assert not (await memory.execute("save", "private-token")).ok
-    assert (await memory.execute("save", "note")).ok
-    assert (await memory.execute("search")).content == '["note"]'
+    proposal = await memory.execute("save", "note")
+    assert proposal.ok and "/memory propose" in proposal.content
+    assert (await memory.execute("forget", "confirmed")).ok
+    assert (await memory.execute("search")).content == '["confirmed"]'
     delegate = create_delegate_tool(dispatch)
     assert not (await delegate.execute(task=" ", on_update=None)).ok
     assert (await delegate.execute(task="inspect", on_update=None)).content == "inspect"
