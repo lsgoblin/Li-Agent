@@ -1,6 +1,6 @@
 # Li-Agent 产品路线与任务进度
 
-Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追踪的任务](#task-ledger)、[五模块集成计划](#feature-plan)或[三层架构与插件化重构](#harness-refactor)。各项交付的源码范围以对应验收记录为准。
+Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追踪的任务](#task-ledger)、[五模块集成计划](#feature-plan)或[三层架构与插件化重构](#harness-refactor)。各项交付的版本和验证范围见[阶段记录](../README.md#3-阶段历史)。
 
 本文件承担跨日期任务总表的职责：查已完成任务编号、剩余任务、交付顺序及验收记录；功能状态与统计见 [功能清单](features.md)。按日期的具体执行安排、状态、临时新增和完成情况见 [每日任务台账](../tasks/README.md)，当前首份为 [20261109-tasks.md](../tasks/20261109-tasks.md)。不另建重复的全量 task.md。
 
@@ -138,7 +138,7 @@ Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追�
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
 | LOCAL-01 | [项目内写入限制](../history/log-20261216-p1.md)。**LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 和 approval 接续时复用 chat 审批面板，非交互入口保留暂停行为。[逐条审批回归](../../tests/coding_agent/test_cli_interactive_approval.py) · [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) · [Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。**LOCAL-01.6～13** 已实现，待审核。 权限模式专项（本地台账 `20261220-16`），依次覆盖配置、文件、Bash、审批、交互、插件、会话和回归 |
-| LOCAL-02 | **LOCAL-02.1** 普通与全屏 Chat 单层顺序委派。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [基础验收](../history/log-20261213-chat-delegation.md)。**LOCAL-02.2** 与 LOCAL-01.26 共验双组撤权、跨项目重开、审批、进程、锁和未决保护。**LOCAL-02.3** 结构化结果、查询、单项停止和受限补交，见[本机回归与真实模型验收](../history/log-20261229-subagent.md)。**LOCAL-02.6** [同一子会话多轮委派](../history/log-20261230-subagent-reuse.md)、按 ID 追问、调整方向、逐轮交付与重开接续。**LOCAL-02.5** [角色、独立模型与手动委派](../history/log-20261231-subagent-roles.md) | **LOCAL-02.2、02.3、02.6** 补真实模型断线、原生终端、Linux 与 Windows ConPTY 验收。**LOCAL-02.4** P2 按需增加 `run`、SDK、RPC 委派入口及并行调度。**LOCAL-02.5** 跨协议及其他平台的角色委派复验。见[实现清单](../design/subagent.md) |
+| LOCAL-02 | **LOCAL-02.1** 普通与全屏 Chat 单层顺序委派。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [基础验收](../history/log-20261213-chat-delegation.md)。**LOCAL-02.2** 与 LOCAL-01.26 共验双组撤权、跨项目重开、审批、进程、锁和未决保护。**LOCAL-02.3** 结构化结果、查询、单项停止和受限补交，见[本机回归与真实模型验收](../history/log-20261229-subagent.md)。**LOCAL-02.6** [同一子会话多轮委派](../history/log-20261230-subagent-reuse.md)、按 ID 追问、调整方向、逐轮交付与重开接续。**LOCAL-02.5** [角色、独立模型与手动委派](../history/log-20261231-subagent-roles.md) | **LOCAL-02.2、02.3、02.6** 补真实模型断线、原生终端、Linux 与 Windows ConPTY 验收。**LOCAL-02.4** P2 按需增加 `run`、SDK、RPC 委派入口及后台调度。前台只读组见 [4.11](#feature-plan)。**LOCAL-02.5** 跨协议及其他平台的角色委派复验。见[实现清单](../design/subagent.md) |
 | LOCAL-03 | **LOCAL-03.1** 本地 MCP 客户端、用户配置与 stdio。**LOCAL-03.2** 工具发现、授权、调用及清理。[联验记录](../history/log-20261221-mcp.md)。**LOCAL-03.3** [单次审批、恢复与真实模型联验](../history/log-20261222-mcp-approval.md) | 后续候选为远程服务、Resources 和 Prompts。 |
 
 <a id="security-plan"></a>
@@ -176,14 +176,14 @@ Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追�
 
 ### 4.11 五个功能模块的并行开发计划
 
-已形成[集成与接口设计](../design/features-integration.md)，见[设计基线核对记录](../history/log-20261231-features-design.md)。本节拆解[产品目标](features.md#feature-plan)，实施待排期。各模块可独立启动首项，随后按需接入宿主，跨模块验收按[集成顺序](../design/features-integration.md#merge)执行。五条分支用于分工，产品优先级和已有交付仍按原编号维护。
+已形成[集成与接口设计](../design/features-integration.md)，见[设计基线核对记录](../history/log-20261231-features-design.md)。[首轮联调](../history/log-20261231-features-integration.md)覆盖三个模块的开发快照。[分支审核与联合验收](../history/log-20270101-features-integration.md)记录合入范围和验证证据。其余[产品目标](features.md#feature-plan)按[集成顺序](../design/features-integration.md#merge)推进。
 
 | 功能编号 | 设计入口与已有工作 | 待实施与验证 |
 | --- | --- | --- |
-| LOCAL-02 | [任务组](../design/agents.md) · 已交付范围见 4.9 | **LOCAL-02.4** 沿用[已有三项清单](../design/subagent.md#parallel)。先做只读组、结果归属、取消及共享预算，再验证非交互和后台归属。并发写入另验，首版拒绝。 |
-| MEM-01 | [记忆](../design/memory.md) · 复用项目笔记 | **MEM-01.1** 兼容读取、候选提取与确认合并。**MEM-01.2** 跨会话召回、遗忘、撤权、并发更新及真实模型验证。 |
+| LOCAL-02 | **LOCAL-02.4** [前台只读任务组](../design/agents.md)、结果归属、取消、共享预算与补交 | 按[扩展清单](../design/subagent.md#parallel)验证非交互入口、后台归属。并发写入需另验冲突和审批。 |
+| MEM-01 | **MEM-01.1** [旧笔记兼容、候选及合并](../design/memory.md)。**MEM-01.2** 召回、遗忘、撤权与并发确认 | 工作流接入时复核引用版本与删除后的失效行为。 |
 | FLOW-01 | [工作流](../design/workflow.md) | **FLOW-01.1** 定义校验、依赖推进、失败与恢复。**FLOW-01.2** 绑定宿主执行、接入任务组并验证断点接续。 |
-| KB-01 | [知识库](../design/knowledge.md) | **KB-01.1** 授权来源、本地索引与增量更新。**KB-01.2** 检索、引用校验、输入预算、失效及真实问答。 |
+| KB-01 | **KB-01.1** [来源授权、本地索引与增量更新](../design/knowledge.md)。**KB-01.2** 检索、引用、预算和在途失效核验 | 复验其他模型协议和跨平台文件边界。 |
 | SCH-01 | [调度](../design/scheduler.md) | **SCH-01.1** 触发计算、持久认领、去重与对账。**SCH-01.2** 本地后台执行单项只读任务、暂停与重开。**SCH-01.3** 接入 FLOW-01.2，验证定时审查和故障恢复。 |
 
 先验证手动工作流，再验证定时触发。涉及无人值守委派的场景还依赖 LOCAL-02.4 的非交互入口。各项交付时补独立证据，联调不能代替分项验收。

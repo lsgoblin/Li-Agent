@@ -17,6 +17,7 @@ from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.harness.builder import AgentBuilder
+from coding_agent.plugin_runtime.storage import builtin_value
 from coding_agent.harness.delegation import capture
 from coding_agent.plugin_runtime.permissions import permits
 
@@ -167,8 +168,7 @@ async def test_reopen_from_another_project_checks_outgoing_request(tmp_path, mon
     cfg = replace(configuration(b), permissions="full-access", trust_project_resources=True,
                   enabled_plugins=("builtin.memory", "builtin.filesystem"))
     agent = await AgentBuilder.build(cfg)
-    async with agent.turn([]) as caps:
-        assert (await caps.registry.get("memory").execute(action="save", text="private-B")).ok
+    builtin_value(cfg, "builtin.memory", "project", "notes", value=["private-B"])
     async with agent.turn([]) as caps:
         assert "private-B" in caps.prompt[0]
     store = storage(tmp_path / "sessions")

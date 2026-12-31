@@ -36,6 +36,9 @@ Li-Agent/
 │       ├── app.py             # 应用组装与会话入口
 │       ├── sdk.py
 │       ├── features/
+│       │   ├── agents/        # 只读任务组的名额、取消与结果核对
+│       │   ├── knowledge/     # 文本分段、检索与引用校验
+│       │   ├── memory/        # 候选、合并、召回与遗忘
 │       │   └── subagent/      # 单层委派、审批接续与取消收尾
 │       ├── prompts/           # 提示词组装与预览
 │       ├── tools/              # filesystem、search、shell、memory、todo、web、subagent、mcp
@@ -236,6 +239,10 @@ Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创
 通用循环用 `current_tool_call_id` 在执行期间绑定原调用。应用层将该标识和会话关系写入日志，`core/delegation_log.py` 在回放时核对未决请求。`features/subagent/tasks.py` 负责按轮取证、续聊资格、查询、活动任务定位和补交条件。应用持锁绑定原调用与子轮次。手动追问复用同一委派工具和权限检查，运行中的调整交给子循环，后续追问只在当前 Chat 中排队。`cli/subagents.py` 为两种 Chat 界面提供同一套命令。单项停止只作用于当前存储实例中匹配的父子会话，不能通过读取日志重新取得活动句柄。
 
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
+
+**跨模块接入**　前台 [只读任务组](agents.md)由 `app.send_group` 绑定一组子会话，按 `features.agents` 给出的名额派发。每项沿用单项委派的权限检查与计量，父级按声明顺序交付结果。会话回放核验已交付首轮的证据。
+
+普通和全屏 Chat 都在本地分发 [项目记忆](memory.md) 和 [知识库](knowledge.md) 命令。确认状态按会话和模块隔离。记忆由内置插件在授权下提供，`harness/runner.py` 在模型请求前复核已组装的笔记。知识库的来源核对与索引事务由 `harness/knowledge_sources.py` 和 `knowledge_store.py` 处理，确认问答使用无工具的独立请求。两个功能包互不导入。
 
 ## Skills 的实现边界
 

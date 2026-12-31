@@ -6,6 +6,7 @@ import pytest
 
 from coding_agent.builtin.registry import BUILTINS
 from coding_agent.harness.builder import AgentBuilder
+from coding_agent.plugin_runtime.storage import builtin_value
 from tests.coding_agent.test_delegation import configuration
 
 
@@ -148,9 +149,7 @@ async def test_entries_and_redaction(host, monkeypatch, capsys):
     from tests.coding_agent.test_plugin_commands import script
 
     config = replace(host, enabled_plugins=("builtin.memory", "builtin.filesystem", "builtin.coding"))
-    agent = await AgentBuilder.build(config)
-    async with agent.turn([]) as caps:
-        assert (await caps.registry.get("memory").execute(action="save", text="note-sentinel")).ok
+    builtin_value(config, "builtin.memory", "project", "notes", value=["note-sentinel"])
     preview = await inspect_turn("/prompt show", config, None, None, None)
     assert "note-sentinel" not in preview and "已遮盖" in preview
     requests = []
@@ -233,10 +232,11 @@ async def test_progress_and_handoff(host):
 
 async def test_managed_notes_after_revocation(host):
     config = replace(host, enabled_plugins=("builtin.filesystem", "builtin.memory"))
+    builtin_value(config, "builtin.memory", "project", "notes", value=["private-marker"])
     agent = await AgentBuilder.build(config)
     async with agent.turn([]) as caps:
         assert "only via memory" in caps.preview.text
-        assert (await caps.registry.get("memory").execute(action="save", text="private-marker")).ok
+        assert "private-marker" in caps.preview.text
     (Path.home() / ".coding-agent/settings.json").write_text("{}")
     async with agent.turn([]) as caps:
         assert "memory" not in caps.registry.names()

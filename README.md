@@ -90,6 +90,9 @@ li-agent chat
 | 读图改代码 | 为支持图片的模型配置 `AGENT_IMAGE_MODELS` 或 `imageInput`，用 `run --image 路径` 或聊天中的 `/image 路径` 附图。 |
 | 处理长对话 | 按输入预算自动摘要或截断，保留会话历史。用 `compact` 手动压缩上下文，或用 `fork` 试另一种改法。 |
 | 分派工作 | 在聊天中要求[子 Agent](docs/product/manual.md#43-子-agent-委派)核对某个问题。也可用 `/subagents start review 检查最近改动`。子任务共用工作区，可指定角色和获授权的模型。 |
+| 同时检查两处代码 | 用 [`/subagents group start`](docs/product/manual.md#并行运行只读任务) 并行发起只读子任务，按输入顺序查看结果。 |
+| 保留项目约定 | 启用并授权[项目记忆](docs/product/manual.md#44-项目记忆)，用 `/memory propose` 预览并确认笔记。 |
+| 按文档查证 | 用 [`/knowledge preview`](docs/product/manual.md#45-项目知识库) 选择来源。本地建库与向模型发送片段分别确认。 |
 | 定制工具 | 用 [Skills](docs/product/manual.md#15-skills-使用) 复用工作流程，用[预设与插件](docs/product/manual.md#agent-预设与插件)选择工具。项目记忆默认关闭，需单独授权。 |
 | 查资料和操作网页 | [抓取、搜索和隔离 Chromium](docs/product/manual.md#web-plugins) 需要可选依赖，默认关闭，按项目授权。 |
 | 连接本地 MCP | [安装依赖并授权可信服务](docs/product/manual.md#mcp-plugin)后，用 `/mcp` 核对授权。`/mcp tools` 会启动服务并列出工具。每次调用都要单独批准。 |

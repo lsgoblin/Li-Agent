@@ -23,7 +23,9 @@ from coding_agent.config import BUDGET_FIELDS
 
 from .context import PROMPT_CATEGORIES, group_messages, shorten_latest_tool_results
 from .diagnostics import check_context_trace, tool_evidence
-from .delegation_log import apply_delegation, check_turn_binding, direct_request, validate_profile
+from .delegation_log import (
+    apply_delegation, check_turn_binding, direct_request, group_delivery, group_request, group_stop, validate_profile,
+)
 from .disk import exclusive_file_lock, open_for_archive_purge, staged_write
 from .export import redact, render_html
 from .approval import StaleApprovalError, approval_request, approved_messages
@@ -256,6 +258,8 @@ class SessionStore:
             raise ValueError("不能在恢复时重置本轮起点或完成状态。")
         if pending is not None:
             self._completes(old, new, pending)
+            if "group_id" in pending and new != group_delivery(old, header, pending):
+                raise UncertainSessionError("委派组快照与完整有序结果不匹配。")
         return added
 
     @staticmethod
@@ -343,6 +347,9 @@ class SessionStore:
         header["mcp_calls"] = {}
         header["delegations"] = {}
         header["delegation_history"] = {}
+        header["delegation_groups"] = {}
+        header.pop("group_end", None)
+        header.pop("group_call", None)
         header["delegation_turn"] = 1
         header["delegation_start"] = 0
         for key in ("timeline", "approved_nodes", "request_metrics", "execution_metrics", "branch_summaries"):
@@ -372,6 +379,21 @@ class SessionStore:
             validate_profile(header["child_profile"])
             if not header.get("delegated_from") or not header.get("delegation_scope"):
                 raise ValueError("子 Agent 绑定缺少委派来源。")
+        if "group_member" in header:
+            scope = header.get("delegation_scope")
+            member = header["group_member"]
+            call = header.get("delegation_call")
+            if (not isinstance(member, dict) or set(member) != {"group_id", "item_id"}
+                    or not isinstance(member["group_id"], str) or not re.fullmatch("[0-9a-f]{32}", member["group_id"])
+                    or not isinstance(member["item_id"], str) or not re.fullmatch(r"[\w-]{1,64}", member["item_id"])
+                    or not isinstance(scope, dict) or scope.get("permissions") != "read-only"
+                    or not isinstance(scope.get("tools"), list)
+                    or any(t not in ("read", "read_image", "find", "grep", "ls") for t in scope["tools"])
+                    or not header.get("child_profile") or not isinstance(call, list) or len(call) != 2
+                    or type(call[0]) is not int or call[0] < 1 or not isinstance(call[1], str)
+                    or not re.fullmatch("manual_[0-9a-f]{32}", call[1])):
+                raise ValueError("只读组成员委派范围无效。")
+            header["group_call"] = header["delegation_call"]
 
         state = AgentState(
             messages=[self._logged_user_message(header["task"], header)], session_id=session_id,
@@ -396,6 +418,10 @@ class SessionStore:
                 apply_delegation(header, pending, len(state.messages), record["delegation"])
             elif keys == {"direct_delegation"}:
                 state, pending = direct_request(state, header, pending, record["direct_delegation"])
+            elif keys == {"delegation_group"}:
+                state, pending = group_request(state, header, pending, record["delegation_group"])
+            elif keys == {"delegation_group_stop"}:
+                group_stop(header, pending, record["delegation_group_stop"])
             elif keys == {"name"}:
                 header["name"] = self._validate_name(record["name"])
             elif keys == {"plan_mode"}:
@@ -496,11 +522,15 @@ class SessionStore:
                 added = self._check_transition(state, next_state, header, pending)
                 if "delegation_call" in record:
                     check_turn_binding(header, state, added, record["delegation_call"])
+                    if "group_member" in header and header["delegation_turn"] == 1:
+                        header["group_end"] = len(state.messages)
                     header["delegation_call"] = record["delegation_call"]
                     header["delegation_turn"] += 1
                     header["delegation_start"] = len(state.messages)
                 elif state.finished and added and "delegation_call" in header:
                     # 手动 /open 后的独立追问不属于原父级调用。
+                    if "group_member" in header and header["delegation_call"] == header["group_call"]:
+                        header["group_end"] = len(state.messages)
                     header["delegation_call"] = None
                 if next_state.turn_start_step != state.turn_start_step:
                     header["mcp_calls"] = {}
@@ -575,7 +605,7 @@ class SessionStore:
         self, task: str, *, workspace: str | Path | None = None,
         workspace_files: bool = False, images: list[dict[str, Any]] | None = None,
         initial_model: str | None = None, delegated_from: str | None = None, preset=None, plan_mode=False, endpoint_id=None,
-        delegation_scope=None, delegation_call=None, child_profile=None,
+        delegation_scope=None, delegation_call=None, child_profile=None, group_member=None,
     ) -> str:
         session_id = uuid4().hex
         if not isinstance(task, str) or not task.strip():
@@ -602,6 +632,8 @@ class SessionStore:
                 header["child_profile"] = child_profile
             if delegation_call is not None:
                 header["delegation_call"] = delegation_call
+            if group_member is not None:
+                header["group_member"] = group_member
             if delegation_scope is not None:
                 header["delegation_scope"] = delegation_scope
         if endpoint_id is not None and initial_model is None:
@@ -642,6 +674,22 @@ class SessionStore:
         self._append_record(session_id, end, {"direct_delegation": entry})
         return batch["step"]
 
+    def begin_group(self, session_id, group_id, step, items):
+        state, end, header, pending = self._write_head(session_id)
+        entry = {"version": 1, "group_id": group_id, "step": step, "items": items}
+        check = {**header, "delegations": header["delegations"].copy(),
+                 "delegation_groups": header["delegation_groups"].copy()}
+        group_request(state, check, pending, entry)
+        self._append_record(session_id, end, {"delegation_group": entry})
+
+    def stop_group(self, session_id, group_id, reason):
+        _, end, header, pending = self._write_head(session_id)
+        entry = {"group_id": group_id, "reason": reason}
+        check = {**header, "delegations": {k: v.copy() for k, v in header["delegations"].items()},
+                 "delegation_groups": {k: v.copy() for k, v in header["delegation_groups"].items()}}
+        group_stop(check, pending, entry)
+        self._append_record(session_id, end, {"delegation_group_stop": entry})
+
     def record_delegation(self, session_id, child, **fields):
         state, end, header, pending = self._write_head(session_id)
         if "result" in fields or "hidden" in fields:
@@ -652,7 +700,8 @@ class SessionStore:
         # 在副本上校验，持锁写缓存仅在 _append_record 中推进一次。
         check = {**header, "delegations": {k: v.copy() for k, v in header["delegations"].items()},
                  "delegation_history": header["delegation_history"].copy()}
-        apply_delegation(check, pending, len(state.messages), entry)
+        if apply_delegation(check, pending, len(state.messages), entry) is False:
+            return
         self._append_record(session_id, end, {"delegation": entry})
 
     def append_step(self, session_id: str, state: AgentState, *, delegation_call=None) -> None:
@@ -701,7 +750,7 @@ class SessionStore:
             if "state" in record:
                 size = len(record["state"]["messages"])
                 length = length + size if "base" in record else size
-            elif "direct_delegation" in record:
+            elif "direct_delegation" in record or "delegation_group" in record:
                 length += 1
             elif "approval_result" in record:
                 length += 3  # 批准生成的审计用户消息不会成为可编辑点。
@@ -716,7 +765,7 @@ class SessionStore:
         finished, step = False, 0
         for index, record, _, length in SessionStore._record_spans(records):
             state = record.get("state")
-            if "direct_delegation" in record:
+            if "direct_delegation" in record or "delegation_group" in record:
                 number += 1
                 finished = False
                 continue
@@ -782,7 +831,7 @@ class SessionStore:
                 safe = reason in ("", "steered", "done") and messages[length - 1]["role"] != "user"
                 if safe:
                     boundaries[length] = index
-            elif "pending" in record or "direct_delegation" in record:
+            elif "pending" in record or "direct_delegation" in record or "delegation_group" in record:
                 safe = False
             elif "approval_choice" in record:
                 if record["approval_choice"]["choice"] == "reject":

@@ -53,6 +53,7 @@
 | 安装并使用产品 | [产品说明书](product/manual.md) |
 | 每天开工、查任务与状态 | [每日任务规则与索引](tasks/README.md) |
 | 开发子 Agent | [实现功能清单](design/subagent.md) · [产品验收目标](product/features.md#subagent) · 本地交接 `history/handoff-20261229-subagent-dev.md` |
+| 任务组、项目记忆与知识库 | [集成方案](design/features-integration.md) · [只读组](design/agents.md) · [记忆](design/memory.md) · [知识库](design/knowledge.md) |
 | 确定要做哪些功能、当前缺口和验收标准 | [产品功能清单](product/features.md) |
 | 查剩余任务、交付顺序和验收记录 | [项目路线图](product/roadmap.md) |
 | 查实现契约（事件、工具、审批、Skills、上下文、重试） | [事件协议](spec/runtime-events.md)、[工具契约](spec/tools.md)、[审批契约](spec/approval.md)、[Skills 契约](spec/skills.md)、[上下文契约](spec/context.md)、[重试策略](spec/retry.md)、[UI 定制契约](spec/ui.md)、[扩展包契约](spec/packages.md) |
@@ -169,6 +170,7 @@
 | [Chat 子 Agent 委派](history/log-20261213-chat-delegation.md) | LOCAL-02.1 独立会话、真实模型结果回传、审批及停止验收 |
 | [子会话复用与持续对话](history/log-20261230-subagent-reuse.md) | LOCAL-02.6 的逐轮交付、定向消息与真实模型验收 |
 | [子 Agent 角色与模型配置](history/log-20261231-subagent-roles.md) | LOCAL-02.5 自动选角、独立模型、额度、接续和验证范围 |
+| [三个功能分支的审核与验收](history/log-20270101-features-integration.md) | [方案基线](history/log-20261231-features-design.md) · [初次联调](history/log-20261231-features-integration.md) · LOCAL-02.4、MEM-01、KB-01 |
 | [子会话隔离与任务管理](history/log-20261229-subagent.md) | LOCAL-02.2、LOCAL-01.26 与 LOCAL-02.3 的隔离回归、真实模型和终端验收 |
 
 历史文件中的“当前”“待实现”、提交授权、测试数量及旧路径都对应记录发生时。它们用于追溯，不能覆盖用户后续要求、当前全局规则与产品计划。
