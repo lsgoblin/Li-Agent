@@ -34,7 +34,7 @@ class Installed:
                 or read_manifest(key, service=bool(self.manifest.provides)) != self.manifest):
             raise ValueError(f"{key} 安装来源已变化")
 
-    def load(self):
+    def module(self):
         key = self.descriptor.id
         self.check()
         name = "coding_agent.plugins." + key.removeprefix("builtin.") + ".plugin"
@@ -42,7 +42,10 @@ class Installed:
         if Path(getattr(module, "__file__", "") or "") != directory(key) / "plugin.py":
             raise ValueError(f"{key} 入口来源无效")
         self.check()
-        return module.register
+        return module
+
+    def load(self):
+        return self.module().register
 
 
 def assembly():
@@ -51,7 +54,7 @@ def assembly():
         raise ValueError("发行包插件目录字段无效")
     operations = table.get("operations", {})
     if not isinstance(operations, dict) or any(
-            grant not in ("plan", "metrics", "preset.review") for grant in operations.values()):
+            grant not in ("plan", "metrics", "preset.review", "files", "shell", "search") for grant in operations.values()):
         raise ValueError("宿主操作授权无效")
     return table
 

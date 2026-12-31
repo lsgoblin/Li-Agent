@@ -1,0 +1,10 @@
+id = "builtin.shell"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools"]
+tools = ["bash"]
+commands = []
+requires = []
+optional = []
+provides = []

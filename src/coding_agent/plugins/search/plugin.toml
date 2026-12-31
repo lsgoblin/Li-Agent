@@ -1,0 +1,10 @@
+id = "builtin.search"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools"]
+tools = ["grep", "find", "ls"]
+commands = []
+requires = []
+optional = []
+provides = []

@@ -1,8 +1,11 @@
 # Explicit installation list. Adding a directory alone grants no execution.
-plugins = ["builtin.todo", "builtin.usage_monitor", "builtin.plan", "builtin.review"]
+plugins = ["builtin.todo", "builtin.usage_monitor", "builtin.plan", "builtin.review", "builtin.filesystem", "builtin.shell", "builtin.search", "builtin.web_fetch", "builtin.web_search", "builtin.browser", "builtin.mcp"]
 services = []
 
 [operations]
 "builtin.plan" = "plan"
 "builtin.review" = "preset.review"
 "builtin.usage_monitor" = "metrics"
+"builtin.filesystem" = "files"
+"builtin.shell" = "shell"
+"builtin.search" = "search"

@@ -155,3 +155,20 @@ def test_installed_command_cannot_replace_host(monkeypatch):
     monkeypatch.setattr(registry, "PACKAGES", {"builtin.sample": Installed(item, b"")})
     with pytest.raises(ValueError, match="归属冲突"):
         registry._catalog()
+
+
+async def test_source_change_after_preparation_cancels_dispatch(tmp_path, monkeypatch):
+    from coding_agent.builtin.inventory import PACKAGES
+    from coding_agent.harness.builder import AgentBuilder
+
+    config = Config("unused", "unused", "unused", workspace=str(tmp_path), preset="minimal")
+    agent = await AgentBuilder.build(config)
+    async with agent.turn([]) as caps:
+        pending = await caps.scope.prepare(caps.registry.get("read").execute, {"path": "test"})
+        assert pending
+
+        def revoked(self):
+            raise ValueError("来源失效")
+
+        monkeypatch.setattr(type(PACKAGES["builtin.filesystem"]), "check", revoked)
+        assert "失效" in (await pending()).content

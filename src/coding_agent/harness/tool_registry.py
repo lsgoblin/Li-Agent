@@ -35,7 +35,7 @@ def build_default_registry(
         tools[tool.name] = tool, ToolInfo(tool.name, tool.description, owner, "tools", summary, guidance)
 
     register_tools(
-        add, workspace_root, bash_path=bash_path, bash_options=bash_options, bash_fallback_encoding=bash_fallback_encoding,
+        add, workspace_root, scoped=scoped, bash_path=bash_path, bash_options=bash_options, bash_fallback_encoding=bash_fallback_encoding,
         discovery_tools=discovery_tools, skill_catalog=skill_catalog, config=config,
         delegation=delegation, close_callbacks=registry.close_callbacks,
     )
@@ -46,30 +46,6 @@ def build_default_registry(
                 continue
             if config is not None and not permits(config, name):
                 continue
-            mode = config.effective_permissions if config else "default"
-            if owner == "builtin.shell":
-                from ..core.export import known_keys
-                tool.execute = _bind(tool, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
-                                     approval_policy=config.approval_policy if config else "ask")
-            elif owner in {"builtin.filesystem", "builtin.search"}:
-                tool.execute = _bind(tool, full_access=mode == "full-access" and not scoped)
             registry.register(tool)
             registry.records[name] = info
     return registry
-
-
-def _bind(tool, **policy):
-    """Only schema arguments may cross the model/host boundary."""
-    from agent_core.tools import ToolResult
-    execute = tool.execute
-    allowed = set(tool.parameters["properties"])
-
-    if tool.supports_updates:
-        allowed.add("on_update")
-
-    async def checked(*args, **kwargs):
-        if kwargs.keys() - allowed:
-            return ToolResult(False, "工具参数包含未授权字段。")
-        return await execute(*args, **kwargs, **policy)
-
-    return checked

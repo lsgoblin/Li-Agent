@@ -81,7 +81,8 @@ class AgentRuntime:
                     tools.register(tool)
             if ((activate if discover_mcp is None else discover_mcp) and not scoped and not delegated
                     and config.effective_permissions != "read-only" and selected(config, "builtin.mcp")):
-                from ..builtin.mcp.client import discover
+                from ..builtin.interfaces import interface
+                discover = interface("builtin.mcp").discover
                 dynamic, sources, warnings = await discover(config, resources, mcp_calls)
                 diagnostics = (*diagnostics, *warnings)
             # Only host-discovered tools may use the reserved MCP prefix.
@@ -93,7 +94,7 @@ class AgentRuntime:
                     continue
                 item = PACKAGES.get(TOOL_GROUPS.get(name))
                 restricted = item.manifest.restricted if item else ()
-                if delegated and ("child" in restricted or name in {"memory", *WEB_TOOLS} or name not in builtin_names):
+                if delegated and ("child" in restricted or name == "memory" or name not in builtin_names):
                     continue
                 if scoped and ("workspace" in restricted or name not in builtin_names or name == "memory"):
                     continue

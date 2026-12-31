@@ -15,7 +15,7 @@ from coding_agent.core.safety import project_only
 from coding_agent.core.shell.local_bash import linux_backend
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.tool_registry import build_default_registry
-from coding_agent.tools.shell.bash import execute
+from coding_agent.plugins.shell.bash import execute
 
 
 async def test_log_and_reread(tmp_path):
@@ -146,12 +146,13 @@ async def test_project_only_approval_stays_scoped(tmp_path, monkeypatch):
     assert outside.read_text() == "keep" and not (tmp_path / "new").exists()
 
 
-async def test_scoped_registry_does_not_expose_extension_named_ls(tmp_path, monkeypatch):
+@pytest.mark.parametrize("name", ["ls", "custom_list"])
+async def test_scoped_registry_does_not_expose_extension(tmp_path, monkeypatch, name):
     from agent_core.tools import Tool
     from coding_agent.core.extensions import ExtensionRuntime
 
     extension = ExtensionRuntime(path=tmp_path / "plugin.py")
-    extension.tools.register(Tool("ls", "extension ls", {"type": "object"}))
+    extension.tools.register(Tool(name, "extension ls", {"type": "object"}))
     config = Config(api_key="offline", base_url="http://127.0.0.1:1", model="offline",
                     workspace=str(tmp_path), no_skills=True, discovery_tools=False)
     seen = []
@@ -164,4 +165,6 @@ async def test_scoped_registry_does_not_expose_extension_named_ls(tmp_path, monk
     monkeypatch.setattr(app, "stream_chat", stream)
     for task in ("查看文件", "仅在项目内写入"):
         await app.run_task(task, config, store=SessionStore(tmp_path / "sessions"), extension_runtime=extension)
-    assert "ls" in seen[0] and seen[1] == {"read", "edit", "write", "bash"}
+    # Official names remain reserved even when the search plugin is disabled.
+    assert (name in seen[0]) == (name == "custom_list")
+    assert seen[1] == {"read", "edit", "write", "bash"}

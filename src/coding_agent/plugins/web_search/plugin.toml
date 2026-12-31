@@ -1,0 +1,11 @@
+id = "builtin.web_search"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "network"]
+tools = ["web_search"]
+commands = []
+requires = []
+optional = []
+provides = []
+restricted = ["child"]

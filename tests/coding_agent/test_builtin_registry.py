@@ -46,7 +46,7 @@ def test_legacy_exports_are_canonical_objects():
     from coding_agent.core import tools
     from coding_agent.core.shell.bash_options import BashOptions
     from coding_agent.core.shell.local_bash import create_local_bash_operations
-    from coding_agent.tools.shell.bash import create_bash_tool
+    from coding_agent.plugins.shell.bash import create_bash_tool
 
     assert tools.build_default_registry is build_default_registry
     assert tools.create_bash_tool is create_bash_tool

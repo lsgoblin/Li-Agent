@@ -82,9 +82,9 @@ def selected(config, plugin_id):
     if plugin_id == AGENTS_ID:
         return configured(config, "builtin.subagent")
     if plugin_id == MCP_ID:
-        return mcp_enabled(config)
+        return plugin_id in PACKAGES and mcp_enabled(config)
     if plugin_id in WEB_PLUGINS:
-        return web_enabled(config, plugin_id)
+        return plugin_id in PACKAGES and web_enabled(config, plugin_id)
     item = PACKAGES.get(plugin_id)
     if (plugin_id == MEMORY_ID or item and item.manifest.explicit) and (
             config.preset_plugins is None and config.enabled_plugins is None):

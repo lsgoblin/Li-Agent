@@ -33,9 +33,23 @@ def permits(config, name):
         config.allowed_tools is None or name in config.allowed_tools)
 
 
+def source_current(name):
+    from ..builtin.registry import TOOL_GROUPS, PACKAGES
+    owner = "builtin.mcp" if name.startswith("mcp__") else TOOL_GROUPS.get(name)
+    item = PACKAGES.get(owner)
+    if item:
+        try:
+            item.check()
+        except (OSError, ValueError, RuntimeError):
+            return False
+    return True
+
+
 async def check_tool(config, extensions, name, arguments=None):
     from ..core.extensions import can_borrow_extensions, sources_current
     config.check_workspace_binding()
+    if not await run_disk(source_current, name):
+        return False
     if not permits(config, name) or (extensions.active and not can_borrow_extensions(extensions, config)):
         return False
     if not await run_disk(sources_current, extensions):
@@ -143,7 +157,8 @@ class ToolScope:
                         await scope.enter_async_context(self.security.guard("tool", name, request))
                 except PermissionError as exc:
                     return ToolResult(False, str(exc))
-                if not still_allowed() or (request and not await run_disk(sources_current, self.extensions)):
+                if (not still_allowed() or not await run_disk(source_current, name)
+                        or request and not await run_disk(sources_current, self.extensions)):
                     await self._record(name, "revoked", request)
                     return ToolResult(False, "轮次已结束或授权已失效")
                 audit.info("tool=%r phase=dispatch", name)

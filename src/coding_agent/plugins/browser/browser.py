@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 from ...core.images import image_from_bytes
 from ...core.web import WebError, configured_origin, number, origin, url_parts
-from . import Output
+from ...plugin_runtime.web_tools import Output
 
 ACTIONS = [
     "status", "start", "stop", "attach", "open", "back", "forward", "reload", "snapshot",

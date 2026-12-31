@@ -9,8 +9,8 @@ import pytest
 from coding_agent.config import Config
 from coding_agent.core.shell.bash_options import BashOptions
 from coding_agent.harness.tool_registry import build_default_registry
-from coding_agent.tools.shell.bash import create_bash_tool
-from coding_agent.tools.search import discovery
+from coding_agent.plugins.shell.bash import create_bash_tool
+from coding_agent.plugins.search import discovery
 from coding_agent.core.shell.bash_options import context_binding, resolve_context
 
 

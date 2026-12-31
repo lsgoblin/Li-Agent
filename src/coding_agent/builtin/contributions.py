@@ -7,6 +7,7 @@ from ..plugin_runtime import PluginContext, register_plugins
 from ..plugin_runtime.registry import Registration
 from .policy import WEB_PLUGINS, selected
 from .registry import BUILTINS, PACKAGES
+from .inventory import OPERATIONS
 
 
 def contribute(config, capability, entries, publish, *, inputs=None):
@@ -55,33 +56,61 @@ def contribute(config, capability, entries, publish, *, inputs=None):
         publish(owner, *args, **kwargs)
 
 
-def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fallback_encoding, discovery_tools,
-                   skill_catalog, config, delegation, close_callbacks):
-    from . import filesystem, memory, search, shell, subagent
+def _bind(tool, **policy):
+    """Only schema arguments may cross the model/host boundary."""
+    from agent_core.tools import ToolResult
+    execute = tool.execute
+    allowed = set(tool.parameters["properties"])
 
-    entries = {
-        "builtin.filesystem": lambda ctx: filesystem.register(ctx, workspace_root, skill_catalog),
-        "builtin.shell": lambda ctx: shell.register(ctx, workspace_root, bash_options, bash_path, bash_fallback_encoding),
-    }
+    if tool.supports_updates:
+        allowed.add("on_update")
+
+    async def checked(*args, **kwargs):
+        if kwargs.keys() - allowed:
+            return ToolResult(False, "工具参数包含未授权字段。")
+        return await execute(*args, **kwargs, **policy)
+
+    tool.execute = checked
+    return tool
+
+
+def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fallback_encoding, discovery_tools,
+                   skill_catalog, config, delegation, close_callbacks, scoped):
+    from . import memory, subagent
+
+    entries = {}
     if config is not None:
-        from . import web
-        for plugin in WEB_PLUGINS:
-            entries[plugin] = lambda ctx: web.register(ctx, config, close_callbacks)
-        for key, candidate in PACKAGES.items():
-            if candidate.manifest.tools:
-                entries[key] = None
         entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
-    if discovery_tools:
-        entries["builtin.search"] = lambda ctx: search.register(ctx, workspace_root)
     if delegation:
         entries["builtin.subagent"] = subagent.register
+    for key, item in PACKAGES.items():
+        grant = OPERATIONS.get(key)
+        if config is None and grant not in ("files", "shell", "search"):
+            continue
+        if grant == "search" and not discovery_tools:
+            continue
+        if item.manifest.tools:
+            entries[key] = None
 
     def inputs(descriptor):
         from ..plugin_runtime.storage import session_operation
-        if item := PACKAGES.get(descriptor.id):
-            key = item.manifest.session_key
-            if key:
-                return {"session": session_operation(config, descriptor.id, key)}
+        owner = descriptor.id
+        grant = OPERATIONS.get(owner)
+        mode = config.effective_permissions if config else "default"
+        if grant in ("files", "search"):
+            return dict(workspace=workspace_root, catalog=skill_catalog,
+                        bind=partial(_bind, full_access=mode == "full-access" and not scoped))
+        if grant == "shell":
+            from ..core.export import known_keys
+            return dict(workspace=workspace_root, options=bash_options, path=bash_path, encoding=bash_fallback_encoding,
+                        bind=partial(_bind, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
+                                     approval_policy=config.approval_policy if config else "ask"))
+        if owner in WEB_PLUGINS:
+            from ..plugin_runtime.network import Network
+            return {"network": Network(config, owner), "on_close": close_callbacks.append}
+        item = PACKAGES.get(owner)
+        if item and item.manifest.session_key:
+            return {"session": session_operation(config, owner, item.manifest.session_key)}
         return {}
 
     contribute(config, "tools", entries, publish, inputs=inputs)

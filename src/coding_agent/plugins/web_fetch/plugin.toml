@@ -1,0 +1,11 @@
+id = "builtin.web_fetch"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "network"]
+tools = ["web_fetch"]
+commands = []
+requires = []
+optional = []
+provides = []
+restricted = ["child"]

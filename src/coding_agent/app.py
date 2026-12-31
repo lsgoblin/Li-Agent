@@ -27,7 +27,7 @@ from agent_core.tools import ToolResult
 
 from .config import Config, valid_provider_url
 from .core.safety import project_only
-from .plugin_runtime.permissions import check_tool
+from .plugin_runtime.permissions import check_tool, permits, source_current
 from .plugin_runtime.events import PluginEvents
 from .plugin_runtime.hooks import filter_result
 from .core.approval import StaleApprovalError
@@ -271,7 +271,8 @@ async def decide_approval(
                     bound, caps.extensions, name, deepcopy(checked["arguments"])):
                 raise ValueError("当前工具权限禁止执行审批请求")
             if mcp:
-                from .builtin.mcp.client import prepare_approved
+                from .builtin.interfaces import interface
+                prepare_approved = interface("builtin.mcp").prepare_approved
                 snapshot = await _disk(store.snapshot, session_id)
                 if (snapshot.header.get("delegated_from") or project_only(snapshot.state.messages)
                         or bound.effective_permissions != pending["approval_permissions"]):
@@ -322,6 +323,8 @@ async def decide_approval(
                 elif extension_runtime.active and (not can_borrow_extensions(extension_runtime, bound)
                                                    or not await _disk(sources_current, extension_runtime)):
                     result = ToolResult(False, "审批期间扩展授权已失效，未执行命令")
+                elif not permits(bound, name) or not await _disk(source_current, name):
+                    result = ToolResult(False, "审批期间工具来源或权限已变化，未执行请求。")
                 elif mcp:
                     result = await dispatch()
                     result = await filter_result(extension_runtime, name, result)

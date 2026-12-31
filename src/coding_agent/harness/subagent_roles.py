@@ -77,6 +77,7 @@ def load_role(config, name):
     tools = set(data.get("allowed_tools", READ_ONLY if readonly else LOCAL_TOOLS))
     if not tools <= (READ_ONLY if readonly else LOCAL_TOOLS):
         raise ValueError("角色请求了未授权的工具，或只读角色包含写入、执行工具。")
+    tools.intersection_update(TOOL_GROUPS)
     if "enabled_plugins" in data:
         tools = {t for t in tools if TOOL_GROUPS[t] in data["enabled_plugins"]}
     tools = {t for t in tools if TOOL_GROUPS[t] not in data.get("disabled_plugins", ())}

@@ -1,0 +1,10 @@
+id = "builtin.filesystem"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools"]
+tools = ["read", "read_image", "edit", "write"]
+commands = []
+requires = []
+optional = []
+provides = []

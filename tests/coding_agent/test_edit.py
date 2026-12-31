@@ -5,7 +5,7 @@ import threading
 import pytest
 
 from coding_agent.harness.tool_registry import build_default_registry
-from coding_agent.tools.filesystem import edit as edit_module
+from coding_agent.plugins.filesystem import edit as edit_module
 
 
 async def test_edit_cancel_waits_for_active_write(tmp_path, monkeypatch):

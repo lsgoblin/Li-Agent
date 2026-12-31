@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from coding_agent.tools.shell import bash
+from coding_agent.plugins.shell import bash
 from coding_agent.core.shell import local_bash
 from coding_agent.core.shell.bash_options import BashOptions, context_binding, resolve_context
 

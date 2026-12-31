@@ -6,7 +6,7 @@ from rich.text import Text
 from agent_ai.types import StreamEvent
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
-from coding_agent.tools.shell.bash import execute
+from coding_agent.plugins.shell.bash import execute
 from coding_agent.cli.transcript import Transcript
 
 

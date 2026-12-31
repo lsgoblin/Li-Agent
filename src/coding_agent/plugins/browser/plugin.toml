@@ -1,0 +1,11 @@
+id = "builtin.browser"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "network"]
+tools = ["browser"]
+commands = []
+requires = []
+optional = []
+provides = []
+restricted = ["child"]

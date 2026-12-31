@@ -28,6 +28,9 @@ def visible_commands(config):
     visible = {key: text for key, text in COMMANDS.items()
                if (key not in PLUGIN_COMMANDS or selected(config, PLUGIN_COMMANDS[key][0]))
                and (key not in PROJECT_COMMANDS or configured(config, PROJECT_COMMANDS[key][0]))}
+    from ..builtin.inventory import PACKAGES
+    if "builtin.mcp" not in PACKAGES:
+        visible.pop("/mcp", None)
     if not selected(config, AGENTS_ID):
         visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP, "group [show 组ID | stop 组ID [成员]]")
     return visible

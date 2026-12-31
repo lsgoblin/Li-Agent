@@ -12,7 +12,7 @@ from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.safety import Decision, SafetyPolicy
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.tool_registry import build_default_registry
-from coding_agent.tools.shell import bash
+from coding_agent.plugins.shell import bash
 from coding_agent.core.shell import local_bash
 from coding_agent.core import file_access
 from coding_agent.core.shell.bash_options import BashOptions
@@ -148,7 +148,7 @@ async def test_linux_descendant_isolation(tmp_path):
 
 
 def test_mcp_identity_changes_before_launch(tmp_path):
-    from coding_agent.builtin.mcp import ID, servers, authorized
+    from coding_agent.plugins.mcp.policy import ID, servers, authorized
 
     script = tmp_path / "server.py"
     script.write_text("raise RuntimeError")

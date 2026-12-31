@@ -9,8 +9,10 @@ __all__ = ["build_default_registry"]
 def __getattr__(name):
     # 共享执行层加载时无需初始化插件或宿主。
     if name == "create_bash_tool":
-        from ..tools.shell.bash import create_bash_tool
-        return create_bash_tool
+        from ..builtin.inventory import PACKAGES
+        if "builtin.shell" not in PACKAGES:
+            raise AttributeError(name)
+        return PACKAGES["builtin.shell"].module().create_bash_tool
     if name == "build_default_registry":
         from ..harness.tool_registry import build_default_registry
         return build_default_registry

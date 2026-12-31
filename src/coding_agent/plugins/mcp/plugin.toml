@@ -1,0 +1,10 @@
+id = "builtin.mcp"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "subprocess", "resources"]
+tools = []
+commands = []
+requires = []
+optional = []
+provides = []

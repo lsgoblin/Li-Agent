@@ -8,7 +8,7 @@ from coding_agent import app
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.tools.shell.bash import BASH, execute
+from coding_agent.plugins.shell.bash import BASH, execute
 from coding_agent.core.shell.local_bash import resolve_bash
 from coding_agent.core.context import CompactPolicy, SummaryContext
 
@@ -384,3 +384,24 @@ async def test_empty_stop_after_approval_does_not_repeat_command(tmp_path, monke
     assert not (tmp_path / "should-not-exist").exists()
     assert state.finished and store.load(sid).messages[-1]["content"] == "命令执行完毕"
     assert store.pending(sid) is None
+
+
+async def test_approval_rechecks_installed_source_after_notification(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path / "sessions")
+    sid = paused(store, tmp_path)
+    config = Config("unused", "http://127.0.0.1:1", "test", workspace=str(tmp_path))
+    details = await app.approval_details(sid, config, store=store)
+    events = []
+
+    async def observe(event):
+        events.append(event.kind)
+        if event.kind == "tool_start":
+            monkeypatch.setattr(app, "source_current", lambda _: False)
+
+    async def inspect(task, actual_config, actual_store, initial, **kwargs):
+        return initial
+
+    monkeypatch.setattr(app, "_execute", inspect)
+    state = await app.decide_approval(sid, details["token"], "approve", config, store=store, on_event=observe)
+    assert "tool_start" in events and not (tmp_path / "approved.txt").exists()
+    assert "来源或权限已变化" in state.messages[-1]["content"]

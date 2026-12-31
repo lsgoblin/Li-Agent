@@ -42,7 +42,7 @@ Li-Agent/
 │       │   ├── memory/        # 候选、合并、召回与遗忘
 │       │   └── subagent/      # 单层委派、审批接续与取消收尾
 │       ├── prompts/           # 提示词组装与预览
-│       ├── tools/              # filesystem、search、shell、memory、web、subagent、mcp
+│       ├── tools/              # memory、subagent
 │       ├── plugins/            # 发行包内的功能实现、清单和受信装配表
 │       ├── builtin/            # 受信授权、名称和贡献装配
 │       ├── plugin_runtime/     # 发现、授权与生命周期
@@ -163,7 +163,7 @@ CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑�
 
 `AgentRuntime.turn` 复制并筛选工具声明，输入预检和执行共享技能目录、规则、工具顺序与提示词。`AgentCapabilities.execution_tools` 从这份声明生成执行表，绑定同一轮的会话权限和已声明的委派回调。独立预览、已结束或已绑定的轮次不能再绑定会话。退出时先关闭 `ToolScope`，随后释放本轮资源。借入的聊天扩展由原宿主清理，子会话不加载用户或项目扩展。
 
-**工具与插件**　`tools/` 提供可独立构造的工具，负责参数、执行和结果转换。`builtin/registry.py` 保存静态清单与工具归属，`builtin/policy.py` 核验启用条件，`builtin/contributions.py` 为工具、提示段和资源提供者注入依赖。`harness/tool_registry.py` 核对注册贡献的归属和配置，`harness/runtime.py` 按当前权限、委派身份等条件筛选并绑定工具。
+**工具与插件**　`plugins/` 中的文件、检索、Shell 和网络工具各自维护参数、执行与结果转换。`builtin/registry.py` 保存静态清单与工具归属，`builtin/policy.py` 核验启用条件，`builtin/contributions.py` 为工具、提示段和资源提供者注入依赖。`harness/tool_registry.py` 核对注册贡献的归属和配置，`harness/runtime.py` 按当前权限、委派身份等条件筛选并绑定工具。
 
 **发行包候选**　宿主从 `plugins/catalog.toml` 获取允许安装的标识，按标识定位静态清单。旧版顺序和审计名称保存在 `builtin/compatibility.py`。只有选中的贡献可以进入注册批次，命令处理器只接收解析所需的事实。会话读写操作由宿主绑定到当前工具权限或一次只读锁。
 
@@ -171,9 +171,9 @@ CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑�
 
 `plugin_runtime/trust.py` 校验授权和配置快照，`loader.py` 执行入口注册，`instance.py` 管理单个实例的贡献、激活、事件与清理。`core/extensions.py` 组合工作区中的多个来源，激活后按项目根、来源、包启用记录和权限复核整批贡献，移除失效实例再发布。聊天按指纹复用，失败只回退到同根仍获授权的实例。实例和清理回调分别逆序释放。普通事件失败隔离，安全检查 `before_tool` 只接受明确的 True，异常拒绝，取消传播。最终命令仍受原审批与命令策略约束。
 
-**本地 MCP**　`builtin/mcp/` 读取宿主授权，使用可选的官方 Python SDK 管理每轮独立的 stdio 进程。`tools/mcp/` 校验动态声明与参数，生成审批提议并转换结果。Harness 在扩展加载后发现外部工具，由宿主独占 `mcp__` 前缀，由 ToolScope、Hook 和 ToolRegistry 处理模型提议。应用层持会话锁重验授权与动态声明，记录单次批准后通过独立连接调用。退出轮次时先收回执行权限，再释放客户端。见[工具契约](../spec/mcp.md)。
+**本地 MCP**　`plugins/mcp/` 读取宿主授权，使用可选的官方 Python SDK 管理每轮独立的 stdio 进程。`plugins/mcp/tools.py` 校验动态声明与参数，生成审批提议并转换结果。Harness 在扩展加载后发现外部工具，由宿主独占 `mcp__` 前缀，由 ToolScope、Hook 和 ToolRegistry 处理模型提议。应用层持会话锁重验授权与动态声明，记录单次批准后通过独立连接调用。退出轮次时先收回执行权限，再释放客户端。见[工具契约](../spec/mcp.md)。
 
-**可选网页工具**　`builtin/web/` 通过内置清单和 `PluginContext.tools` 注册三个独立工具。宿主的 `plugin_runtime/network.py` 按项目读取用户或 SDK 授权，校验地址、固定解析结果并计数。浏览器上下文路由和搜索 Provider 与抓取复用同一传输实现。每轮各自持有网络预算。浏览器关闭回调由工具注册表持有，退出轮次时先关闭执行权限，随后异步释放浏览器资源，再清理本轮拥有的扩展。图片通过现有会话附件路径反馈。详见[网页工具契约](../spec/web.md)。
+**可选网页工具**　`plugins/web_fetch`、`plugins/web_search` 与 `plugins/browser` 分别注册，复用公共的外部文本处理与网络传输。宿主的 `plugin_runtime/network.py` 按项目读取用户或 SDK 授权，校验地址、固定解析结果并计数。浏览器上下文路由和搜索 Provider 与抓取复用同一传输实现。每轮各自持有网络预算。浏览器关闭回调由工具注册表持有，退出轮次时先关闭执行权限，随后异步释放浏览器资源，再清理本轮拥有的扩展。图片通过现有会话附件路径反馈。详见[网页工具契约](../spec/web.md)。
 
 **能力与提示**　内置工具组和资源提供者通过统一 `register(ctx)` 接入。宿主先按插件选择、搜索开关、委派资格、只读模式及工具允许列表缩小工具表。模型声明和分发共用该表。`AgentCapabilities.tool_info` 记录来源、用途和调用指导，`preview` 给出排序后的段落、来源、最终文本及分项计量输入。规则保持原文，技能只公布目录。审批继续重新绑定会话工作区，命令执行前复核授权。模型请求前的检查点被取消时，循环在稳定边界保存取消状态，工具执行后的检查点失败仍禁止自动重试。详见[首日交接](../history/log-20261218-plugin-runtime.md)。
 
@@ -308,7 +308,7 @@ Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创
 | 内置清单、启用条件与注册 | `src/coding_agent/builtin/` |
 | 有独立流程和状态的业务功能 | `src/coding_agent/features/<功能名>/` |
 | 提示词片段组装、预览与计量输入 | `src/coding_agent/prompts/` |
-| grep、find 等编程工具 | `src/coding_agent/tools/` |
+| grep、find 等编程工具 | `src/coding_agent/plugins/search/` |
 | 编程上下文、安全、会话管理 | `src/coding_agent/core/` |
 | 终端参数和展示 | `src/coding_agent/cli/` |
 | 行为测试 | `tests/` 对应分层 |

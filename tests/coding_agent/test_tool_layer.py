@@ -17,7 +17,7 @@ for module in pkgutil.walk_packages(tools.__path__, tools.__name__ + "."):
 
 from coding_agent.tools.memory import create_memory_tool
 from coding_agent.tools.subagent import create_delegate_tool
-from coding_agent.tools.shell.bash import create_bash_tool
+from coding_agent.plugins.shell.bash import create_bash_tool
 from agent_core.tools import ToolResult
 
 notes = ["confirmed"]

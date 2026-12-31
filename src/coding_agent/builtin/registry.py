@@ -14,12 +14,9 @@ BUILTINS = tuple(
     PluginDescriptor(id="builtin." + name, version=__version__, api_version=API_VERSION,
                      source=PluginSource.BUILTIN, author="Li-Agent", capabilities=tuple(capabilities))
     for name, *capabilities in (
-        ("coding", "prompts"), ("filesystem", "tools"), ("shell", "tools"), ("search", "tools"),
+        ("coding", "prompts"),
         ("memory", "tools", "storage", "prompts", "commands"),
         ("subagent", "tools"), ("skills", "resources"), ("templates", "resources"),
-        ("web_fetch", "tools", "network"), ("web_search", "tools", "network"),
-        ("browser", "tools", "network"),
-        ("mcp", "tools", "subprocess"),
     )
 )
 
@@ -49,11 +46,7 @@ class CommandAction(Enum):
 PLUGIN_COMMANDS = {}
 
 TOOL_GROUPS = {
-    "read": "builtin.filesystem", "read_image": "builtin.filesystem", "edit": "builtin.filesystem", "bash": "builtin.shell",
-    "write": "builtin.filesystem", "grep": "builtin.search", "find": "builtin.search",
-    "memory": "builtin.memory",
-    "web_fetch": "builtin.web_fetch", "web_search": "builtin.web_search", "browser": "builtin.browser",
-    "ls": "builtin.search", "delegate_task": "builtin.subagent",
+    "memory": "builtin.memory", "delegate_task": "builtin.subagent",
 }
 
 

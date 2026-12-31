@@ -174,11 +174,11 @@ async def inspect_turn(command, config, group, store, session_id, *, terminal=No
     delegated = bool(session_id and await run_disk(store.delegated_from, session_id))
     agent = await AgentBuilder.build(config, group)
     if command.startswith("/mcp"):
-        from ..builtin.mcp import status
+        from ..builtin.interfaces import interface
         if delegated or project_only(messages):
             return "当前任务禁止启动 MCP 服务。"
         if command == "/mcp":
-            return await run_disk(status, agent.config)
+            return await run_disk(interface("builtin.mcp").status, agent.config)
     async with agent.turn(messages, delegation=not delegated, delegated=delegated, activate=False,
                           discover_mcp=command == "/mcp tools") as caps:
         if command == "/mcp tools":

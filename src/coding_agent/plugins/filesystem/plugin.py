@@ -3,13 +3,15 @@
 from dataclasses import replace
 from functools import partial
 
-from ...tools.filesystem.edit import EDIT
-from ...tools.filesystem.read import READ
-from ...tools.filesystem.read_image import READ_IMAGE
-from ...tools.filesystem.write import WRITE
+from .edit import EDIT
+from .read import READ
+from .read_image import READ_IMAGE
+from .write import WRITE
 
 
-def register(ctx, workspace, catalog):
+def register(ctx):
+    workspace = ctx.config["workspace"]
+    catalog = ctx.config["catalog"]
     for tool, summary, guidance in (
         (READ, "Read lines.", "Use offset (1-based) and limit. Reuse current text."),
         (READ_IMAGE, "Inspect local images.", "Use existing screenshots for visual feedback. "
@@ -21,4 +23,5 @@ def register(ctx, workspace, catalog):
         options = {"workspace_root": workspace}
         if tool is READ and catalog is not None:
             options["skill_catalog"] = catalog
-        ctx.tools.register(replace(tool, execute=partial(tool.execute, **options)), summary=summary, guidance=guidance)
+        bound = replace(tool, execute=partial(tool.execute, **options))
+        ctx.tools.register(ctx.config["bind"](bound), summary=summary, guidance=guidance)

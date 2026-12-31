@@ -12,9 +12,9 @@ import pytest
 from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.builtin.mcp import ID, servers
-from coding_agent.builtin.mcp import client
-from coding_agent.tools.mcp import _content
+from coding_agent.plugins.mcp.policy import ID, servers
+from coding_agent.plugins.mcp import client
+from coding_agent.plugins.mcp.tools import _content
 from coding_agent.harness.builder import AgentBuilder
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.test_plugin_commands import script
