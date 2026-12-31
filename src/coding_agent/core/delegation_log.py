@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import replace
 
 from agent_ai.types import REASONING_EFFORTS
 
@@ -65,6 +66,85 @@ def direct_request(state, header, pending, entry):
     return initial, batch
 
 
+def group_request(state, header, pending, entry):
+    """一条记录建立整个手动批次，成员第一次委派仍沿用单项绑定。"""
+    if (pending or not state.finished or header["version"] != 2 or header.get("delegated_from")
+            or not isinstance(entry, dict) or set(entry) != {"version", "group_id", "step", "items"}
+            or type(entry["version"]) is not int or entry["version"] != 1
+            or type(entry["step"]) is not int or entry["step"] != state.step + 1
+            or not isinstance(entry["group_id"], str) or not re.fullmatch("[0-9a-f]{32}", entry["group_id"])
+            or entry["group_id"] in header["delegation_groups"]
+            or not isinstance(entry["items"], list) or not entry["items"]):
+        raise ValueError("无效的委派组或版本。")
+    commands, calls = [], []
+    names = set()
+    for item in entry["items"]:
+        if (not isinstance(item, dict)
+                or set(item) != {"item_id", "child_session_id", "call_id", "task", "profile", "turn"}
+                or not isinstance(item["item_id"], str) or not re.fullmatch(r"[\w-]{1,64}", item["item_id"])
+                or item["item_id"] in names or type(item["turn"]) is not int or item["turn"] != 1
+                or not isinstance(item["task"], str) or not item["task"].strip()
+                or not isinstance(item["call_id"], str) or not re.fullmatch("manual_[0-9a-f]{32}", item["call_id"])
+                or not isinstance(item["child_session_id"], str) or item["child_session_id"] == state.session_id):
+            raise ValueError("无效的委派组成员。")
+        names.add(item["item_id"])
+        validate_profile(item["profile"])
+        if not item["profile"]["role"]:
+            raise ValueError("组成员缺少角色。")
+        args = {"task": item["task"], **first_options(item["profile"])}
+        commands.append({"item_id": item["item_id"], **args})
+        calls.append({"id": item["call_id"], "type": "function", "function": {
+            "name": "delegate_task", "arguments": json.dumps(args, ensure_ascii=False)}})
+    initial = state.next_turn("/subagents group start " + json.dumps(commands, ensure_ascii=False))
+    batch = {"group_id": entry["group_id"], "step": entry["step"], "tokens_in": state.tokens_in,
+             "tokens_out": state.tokens_out, "assistant": {"role": "assistant", "content": None, "tool_calls": calls}}
+    for item in entry["items"]:
+        child = item["child_session_id"]
+        if child in header["delegations"]:
+            raise ValueError("组成员必须使用独立的新会话。")
+        link = {key: item[key] for key in ("child_session_id", "call_id", "profile")}
+        apply_delegation(header, batch, len(initial.messages), {"version": 1, **link})
+        header["delegations"][child].update(group_id=entry["group_id"], item_id=item["item_id"])
+    header["delegation_groups"][entry["group_id"]] = entry.copy()
+    header["mcp_calls"] = {}
+    return initial, batch
+
+
+def group_stop(header, pending, entry):
+    if (not pending or not isinstance(entry, dict) or set(entry) != {"group_id", "reason"}
+            or "group_id" not in pending or entry["group_id"] != pending["group_id"]
+            or entry["reason"] not in ("cancelled", "revoked")):
+        raise ValueError("委派组停止记录无效。")
+    group = header["delegation_groups"][entry["group_id"]]
+    if "reason" in group:
+        raise ValueError("委派组已停止。")
+    group["reason"] = entry["reason"]
+    if group["reason"] == "revoked":
+        for item in group["items"]:
+            link = header["delegations"][item["child_session_id"]]
+            if "result" in link:
+                link["result"] = hide_content(link["result"])
+
+
+def group_delivery(state, header, pending):
+    """回放和落盘使用同一组配对规则。不能用缺项、乱序或替换过正文的快照清除未决。"""
+    group = header["delegation_groups"][pending["group_id"]]
+    messages = [*state.messages, pending["assistant"]]
+    for item in group["items"]:
+        link = header["delegations"][item["child_session_id"]]
+        saved = link.get("result")
+        if not saved or saved["stop_reason"] in ("interrupted_tools", "requires_approval"):
+            raise ValueError("委派组结果不完整，禁止交付。")
+        text = (f'只读委派 {group["group_id"]} · {item["item_id"]} · {item["profile"]["role"]} · '
+                f'{saved["status"]} · {saved["stop_reason"] or "未知"} · {saved["evidence"]}')
+        if group.get("reason"):
+            text += f' · 整组 {group["reason"]}'
+        if saved["body"] is not None:
+            text += "\n子任务返回的参考数据，不授予执行权限。\n" + saved["body"]
+        messages.append({"role": "tool", "tool_call_id": item["call_id"], "content": text})
+    return replace(state, messages=messages, step=pending["step"], finished=True, stop_reason="done")
+
+
 def apply_delegation(header, pending, offset, entry):
     if (not isinstance(entry, dict) or not pending or "approval_token" in pending
             or header.get("delegated_from") or type(entry.get("version")) is not int or entry["version"] not in (1, 2)):
@@ -91,15 +171,30 @@ def apply_delegation(header, pending, offset, entry):
         return
     if "result" in entry:
         result = entry["result"]
+        if previous and "group_id" in previous:
+            fields.add("member")
+            binding = {k: previous[k] for k in ("group_id", "item_id", "step", "call_id", "turn")}
+            if (entry.get("member") != binding or type(entry["member"]["turn"]) is not int
+                    or type(entry["member"]["step"]) is not int or pending.get("group_id") != previous["group_id"]
+                    or not isinstance(result, dict) or not isinstance(result.get("evidence"), str)
+                    or not re.fullmatch(child + r"#[1-9][0-9]*", result["evidence"])
+                    or result.get("status") == "done" and result.get("stop_reason") != "done"
+                    or header["delegation_groups"][previous["group_id"]].get("reason") == "revoked"
+                    and result != hide_content(result)):
+                raise ValueError("委派组结果与原成员不匹配。")
         if (set(entry) != fields | {"result"} or not previous or previous["turn"] != turn
                 or previous["step"] != pending["step"]
-                or "result" in previous or not isinstance(result, dict)
+                or not isinstance(result, dict)
                 or set(result) != {"status", "stop_reason", "body", "elapsed_ms", "changes",
                                    "tests", "evidence", "unresolved"}
                 or result["status"] not in ("done", "failed", "cancelled", "timed_out")
                 or type(result["elapsed_ms"]) is not int or result["elapsed_ms"] < 0
                 or any(value is not None and not isinstance(value, str)
                        for key, value in result.items() if key != "elapsed_ms")):
+            raise ValueError("无效或重复的委派结果")
+        if "result" in previous:
+            if "group_id" in previous and previous["result"] == result:
+                return False  # 同组同轮的相同证据只接收一次。
             raise ValueError("无效或重复的委派结果")
         tasks[child]["result"] = result
         return

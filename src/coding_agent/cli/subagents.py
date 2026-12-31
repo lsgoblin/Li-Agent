@@ -1,8 +1,11 @@
 """普通与全屏 Chat 共用分页文本，正文来自同一份脱敏结果。"""
 
-from ..app import deliver_child
+import json
+
+from ..app import deliver_child, deliver_group, list_groups, stop_group
 from ..core.export import known_keys, redact
 from ..core.disk import run_disk
+from ..features.agents import validate_items
 from ..features.subagent import list_children, queue_steering, stop_child
 from ..harness.subagent_roles import check_model, load_role, role_names
 
@@ -57,6 +60,34 @@ def describe(args, config):
     raise ValueError("用法：/subagents roles、role 名称、models")
 
 
+def group_items(args):
+    try:
+        items = json.loads(args[2]) if len(args) == 3 else None
+    except (ValueError, RecursionError):
+        items = None
+    if not isinstance(items, list):
+        raise ValueError('用法：/subagents group start [{"item_id":"map","role":"explore","task":"定位入口"},'
+                         '{"item_id":"risk","role":"review","task":"审查风险"}]')
+    validate_items(items)
+    return items
+
+
+def group_summary(group, *, details=False):
+    delivery = "已交付" if group["delivered"] else "未交付"
+    reason = f' · {group["reason"]}' if group["reason"] else ""
+    rows = [f'任务组 {group["group_id"]} · {group["status"]}{reason} · {delivery}']
+    for item in group["items"]:
+        elapsed = item["elapsed_ms"]
+        rows.append(f'{item["item_id"]} · {item["role"]} · {item["model"]} · {item["status"]} · '
+                    f'{item["stop_reason"] or "—"} · {elapsed if elapsed is not None else "—"} ms · '
+                    f'{item["evidence"] or item["child_session_id"]}')
+        if details and item["body"]:
+            rows.append(item["body"][:PAGE_SIZE])
+            if len(item["body"]) > PAGE_SIZE:
+                rows.append(f'后续内容见 /subagents turn {item["child_session_id"]} 1 2')
+    return "\n".join(rows)
+
+
 async def manage(args, store, parent, config, extensions, *, running=False):
     secrets = (config.api_key, *known_keys(config), *config.export_secrets_from_env())
     if args and args[0] in ("roles", "role", "models"):
@@ -65,6 +96,17 @@ async def manage(args, store, parent, config, extensions, *, running=False):
         args = args[1:]
     if not parent:
         raise ValueError("请先打开父会话。")
+    if args[:1] == ["group"]:
+        if args[1:2] == ["stop"] and len(args) in (3, 4):
+            stopped = await stop_group(store, parent, *args[2:])
+            return "已停止并完成清理。" if stopped else "当前聊天中没有该活动组或成员。"
+        if args[1:2] == ["deliver"] and len(args) == 3 and not running:
+            saved = await deliver_group(parent, args[2], config, store=store, extension_runtime=extensions)
+            return "任务组已补交。" if saved else "任务组已交付，无需重复追加。"
+        if len(args) == 1 or len(args) == 3 and args[1] == "show":
+            groups = await list_groups(parent, config, store=store, group_id=args[2] if len(args) == 3 else None)
+            return "\n".join(group_summary(g, details=len(args) == 3) for g in groups) or "当前会话暂无任务组。"
+        raise ValueError("用法：/subagents group [start JSON | show 组ID | stop 组ID [成员] | deliver 组ID]")
     if len(args) == 3 and args[0] == "steer" and running:
         queue_steering(store, parent, args[1], args[2])
         return "已排队调整子任务，在下一安全边界生效。"

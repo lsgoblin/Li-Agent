@@ -161,8 +161,9 @@ class Security:
 
     async def _update(self, update):
         def write():
-            family = self.store.delegated_from(self.session) or self.session
-            return _transaction(self.store, family, update)
+            header = self.store.snapshot(self.session).header
+            family = header.get("delegated_from") or self.session
+            return _transaction(self.store, family, lambda state: update(state, "group_member" in header))
 
         try:
             return await run_disk(write)
@@ -185,13 +186,13 @@ class Security:
             source = "mcp" if source.startswith("mcp__") else "extension"
         limit = self.config.max_model_requests if kind == "model" else self.config.max_tool_calls
 
-        def update(state):
+        def update(state, group_child):
             decision = phase
             deadline = None
             if phase == "dispatch":
                 child_limit = self.child_limits.get(kind)
                 child = state.get("children", {}).get(self.session)
-                if self.config.execution_stopped():
+                if self.config.execution_stopped(delegation_parent=self.session if source == "delegate_task" else None):
                     decision = "stopped"
                 elif limit and state[kind] >= limit:
                     decision = "exhausted"
@@ -215,7 +216,7 @@ class Security:
                         state["running"][request] = slot
                 if decision == "dispatch":
                     state[kind] += 1
-                    if child_limit:
+                    if child_limit or group_child:
                         # 与共享计数在同一把锁中预留，跨轮累计，不依赖有限长度的事件窗口。
                         counts = state.setdefault("children", {}).setdefault(self.session, {"model": 0, "tool": 0})
                         counts[kind] += 1
@@ -267,7 +268,7 @@ class Security:
                     reason = cause
                 return
 
-        def release(state):
+        def release(state, _group_child):
             if request in state.get("running", {}):
                 _account(state, time_ns())
                 del state["running"][request]

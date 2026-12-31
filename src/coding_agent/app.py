@@ -6,7 +6,7 @@ from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from collections.abc import Awaitable, Callable
-from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
 import os
@@ -29,7 +29,7 @@ from agent_core.tools import ToolPersistenceError, ToolResult, current_tool_call
 
 from .config import Config, valid_provider_url
 from .core.safety import project_only
-from .plugin_runtime.permissions import check_tool
+from .plugin_runtime.permissions import READ_ONLY, check_tool
 from .plugin_runtime.events import PluginEvents
 from .plugin_runtime.hooks import filter_result
 from .core.approval import StaleApprovalError
@@ -37,7 +37,8 @@ from .core.context import CompactPolicy, SummaryContext, summarize, should_compa
 from .core.export import known_keys, redact
 from .core.disk import run_disk as _disk
 from .core.extensions import WorkspaceExtensions, can_borrow_extensions, sources_current
-from .features import subagent
+from .core.delegation_log import first_options, group_delivery
+from .features import agents, subagent
 from .features.subagent import DelegationUpdate, run_delegation
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
@@ -380,6 +381,12 @@ async def _save_child_result(store, parent, result, *, hidden):
 def _reuse_child(store, source, snapshot, config):
     if not subagent.reusable(source, snapshot):
         raise ValueError("子会话未正常交付、已被单独追问或不属于当前父会话。")
+    sid = snapshot.state.session_id
+    first = source.header["delegation_history"].get(sid, [source.header["delegations"][sid]])[0]
+    if "group_id" in first:
+        group = source.header["delegation_groups"][first["group_id"]]
+        item = next(i for i in group["items"] if i["child_session_id"] == snapshot.state.session_id)
+        subagent.group_link(source, snapshot, first["group_id"], item, (config.api_key, *known_keys(config)))
     bound = _session_config(config, snapshot.header)
     different_model = bound.model != config.model or bound.endpoint_id != config.endpoint_id
     if bound.execution_stopped() or (different_model and not bound.child_profile):
@@ -398,14 +405,15 @@ def _reuse_child(store, source, snapshot, config):
 
 async def _delegate_task(task: str, *, child_session_id=None, role=None, model=None,
                          config: Config, store: SessionStore, parent: str, skill_catalog,
-                         policy: dict, choose_approval: ChildApproval,
-                         on_update: Callable[[ToolResult], Awaitable[None]], direct=False) -> ToolResult:
+                         policy: dict, choose_approval: ChildApproval | None,
+                         on_update: Callable[[ToolResult], Awaitable[None]], direct=False,
+                         group_member: agents.Member | None = None) -> ToolResult:
     config = delegation.restore(config, {"delegated_from": parent, "delegation_scope": policy})
     if config.execution_stopped():
         return ToolResult(False, "宿主已停用委派")
-    child_id = None
+    child_id = group_member.child_session_id if group_member else None
     turn = 1
-    binding = None
+    binding = [group_member.step, group_member.call_id] if group_member else None
     completed = None
     call_id = current_tool_call_id.get()
     control = subagent.Control()
@@ -455,7 +463,7 @@ async def _delegate_task(task: str, *, child_session_id=None, role=None, model=N
 
     async def notify(update: DelegationUpdate):
         control.status = update.status
-        if update.status == "cancelled":
+        if update.status == "cancelled" and not group_member:
             try:
                 result = await _disk(finish, update)
                 await _save_child_result(store, parent, result, hidden=True)
@@ -535,13 +543,29 @@ async def _delegate_task(task: str, *, child_session_id=None, role=None, model=N
             control.accepting = False
 
     async def start() -> AgentState:
-        if child_session_id is None:
+        if group_member:
+            if call_id != group_member.call_id:
+                raise ToolPersistenceError("委派组调用不匹配。")
+        elif child_session_id is None:
             await _disk(create_session)
         elif child_session_id not in (await _disk(store.snapshot, parent)).header["delegations"]:
             raise ValueError("当前父会话没有该委派。")
         with store.claim(child_session_id or child_id):
             if child_session_id is not None:
                 await _disk(continue_session)
+            if group_member:
+                snapshot = await _disk(owned_snapshot)
+                if (snapshot.header.get("group_member") != {"group_id": group_member.group_id,
+                                                             "item_id": group_member.item_id}
+                        or snapshot.header["task"] != task or snapshot.header.get("delegation_scope") != policy
+                        or snapshot.header["child_profile"] != config.child_profile.binding
+                        or snapshot.header.get("workspace") != str(Path(config.workspace).resolve())
+                        or snapshot.header.get("preset") != session_binding(config)
+                        or snapshot.header.get("selected_model") != config.model
+                        or snapshot.header.get("endpoint_id") != config.endpoint_id
+                        or snapshot.state.step or snapshot.pending or snapshot.state.stop_reason
+                        or snapshot.header["request_metrics"] or snapshot.header.get("request_info")):
+                    raise ToolPersistenceError("只读组成员绑定已变化，禁止派发。")
             subagent.register(store, parent, child_id, control)
             control.accepting = True
             try:
@@ -563,12 +587,17 @@ async def _delegate_task(task: str, *, child_session_id=None, role=None, model=N
                 store.append_step(child_id, state)
         return ""
 
+    async def choose(details):
+        if choose_approval is None:
+            return None
+        return await choose_approval(child_id, details)
+
     reuse_error = None
     try:
         result = await run_delegation(
             start=start, save_stop=save_stop, notify=notify, timeout=DELEGATION_TIMEOUT, control=control,
             approval_details=lambda: approval_details(child_id, config, store=store),
-            choose_approval=lambda details: choose_approval(child_id, details),
+            choose_approval=choose,
             decide_approval=decide,
         )
         if child_session_id and not child_id:
@@ -635,6 +664,289 @@ async def send_child(parent: str, child: str | None, task: str, config: Config, 
                 message = {"role": "tool", "tool_call_id": call_id, "content": result.to_message()}
                 await _disk(subagent.append_delivery, store, updated, args, message, bound.no_progress_limit, direct=True)
             return result
+
+
+def _group_members(group):
+    return tuple(agents.Member(group["group_id"], item["item_id"], item["child_session_id"],
+                               item["call_id"], group["step"]) for item in group["items"])
+
+
+def _group_view(store, source, group, secrets, *, active=None, final=False):
+    """只采信能和原始子轮对应的父级结果。重开时缺失的成员不能自动排队。"""
+    members = _group_members(group)
+    rows, results = [], []
+    delivered = source.state.step >= group["step"]
+    for m, item in zip(members, group["items"]):
+        row = dict(item_id=m.item_id, child_session_id=m.child_session_id, call_id=m.call_id,
+                   turn=m.turn, role=item["profile"]["role"], model=redact(item["profile"]["model"], secrets),
+                   status="queued", stop_reason=None, elapsed_ms=None, evidence=None, body=None)
+        try:
+            snapshot = store.snapshot(m.child_session_id)
+            link = subagent.group_link(source, snapshot, m.group_id, item, secrets,
+                                       running=bool(active and m in active.running))
+            if saved := link.get("result"):
+                row.update(saved)
+                if not delivered:
+                    row.update(subagent.hide_content(saved))
+                results.append(agents.Result(m, saved["status"], saved["evidence"]))
+            elif active and m in active.running:
+                row["status"] = "running"
+            elif not active:
+                row["status"] = "blocked"
+        except (OSError, ValueError, RuntimeError):
+            row.update(status="blocked", stop_reason="unverified")
+        rows.append(row)
+    decision = agents.reconcile(members, results, cancel_all=bool(group.get("reason")))
+    status = decision.status
+    if any(r["status"] == "blocked" for r in rows) or not (delivered or active or final):
+        status = "blocked"
+    elif active and not delivered:
+        status = "running"
+    return {"group_id": group["group_id"], "step": group["step"], "status": status, "items": rows,
+            "reason": group.get("reason"), "delivered": delivered}
+
+
+async def list_groups(parent, config, *, store, group_id=None):
+    source = await _disk(store.snapshot, parent)
+    groups = source.header["delegation_groups"]
+    if (source.header.get("delegated_from") or source.header.get("imported_from_session_id")
+            or group_id is not None and group_id not in groups):
+        raise ValueError("当前父会话中没有该任务组。")
+    secrets = (config.api_key, *known_keys(config), *config.export_secrets_from_env())
+    views = []
+    for gid in ([group_id] if group_id is not None else groups):
+        active = agents.active_group(id(store), parent, gid)
+        view = await _disk(_group_view, store, source, groups[gid], secrets, active=active)
+        for row in view["items"]:
+            for key in ("item_id", "role", "model", "stop_reason", "body", "unresolved"):
+                if key in row:
+                    row[key] = redact(row[key], secrets)
+        views.append(view)
+    return views
+
+
+async def stop_group(store, parent, group_id, item_id=None):
+    """控制权只在持有原存储实例的前台有效，不从日志恢复。"""
+    return await agents.stop_group(id(store), parent, group_id, item_id)
+
+
+def _commit_group(store, parent, group_id, config, *, reason=""):
+    """父锁内最后一次核对全部成员，再写入唯一的有序批次。"""
+    source = store.snapshot(parent)
+    if not source.pending or source.pending.get("group_id") != group_id:
+        raise ValueError("没有该组的待交付批次。")
+    group = source.header["delegation_groups"][group_id]
+    secrets = (config.api_key, *known_keys(config))
+    with ExitStack() as locks:
+        for item in group["items"]:
+            locks.enter_context(store.claim(item["child_session_id"]))
+        if config.execution_stopped(delegation_parent=parent):
+            reason = "revoked"
+        if reason and not group.get("reason"):
+            store.stop_group(parent, group_id, reason)
+            source = store.snapshot(parent)
+            group = source.header["delegation_groups"][group_id]
+        view = _group_view(store, source, group, secrets, final=True)
+        if view["status"] in ("blocked", "running"):
+            view["status"] = "blocked"
+            return view
+        state = group_delivery(source.state, source.header, source.pending)
+        store.append_step(parent, state)
+        return _group_view(store, store.snapshot(parent), group, secrets)
+
+
+def _group_capacity(store, parent, caps):
+    config = caps.config
+    config.check_workspace_binding()
+    if (config.execution_stopped(delegation_parent=parent) or not sources_current(caps.extensions)
+            or caps.extensions.active and not can_borrow_extensions(caps.extensions, config)):
+        return 0, True
+    limit = min(2, config.max_parallel_calls or 2)
+    if config.max_model_requests or config.max_tool_calls or config.max_active_seconds:
+        usage = security_report(store, parent)
+        for kind, maximum in (("model", config.max_model_requests), ("tool", config.max_tool_calls)):
+            if maximum:
+                limit = min(limit, max(0, maximum - usage[kind]))
+        if config.max_active_seconds and usage.get("active_ns", 0) >= config.max_active_seconds * 1e9:
+            limit = 0
+    return limit, False
+
+
+def _collect_member(store, parent, member, response, reason, secrets, elapsed_ms):
+    child = member.child_session_id
+    with store.claim(child):
+        snapshot = store.snapshot(child)
+        if (snapshot.header.get("delegated_from") != parent
+                or snapshot.header.get("group_member") != {"group_id": member.group_id, "item_id": member.item_id}
+                or snapshot.header.get("delegation_call") != [member.step, member.call_id]
+                or snapshot.header["delegation_turn"] != member.turn):
+            raise ToolPersistenceError("组成员绑定已变化，禁止保存结果。")
+        saved = response.meta.get("delegation_result") if response else None
+        if saved is None:
+            # 排队取消、未获得预留、分发前撤权均可能没有进入子循环。
+            if not snapshot.pending and not snapshot.state.stop_reason:
+                snapshot.state.stop_reason = reason or "denied"
+                store.append_step(child, snapshot.state)
+            status = "cancelled" if reason == "cancelled" else "failed"
+            detail = "委派预算已耗尽。" if reason == "exhausted" else "未完成委派。"
+            saved = subagent.result_record(snapshot, status, detail, elapsed_ms, secrets)
+            if status == "cancelled":
+                saved = subagent.hide_content(saved)
+        elif (response.meta.get("child_session_id") != child or response.meta.get("delegation_turn") != member.turn
+              or saved["evidence"] != f"{child}#{len(snapshot.state.messages)}"):
+            raise ToolPersistenceError("委派组结果归属无法确认。")
+        binding = dict(group_id=member.group_id, item_id=member.item_id, step=member.step,
+                       call_id=member.call_id, turn=member.turn)
+        store.record_delegation(parent, child, member=binding, result=saved)
+        status = "blocked" if snapshot.pending or snapshot.state.stop_reason == "requires_approval" else saved["status"]
+        return agents.Result(member, status, saved["evidence"])
+
+
+async def send_group(parent: str, items: list[dict], config: Config, *, store: SessionStore,
+                     on_update=None, extension_runtime=None):
+    """Chat 显式发起一组只读新会话，等待整批交付。"""
+    items = deepcopy(items)
+    agents.validate_items(items)
+    with store.claim(parent):
+        source = await _disk(store.snapshot, parent)
+        if (not source.load().finished or source.header.get("delegated_from")
+                or source.header.get("imported_from_session_id") or source.header["version"] != 2
+                or not all(source.header.get(k) for k in ("workspace", "endpoint_id", "preset"))):
+            raise ValueError("请在已完成的原父会话中发起任务组。")
+        bound = await _disk(_session_config, config, source.header)
+        runtime = await AgentBuilder.build(bound, extension_runtime)
+        proposed = source.state.next_turn("/subagents group start " + json.dumps(items, ensure_ascii=False))
+        async with runtime.turn(proposed.messages, delegation=True, manual_delegation=True, discover_mcp=False) as caps:
+            if (caps.scoped or "delegate_task" not in caps.registry.names()
+                    or bound.execution_stopped(delegation_parent=parent)):
+                raise PermissionError("当前权限不允许委派。")
+            plugins = PluginEvents(caps.extensions, caps.config, source.state, protected=caps.protected)
+            if not await plugins.allow("before_agent_start"):
+                raise PermissionError("插件不允许启动委派。")
+            return await _run_group(store, source, caps, items, on_update)
+
+
+async def _run_group(store, source, caps, items, on_update):
+    parent = source.state.session_id
+    config = caps.config
+    secrets = (config.api_key, *known_keys(config))
+    policy = delegation.capture(config, caps.registry.names())
+    base = delegation.restore(config, {"delegated_from": parent, "delegation_scope": policy})
+    group_id, step = uuid4().hex, source.state.step + 1
+    bindings, prepared, started = {}, {}, {}
+
+    async def dispatch(**kwargs):
+        member = bindings[current_tool_call_id.get()]
+        return await _delegate_task(**kwargs, config=config, store=store, parent=parent, policy=policy,
+                                    choose_approval=None, skill_catalog=caps.catalog, direct=True, group_member=member)
+
+    async def filter_member(result, *, hidden):
+        if hidden and "delegation_result" in result.meta:
+            result.meta["delegation_result"] = subagent.hide_content(result.meta["delegation_result"])
+
+    tools = caps.execution_tools(Security(store, parent, config), dispatch_child=dispatch, on_child_result=filter_member)
+    delegate = tools.get("delegate_task").execute
+    children = []
+    for item in items:
+        name = item["item_id"]
+        args = {k: v for k, v in item.items() if k != "item_id"}
+        try:
+            child = await _disk(subagent_roles.resolve, base, role=item["role"], model=item.get("model"))
+            if child.effective_permissions != "read-only" or not set(child._delegated_tools) <= READ_ONLY:
+                raise ValueError("仅支持只读角色和只读工具。")
+            checked = await caps.scope.prepare(delegate, args)
+            if not checked:
+                raise PermissionError("委派策略拒绝该成员。")
+        except (ValueError, OSError) as exc:
+            raise ValueError(redact(f"成员 {name}：{exc}", secrets)) from None
+        prepared[name] = checked
+        children.append(child)
+
+    def begin():
+        entries = []
+        for item, child in zip(items, children):
+            call = "manual_" + uuid4().hex
+            name = item["item_id"]
+            sid = store.new_session(item["task"], workspace=child.workspace, initial_model=child.model,
+                                    endpoint_id=child.endpoint_id, delegated_from=parent, delegation_call=[step, call],
+                                    delegation_scope=delegation.capture(child, child._delegated_tools),
+                                    child_profile=child.child_profile.binding, preset=session_binding(child),
+                                    group_member={"group_id": group_id, "item_id": name})
+            entries.append(dict(item_id=name, child_session_id=sid, call_id=call, turn=1,
+                                profile=child.child_profile.binding, task=item["task"]))
+            bindings[call] = agents.Member(group_id, name, sid, call, step)
+        store.begin_group(parent, group_id, step, entries)
+
+    async def execute(member):
+        started[member] = monotonic()
+        token = current_tool_call_id.set(member.call_id)
+        try:
+            async def update(result):
+                if on_update and result.meta.get("delegation_status") == "running":
+                    sent = on_update(f"任务组 {group_id} · {member.item_id} · {result.content}")
+                    if isawaitable(sent):
+                        await sent
+
+            return await prepared[member.item_id](on_update=update)
+        finally:
+            current_tool_call_id.reset(token)
+
+    async def collect(member, response, reason):
+        elapsed = int((monotonic() - started[member]) * 1000) if member in started else 0
+        return await _disk(_collect_member, store, parent, member, response, reason, secrets, elapsed)
+
+    await _disk(begin)
+    return await agents.run_group(
+        id(store), parent, bindings.values(), capacity=lambda: _disk(_group_capacity, store, parent, caps),
+        execute=execute, collect=collect,
+        deliver=lambda reason: _disk(_commit_group, store, parent, group_id, config, reason=reason),
+    )
+
+
+async def deliver_group(parent, group_id, config, *, store, extension_runtime=None):
+    """只补交已有全部成员证据、仅缺最终快照的组。不能补跑或重建被隐藏的正文。"""
+    with store.claim(parent):
+        source = await _disk(store.snapshot, parent)
+        group = source.header["delegation_groups"].get(group_id)
+        if not group or source.header.get("imported_from_session_id"):
+            raise ValueError("没有可核对的原始任务组。")
+        if source.state.step >= group["step"]:
+            return False
+        if (not source.pending or source.pending.get("group_id") != group_id
+                or source.state.stop_reason in PROTECTED_STOPS):
+            raise ValueError("待交付批次不匹配。")
+        bound = await _disk(_session_config, config, source.header)
+        runtime = await AgentBuilder.build(bound, extension_runtime)
+        async with runtime.turn(source.state.messages, delegation=True, manual_delegation=True, discover_mcp=False) as caps:
+            if caps.scoped or "delegate_task" not in caps.registry.names():
+                raise PermissionError("当前权限不允许交付委派组。")
+            secrets = (bound.api_key, *known_keys(bound))
+            for item in group["items"]:
+                sid = item["child_session_id"]
+                snapshot = await _disk(store.snapshot, sid)
+                link = subagent.group_link(source, snapshot, group_id, item, secrets)
+                if "result" not in link:
+                    raise ValueError("组成员结果缺失，禁止补交。")
+                child = await _disk(_session_config, bound, snapshot.header)
+                args = {"task": item["task"], **first_options(item["profile"])}
+                if (child.execution_stopped() or child.effective_permissions != "read-only"
+                        or not await check_tool(caps.config, caps.extensions, "delegate_task", args)):
+                    raise PermissionError("组成员已撤权，禁止补交。")
+                saved = link["result"]
+                if saved["body"] is not None:
+                    result = delegation_result(item["task"], redact(child.model, secrets), sid, saved["status"],
+                                               saved["status"], saved["body"], profile=child.child_profile)
+                    result.meta.update(delegation_result=saved, delegation_turn=1)
+
+                    async def save(filtered, *, hidden):
+                        if hidden:
+                            await _disk(store.record_delegation, parent, sid, hidden=True)
+
+                    await filter_result(caps.extensions, "delegate_task", result, on_result=save)
+            view = await _disk(_commit_group, store, parent, group_id, bound)
+            if not view["delivered"]:
+                raise ValueError("委派组存在未决或证据冲突，禁止补交。")
+            return True
 
 
 async def deliver_child(parent: str, child: str, config: Config, *, store: SessionStore,
@@ -788,6 +1100,9 @@ async def resume_task(
         if header.get("draft_prompt") is not None:
             raise ValueError("分支原文尚待编辑提交，请用 chat 打开后提交，不能 resume。")
         initial = snapshot.load()
+        if (header.get("group_member") and header["delegation_call"] == header["group_call"]
+                and not initial.finished):
+            raise ValueError("未完成的组成员只能通过父会话核对，禁止单独重放。")
         if recover_context and initial.stop_reason != "context_overflow":
             raise ValueError(f"仅可恢复 context_overflow 会话；当前状态：{initial.stop_reason or 'ready'}。")
         workspace = header.get("workspace")

@@ -101,7 +101,7 @@ def result_record(snapshot, status, detail, elapsed_ms, secrets):
     }, secrets)
 
 
-def _matches(source, snapshot, link):
+def _matches(source, snapshot, link, *, original_group=False):
     header = snapshot.header
     profile = header.get("child_profile")
     same_endpoint = header.get("endpoint_id") == source.header.get("endpoint_id")
@@ -109,9 +109,10 @@ def _matches(source, snapshot, link):
         same_endpoint = (profile["endpoint"] == header.get("endpoint_id")
                          and profile["model"] == header.get("selected_model")
                          and profile["parent_endpoint"] == source.header.get("endpoint_id"))
+    call = header.get("group_call" if original_group else "delegation_call")
+    turn = 1 if original_group else header["delegation_turn"]
     return bool(link and header.get("delegated_from") == source.state.session_id
-                and header.get("delegation_call") == [link["step"], link["call_id"]]
-                and header["delegation_turn"] == link["turn"]
+                and call == [link["step"], link["call_id"]] and turn == link["turn"]
                 and not header.get("imported_from_session_id") and not header.get("parent_session_id")
                 and not source.header.get("imported_from_session_id")
                 and header.get("delegation_scope") and header.get("workspace")
@@ -127,6 +128,38 @@ def reusable(source, snapshot):
                 and link.get("result", {}).get("status") == "done"
                 and link["result"].get("body") is not None
                 and link["result"]["evidence"] == f"{snapshot.state.session_id}#{len(snapshot.state.messages)}")
+
+
+def group_link(source, snapshot, group_id, item, secrets, *, running=False):
+    """只读取原始轮的已存结果。续聊后以首轮的结束节点为准。"""
+    sid = item["child_session_id"]
+    latest = source.header["delegations"][sid]
+    link = source.header["delegation_history"].get(sid, [latest])[0]
+    header = snapshot.header
+    # 只有已交付且回放确认首轮边界时，才按冻结的组调用查询独立追问前的结果。
+    detached = (header.get("delegation_call") is None and "group_end" in header
+                and source.state.step >= link["step"] and bool(link.get("result")))
+    historical = latest["turn"] > 1 or detached
+    if (snapshot.state.session_id != sid
+            or not _matches(source, snapshot, link if detached else latest, original_group=detached)
+            or link.get("group_id") != group_id or link.get("item_id") != item["item_id"]
+            or header.get("group_member") != {"group_id": group_id, "item_id": item["item_id"]}
+            or header.get("group_call") != [link["step"], item["call_id"]]
+            or header["task"] != item["task"] or link["turn"] != 1
+            or not historical and snapshot.pending and not running):
+        raise ValueError("组成员绑定不匹配或有未决操作。")
+    saved = link.get("result")
+    if saved:
+        end = header.get("group_end") if historical else len(snapshot.state.messages)
+        if (not end or saved["evidence"] != f"{sid}#{end}"
+                or not historical and saved["stop_reason"] != (snapshot.state.stop_reason or None)
+                or saved["stop_reason"] in ("interrupted_tools", "requires_approval")):
+            raise ValueError("组成员证据不匹配。")
+        if saved["status"] == "done" and saved["body"] is not None:
+            body = snapshot.state.messages[end - 1].get("content") or "子会话没有返回正文。"
+            if redact(body, secrets) != redact(saved["body"], secrets):
+                raise ValueError("组成员正文不匹配。")
+    return link
 
 
 def _read_tasks(store, parent, child, secrets, turn):
@@ -154,6 +187,15 @@ def _read_tasks(store, parent, child, secrets, turn):
         state = snapshot.state
         pending = None if historical or (link and not _matches(source, snapshot, link)) else snapshot.pending
         saved = link.get("result") if link else None
+        if link and "group_id" in link:
+            group = source.header["delegation_groups"][link["group_id"]]
+            item = next(i for i in group["items"] if i["child_session_id"] == sid)
+            try:
+                group_link(source, snapshot, link["group_id"], item, secrets)
+            except ValueError:
+                saved = hide_content(saved) if saved else None
+                if saved:
+                    saved.update(status="unknown", unresolved="组成员证据待核对")
         if not saved and link and not _matches(source, snapshot, link):
             # 父级关联已写但子级新轮尚未落盘，不能错认上一轮已经完成。
             saved = dict(status="unknown", stop_reason=None, elapsed_ms=None, body=None,
@@ -174,7 +216,7 @@ def _read_tasks(store, parent, child, secrets, turn):
             "model_source": profile.get("source", "parent"), "reasoning_effort": profile.get("effort"),
             **saved, "parent_session_id": parent, "child_session_id": sid,
             "turn": turn or count, "turn_count": count,
-            "reusable": not historical and reusable(source, snapshot),
+            "reusable": not historical and saved["status"] == "done" and reusable(source, snapshot),
             "call_id": link["call_id"] if link else None, "step": link["step"] if link else None,
             "delivered": len(source.state.messages) > link["offset"] if link else None,
             "pending_tools": [c["function"]["name"] for c in pending["assistant"]["tool_calls"]] if pending else [],
@@ -203,7 +245,7 @@ def delivery_request(source, child):
     if len(source.state.messages) > link["offset"]:
         return None
     pending = source.pending
-    if (source.state.stop_reason in PROTECTED_STOPS or not pending
+    if ("group_id" in link or source.state.stop_reason in PROTECTED_STOPS or not pending
             or pending["step"] != link["step"] or "approval_token" in pending
             or len(pending["assistant"]["tool_calls"]) != 1):
         raise ValueError("无法独立确认该批工具的结果，禁止补交。")

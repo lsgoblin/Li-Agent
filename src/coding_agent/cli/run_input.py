@@ -13,6 +13,8 @@ from .render import console
 
 def subagent_args(message):
     parts = message.split(maxsplit=3)
+    if parts[1:3] == ["group", "start"]:
+        return parts[1:]
     if parts[1:2] == ["start"] and len(parts) == 4 and parts[3].split(maxsplit=1)[0] == "--model":
         return message.split(maxsplit=5)[1:]
     if parts[1:2] in (["start"], ["send"], ["steer"], ["follow"]):

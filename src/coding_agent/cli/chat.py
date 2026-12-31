@@ -567,6 +567,24 @@ async def _chat(
     async def subagents(args, *, running=False):
         nonlocal config, session_id
         try:
+            if args[:2] == ["group", "start"]:
+                from ..app import send_group
+                from .subagents import group_items, group_summary
+
+                if running:
+                    raise ValueError("请等待父任务结束后启动任务组。")
+                items = group_items(args)
+                if session_id is None:
+                    session_id = await run_disk(new_delegation_parent, config, store)
+                result = await run_interruptibly(inputs.run(send_group(
+                    session_id, items, config, store=store, extension_runtime=extension_runtime,
+                    on_update=feedback,
+                ), prompt))
+                if result is None:
+                    feedback("任务组已中止，请用 /subagents group 核对。")
+                else:
+                    feedback(group_summary(result, details=True), error=result["status"] != "succeeded")
+                return
             if args[:1] == ["auto"]:
                 if len(args) > 1:
                     if running or args[1:] not in (["on"], ["off"]):
