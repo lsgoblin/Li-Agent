@@ -189,10 +189,13 @@ uv run li-agent trust-project --workspace D:/work/demo --deny
 
 ### 启动组合
 
+没有用户 `profiles.toml` 时可以直接用 `li-agent --profile reader services` 查看随包提供的只读组合。已有用户文件时以用户文件为准，省略 `bundles` 的旧配置保持兼容。
+
 同一台机器可以保留多套配置。例如，把下面的内容写入用户目录下的 `~/.coding-agent/profiles.toml`，就能按需打开只读、临时的终端会话。
 
 ```toml
 [profile.reader]
+bundles = ["base", "reader"]
 entry = "builtin.entry.chat"
 loop = "builtin.loop.serial"
 session_store = "builtin.session.memory"

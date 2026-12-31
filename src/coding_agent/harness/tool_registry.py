@@ -39,7 +39,10 @@ def build_default_registry(
         discovery_tools=discovery_tools, skill_catalog=skill_catalog, config=config,
         delegation=delegation, close_callbacks=registry.close_callbacks,
     )
-    for name, owner in TOOL_GROUPS.items():
+    names = TOOL_GROUPS
+    if config is not None and config.harness.bundles is not None:
+        names = tools
+    for name in names:
         if name in tools:
             tool, info = tools[name]
             if name == "read_image" and config is None:

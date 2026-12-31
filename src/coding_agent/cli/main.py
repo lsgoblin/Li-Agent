@@ -115,6 +115,9 @@ def services_command() -> None:
         services = profile_plan(profile, "loop", "session_store", "tools", "context",
                                 "model.openai", "model.responses", "model.anthropic", "model.gemini")
         typer.echo(f"profile = {profile.name}")
+        for item in profile.mounts:
+            paths = ", ".join(" → ".join(path) for path in item.paths)
+            typer.echo(f"{item.plugin_id} ← {paths}")
         typer.echo(f"preset = {profile.preset or 'coding'}")
         for name, source in {**_entry_plan(profile).sources, **services.sources}.items():
             typer.echo(f"{name} = {source}")

@@ -9,14 +9,18 @@ from ..profile import HarnessProfile
 
 
 def plan(config, *roots):
-    return profile_plan(getattr(config, "harness", HarnessProfile()), *roots)
+    return profile_plan(getattr(config, "harness", HarnessProfile()), *roots,
+                        disabled=getattr(config, "disabled_plugins", ()))
 
 
-def profile_plan(profile, *roots):
+def profile_plan(profile, *roots, disabled=()):
+    profile.check_mounts(PACKAGES)
+    candidates = [p for k, p in PACKAGES.items() if profile.includes(k) and k not in disabled]
     choices = {"loop": "builtin.loop.default", "session_store": "builtin.session.disk"}
     choices.update(profile.bindings)
-    selected = replace(profile, bindings=tuple(choices.items()))
-    resolved = resolve(selected, installed_services(PACKAGES.values()), *roots)
+    providers = tuple(p for p in profile.providers if p.plugin_id not in disabled)
+    selected = HarnessProfile(name=profile.name, providers=providers, bindings=tuple(choices.items()))
+    resolved = resolve(selected, installed_services(candidates), *roots)
     for spec in resolved.ordered:
         if spec.scope == "turn" and (spec.name.startswith("model.") or spec.name in {"session_store", "context"}):
             raise ValueError(f"服务需要可在轮次外校验的应用级工厂：{spec.name}")
@@ -46,8 +50,10 @@ def open_store(config, supplied=None, *, temporary=False):
     if supplied is not None:
         return supplied
     if temporary:
-        memory = HarnessProfile(bindings=(("session_store", "builtin.session.memory"),))
-        factory = profile_plan(memory, "session_store").static()["session_store"]
+        profile = getattr(config, "harness", HarnessProfile())
+        bindings = {**dict(profile.bindings), "session_store": "builtin.session.memory"}
+        memory = replace(profile, bindings=tuple(bindings.items()))
+        factory = profile_plan(memory, "session_store", disabled=getattr(config, "disabled_plugins", ())).static()["session_store"]
     else:
         factory = plan(config, "session_store").static()["session_store"]
     if not callable(factory):

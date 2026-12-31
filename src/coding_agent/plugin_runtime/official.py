@@ -55,7 +55,7 @@ def assembly():
     operations = table.get("operations", {})
     if not isinstance(operations, dict) or any(
             grant not in ("plan", "metrics", "preset.review", "files", "shell", "search",
-                          "project", "local", "delegate") for grant in operations.values()):
+                          "project", "local", "delegate", "role", "catalog") for grant in operations.values()):
         raise ValueError("宿主操作授权无效")
     return table
 

@@ -58,7 +58,9 @@ def describe(config, group, key=None):
     for name in [key] if key else sorted(rows):
         item = rows[name]
         runtime = item.runtime
-        if not selected(config, name):
+        if not config.harness.includes(name):
+            state = "已停用（未被组合引用）"
+        elif not selected(config, name):
             state = "已停用"
         elif not item.allowed:
             state = "未授权"
@@ -75,6 +77,9 @@ def describe(config, group, key=None):
         lines.append(f"{name} · {state} · {item.origin} {item.version}".rstrip())
         if key:
             if item.origin == "builtin":
+                for mount in config.harness.mounts:
+                    if mount.plugin_id == name:
+                        lines.extend("引入：" + " → ".join(path) for path in mount.paths)
                 declared = [tool for tool, owner in TOOL_GROUPS.items() if owner == name]
                 if declared:
                     lines.append("声明工具：" + "、".join(declared) + "（实际开放项见 /tools）")
@@ -94,6 +99,8 @@ def toggle(config, group, key, enable, blocked, session_id):
     rows = inventory(config, group)
     if key not in rows:
         raise ValueError(f"未知插件：{key}")
+    if enable and not config.harness.includes(key):
+        raise ValueError(f"{key} 未被启动组合引用")
     if enable and not rows[key].allowed:
         raise ValueError(f"{key} 未授权，启用命令不授予执行权限")
     # 未获项目授权时仍可能提供命令帮助。显式停用也要关闭这个入口。

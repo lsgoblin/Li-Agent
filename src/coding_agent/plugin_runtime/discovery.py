@@ -18,6 +18,9 @@ class Candidate:
 
 def configured(config, plugin_id):
     """公共配置只能收紧预设或用户选择。具体内置能力另由宿主校验。"""
+    profile = getattr(config, "harness", None)
+    if profile and not profile.includes(plugin_id):
+        return False
     if config.plan_mode and not plugin_id.startswith("builtin."):
         return False
     if plugin_id in config.disabled_plugins or any(

@@ -1,0 +1,10 @@
+id = "builtin.skills"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["resources", "prompts"]
+tools = []
+commands = []
+requires = []
+optional = []
+provides = []

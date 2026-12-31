@@ -99,6 +99,8 @@ def test_static_candidates_reject_changed_entry_and_missing_dependency(tmp_path,
     packages, issues = official.installed()
     assert not issues
     item = packages["builtin.sample"]
+    from coding_agent.builtin import inventory
+    monkeypatch.setattr(inventory, "PACKAGES", packages)
     monkeypatch.setattr(registry, "PACKAGES", packages)
     monkeypatch.setattr(registry, "BUILTINS", (item.descriptor,))
     config = Config("unused", "unused", "unused", workspace=str(tmp_path), enabled_plugins=("builtin.sample",))

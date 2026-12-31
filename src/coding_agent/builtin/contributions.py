@@ -6,7 +6,7 @@ from types import MappingProxyType
 from ..plugin_runtime import PluginContext, register_plugins
 from ..plugin_runtime.registry import Registration
 from .policy import WEB_PLUGINS, selected
-from .registry import BUILTINS, PACKAGES
+from .registry import ordered, PACKAGES
 from .inventory import OPERATIONS
 from .interfaces import interface
 
@@ -27,7 +27,7 @@ def contribute(config, capability, entries, publish, *, inputs=None):
         return PluginContext(descriptor, config=MappingProxyType(options), **{capability: registration})
 
     def enabled():
-        for descriptor in BUILTINS:
+        for descriptor in ordered(config):
             key = descriptor.id
             if key not in entries or (config is not None and not selected(config, key)):
                 continue
@@ -115,35 +115,29 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
     contribute(config, "tools", entries, publish, inputs=inputs)
 
 
-def discover_resource(config, plugin_id, scan, empty):
-    providers = []
-
-    def register(ctx):
-        ctx.resources.register(scan)
-
-    contribute(config, "resources", {plugin_id: register}, lambda owner, provider: providers.append(provider))
-    if not providers:
-        return empty
-    provider, = providers
-    return provider(config)
-
-
-def register_prompts(registry, config, tools, *, include_coding=True, delegated=False):
-    from . import coding
-
+def register_prompts(registry, config, tools, *, include_role=True, delegated=False, catalog=None):
     entries = {}
-    if include_coding:
-        writable = bool({"edit", "write", "bash"}.intersection(tools))
-        entries["builtin.coding"] = partial(coding.register, writable=writable, delegated=delegated)
-    if config is not None:
-        for key, item in PACKAGES.items():
-            if "prompts" in item.descriptor.capabilities:
-                if item.manifest.tools and not set(item.manifest.tools).intersection(tools):
-                    continue
-                entries[key] = None
+    for key, item in PACKAGES.items():
+        grant = OPERATIONS.get(key)
+        if "prompts" not in item.descriptor.capabilities:
+            continue
+        if grant == "role" and not include_role:
+            continue
+        if grant == "catalog" and (catalog is None or "read" not in tools):
+            continue
+        if config is None and grant not in ("role", "catalog"):
+            continue
+        if item.manifest.tools and not set(item.manifest.tools).intersection(tools):
+            continue
+        entries[key] = None
 
     def options(descriptor):
-        if OPERATIONS.get(descriptor.id) == "project":
+        grant = OPERATIONS.get(descriptor.id)
+        if grant == "role":
+            return {"writable": bool({"edit", "write", "bash"}.intersection(tools)), "delegated": delegated}
+        if grant == "catalog":
+            return {"catalog": catalog}
+        if grant == "project":
             return {"prompt": interface(descriptor.id).operations(config)["prompt"]}
         return {"plan_mode": config.plan_mode, "preset": config.preset} if config else {}
 

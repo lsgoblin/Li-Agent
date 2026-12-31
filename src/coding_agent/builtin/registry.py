@@ -3,25 +3,9 @@
 from dataclasses import dataclass
 from enum import Enum, auto
 
-from .. import __version__
-from ..plugin_runtime.types import API_VERSION, PluginDescriptor, PluginSource
-from .inventory import PACKAGES, DIAGNOSTICS
+from .inventory import PACKAGES, DIAGNOSTICS, OPERATIONS, INTERFACES
 from . import compatibility
 from .terminal_commands import HOST_COMMANDS
-from .inventory import OPERATIONS, INTERFACES
-
-BUILTINS = tuple(
-    PluginDescriptor(id="builtin." + name, version=__version__, api_version=API_VERSION,
-                     source=PluginSource.BUILTIN, author="Li-Agent", capabilities=tuple(capabilities))
-    for name, *capabilities in (
-        ("coding", "prompts"),
-        ("skills", "resources"), ("templates", "resources"),
-    )
-)
-
-# 既有本地命令增加开关，不向历史会话的模型工具与提示组合追加新成员。
-PROJECT_PLUGINS = ()
-PROJECT_COMMANDS = {}
 
 
 class CommandAction(Enum):
@@ -32,11 +16,6 @@ class CommandAction(Enum):
     USE_PRESET = auto()
     READ_SESSION = auto()
     READ_METRICS = auto()
-
-
-PLUGIN_COMMANDS = {}
-
-TOOL_GROUPS = {}
 
 
 @dataclass(frozen=True)
@@ -56,13 +35,13 @@ def _ordered(items, historical):
 def _catalog():
     projects = []
     local = {}
-    descriptors = {d.id: d for d in BUILTINS}
-    commands, tools = PLUGIN_COMMANDS.copy(), TOOL_GROUPS.copy()
+    descriptors = {}
+    commands, tools = {}, {}
     for key, candidate in PACKAGES.items():
         manifest = candidate.manifest
         if manifest.provides:
             continue
-        if key in descriptors or any(key == d.id for d in PROJECT_PLUGINS):
+        if key in descriptors or any(key == d.id for d in projects):
             raise ValueError(f"重复插件 ID：{key}")
         if OPERATIONS.get(key) == "local":
             projects.append(candidate.descriptor)
@@ -88,10 +67,20 @@ RESERVED_TOOLS = frozenset((*compatibility.TOOLS, *TOOL_GROUPS))
 RESERVED_COMMANDS = frozenset(k[1:] for k in (*HOST_COMMANDS, *compatibility.COMMANDS, *PLUGIN_COMMANDS, *PROJECT_COMMANDS))
 
 
+def ordered(config):
+    """Mount order is explicit for bundles. Legacy profiles retain historical order."""
+    profile = getattr(config, "harness", None)
+    if not profile or profile.bundles is None:
+        return BUILTINS
+    items = {d.id: d for d in BUILTINS}
+    return tuple(items[m.plugin_id] for m in profile.mounts if m.plugin_id in items)
+
+
 def validate_selection(config):
     from .policy import selected
     from ..plugin_runtime.discovery import configured
 
+    config.harness.check_mounts(PACKAGES)
     known = {d.id for d in (*BUILTINS, *PROJECT_PLUGINS)}
     for key in (*(config.enabled_plugins or ()), *(config.preset_plugins or ())):
         if key.startswith("builtin.") and key not in known and configured(config, key):
@@ -103,5 +92,7 @@ def validate_selection(config):
             if dep in INTERFACES and selected(config, INTERFACES[dep]):
                 continue
             name, version = dep.split("@")
-            if version != "1" or not any(dep in c.manifest.provides for c in PACKAGES.values()):
+            if version != "1" or not any(
+                    dep in c.manifest.provides and config.harness.includes(k) and k not in config.disabled_plugins
+                    for k, c in PACKAGES.items()):
                 raise ValueError(f"服务不可用：{key} → {name}@{version}")

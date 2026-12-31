@@ -5,7 +5,8 @@ from hashlib import sha256
 import json
 
 from ..builtin.policy import selected
-from ..builtin.registry import BUILTINS, validate_selection
+from ..builtin.registry import PACKAGES, ordered, validate_selection
+from ..builtin.compatibility import SERVICES
 from ..plugin_runtime.discovery import discover
 from ..plugin_runtime.permissions import authorized
 from .extensions import _extension_entry, _package_sources
@@ -45,7 +46,7 @@ def _signature(config, preset):
     root = config._bound_root
     packages, _ = _package_sources(root, config)
     candidates, _ = discover(root, config, packages)
-    entries = [(d.id, d.version) for d in BUILTINS if selected(config, d.id)]
+    entries = [(d.id, d.version) for d in ordered(config) if selected(config, d.id)]
     for key, item in sorted(candidates.items()):
         if authorized(item.descriptor, config, root):
             entries.append((key, item.descriptor.source.value, item.descriptor.version,
@@ -62,6 +63,19 @@ def _signature(config, preset):
     data = [asdict(preset), entries, config.allowed_tools, config.read_only, config.discovery_tools]
     # 已发布的内置组合沿用旧摘要。宿主注入的实现必须按稳定标识绑定会话。
     profile = getattr(config, "harness", None)
+    if profile:
+        # Bind new service implementations even when selected implicitly as the sole candidate.
+        changes = []
+        choices = dict(profile.bindings)
+        for key, item in PACKAGES.items():
+            if key in config.disabled_plugins or not profile.includes(key):
+                continue
+            for service in item.manifest.provides:
+                name = service.split("@")[0]
+                if choices.get(name, key) == key and (key not in SERVICES or item.descriptor.version != "0.1.0b1"):
+                    changes.append((key, item.descriptor.version, service))
+        if changes:
+            data.append(sorted(changes))
     if profile and profile.providers:
         data.append([sorted(profile.bindings),
                      sorted((p.plugin_id, p.name, p.version, p.scope, p.requires, p.optional)

@@ -1,5 +1,5 @@
 # Explicit installation list. Adding a directory alone grants no execution.
-plugins = ["builtin.todo", "builtin.usage_monitor", "builtin.plan", "builtin.review", "builtin.filesystem", "builtin.shell", "builtin.search", "builtin.web_fetch", "builtin.web_search", "builtin.browser", "builtin.mcp", "builtin.memory", "builtin.knowledge", "builtin.subagent", "builtin.agents"]
+plugins = ["builtin.todo", "builtin.usage_monitor", "builtin.plan", "builtin.review", "builtin.filesystem", "builtin.shell", "builtin.search", "builtin.web_fetch", "builtin.web_search", "builtin.browser", "builtin.mcp", "builtin.memory", "builtin.knowledge", "builtin.subagent", "builtin.agents", "builtin.coding", "builtin.skills", "builtin.templates"]
 services = [
     "builtin.loop.default",
     "builtin.loop.serial",
@@ -26,3 +26,5 @@ services = [
 "builtin.knowledge" = "local"
 "builtin.agents" = "local"
 "builtin.subagent" = "delegate"
+"builtin.coding" = "role"
+"builtin.skills" = "catalog"

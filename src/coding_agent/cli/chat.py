@@ -606,6 +606,13 @@ async def _chat(
                 else:
                     feedback(group_summary(result, details=True), error=result["status"] != "succeeded")
                 return
+            if not plugin_selected(config, "builtin.subagent"):
+                # Only an existing parent can request historical records or cleanup.
+                operation = args[0] if args else ""
+                if (session_id is None or operation in {"auto", "start", "send", "steer", "follow", "deliver",
+                                                        "role", "roles", "models"}
+                        or args[:2] == ["group", "deliver"]):
+                    raise ValueError("builtin.subagent 未启用")
             if args[:1] == ["auto"]:
                 if len(args) > 1:
                     if running or args[1:] not in (["on"], ["off"]):
@@ -616,8 +623,6 @@ async def _chat(
             if args[:1] == ["start"]:
                 if running:
                     raise ValueError("请等待父任务结束后新建子任务。")
-                if not plugin_selected(config, "builtin.subagent"):
-                    raise ValueError("builtin.subagent 未启用")
                 if not (len(args) == 3 and args[2] != "--model" or len(args) == 5 and args[2] == "--model"):
                     raise ValueError("用法：/subagents start 角色 [--model 模型] 任务")
                 if session_id is None:

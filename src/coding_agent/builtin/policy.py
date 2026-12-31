@@ -79,7 +79,7 @@ def selected(config, plugin_id):
     from .inventory import PACKAGES, DIAGNOSTICS, INTERFACES
     if plugin_id in DIAGNOSTICS or not configured(config, plugin_id):
         return False
-    if plugin_id in (AGENTS_ID, MEMORY_ID, KNOWLEDGE_ID, "builtin.subagent") and plugin_id not in PACKAGES:
+    if plugin_id.startswith("builtin.") and plugin_id not in PACKAGES:
         return False
     if plugin_id == AGENTS_ID:
         delegate = INTERFACES.get("delegation@1")

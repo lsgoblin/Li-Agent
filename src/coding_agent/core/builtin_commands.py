@@ -29,9 +29,12 @@ def visible_commands(config):
                if (key not in PLUGIN_COMMANDS or selected(config, PLUGIN_COMMANDS[key][0]))
                and (key not in PROJECT_COMMANDS or configured(config, PROJECT_COMMANDS[key][0]))}
     from ..builtin.inventory import PACKAGES
-    if "builtin.mcp" not in PACKAGES:
+    for command, owner in (("/skills", "builtin.skills"), ("/prompts", "builtin.templates")):
+        if not selected(config, owner):
+            visible.pop(command, None)
+    if "builtin.mcp" not in PACKAGES or not configured(config, "builtin.mcp"):
         visible.pop("/mcp", None)
-    if "builtin.subagent" not in PACKAGES:
+    if not selected(config, "builtin.subagent"):
         visible.pop("/subagents", None)
     elif AGENTS_ID not in PACKAGES:
         visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP + "、", "")

@@ -11,6 +11,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .composition import BASE, Mount, _data, expand
+
 
 # A CLI invocation owns its override. A project and its .env cannot select Python entry points.
 requested_profile: ContextVar[str | None] = ContextVar("requested_profile", default=None)
@@ -62,9 +64,23 @@ class HarnessProfile:
     bindings: tuple[tuple[str, str], ...] = ()
     providers: tuple[Service, ...] = field(default=(), repr=False)
     preset: str | None = None
+    bundles: tuple[str, ...] | None = None
+    mounts: tuple[Mount, ...] = field(default=(), init=False, repr=False)
+
+    def check_mounts(self, installed):
+        for item in self.mounts:
+            if item.plugin_id not in installed:
+                raise ValueError("组合插件不可用：" + " → ".join((*item.paths[0], item.plugin_id)))
+
+    def includes(self, key):
+        return self.bundles is None or any(item.plugin_id == key for item in self.mounts)
 
     def __post_init__(self):
         _identifier(self.name)
+        if self.bundles is not None:
+            if not isinstance(self.bundles, tuple):
+                raise ValueError("组合包必须是名称元组")
+            object.__setattr__(self, "mounts", expand(self.bundles))
         if self.preset is not None:
             _identifier(self.preset)
         if not isinstance(self.providers, tuple) or not all(isinstance(item, Service) for item in self.providers):
@@ -83,11 +99,15 @@ class HarnessProfile:
 
 
 def read_profile(name: str | None) -> HarnessProfile:
-    """Only a user-owned file selects built-ins. No dynamic module paths or credentials."""
+    """User settings take precedence over installed templates. No dynamic entry paths."""
     if name is None:
         return HarnessProfile()
     _identifier(name)
     path = Path.home() / ".coding-agent" / "profiles.toml"
+    template = BASE / "profiles" / (name + ".toml")
+    if (not path.exists() and not path.is_symlink() and not path.parent.is_symlink()
+            and template.is_file()):
+        return _profile(name, _data(template))
     try:
         if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
             raise ValueError("启动组合文件缺失或路径发生重定向")
@@ -98,7 +118,11 @@ def read_profile(name: str | None) -> HarnessProfile:
         data = tomllib.loads(raw.decode("utf-8"))["profile"][name]
     except (OSError, KeyError, TypeError, ValueError, RecursionError) as exc:
         raise ValueError(f"无法读取启动组合 {name}，请检查用户目录中的 profiles.toml") from exc
-    allowed = {"entry", "loop", "session_store", "tools", "context", "preset", "models"}
+    return _profile(name, data)
+
+
+def _profile(name, data):
+    allowed = {"bundles", "entry", "loop", "session_store", "tools", "context", "preset", "models"}
     if not isinstance(data, dict) or data.keys() - allowed:
         raise ValueError("启动组合字段无效")
     models = data.get("models", {})
@@ -106,8 +130,12 @@ def read_profile(name: str | None) -> HarnessProfile:
         raise ValueError("组合的 models 或 preset 无效")
     if models.keys() - {"openai", "responses", "anthropic", "gemini"}:
         raise ValueError("组合含有未知模型协议")
-    choices = [(k, v) for k, v in data.items() if k not in {"models", "preset"}]
+    choices = [(k, v) for k, v in data.items() if k not in {"models", "preset", "bundles"}]
     choices.extend(("model." + _identifier(k), v) for k, v in models.items())
     if not all(_identifier(v).startswith("builtin.") for _, v in choices):
         raise ValueError("用户组合只能选择内置服务")
-    return HarnessProfile(name=name, bindings=tuple(choices), preset=data.get("preset"))
+    bundles = data.get("bundles")
+    if bundles is not None and not isinstance(bundles, list):
+        raise ValueError("组合包必须是名称列表")
+    return HarnessProfile(name=name, bindings=tuple(choices), preset=data.get("preset"),
+                          bundles=tuple(bundles) if bundles is not None else None)

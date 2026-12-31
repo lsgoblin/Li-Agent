@@ -1,0 +1,10 @@
+id = "builtin.templates"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["resources"]
+tools = []
+commands = []
+requires = []
+optional = []
+provides = []

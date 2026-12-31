@@ -6,7 +6,6 @@ from ..builtin.contributions import register_prompts
 from ..builtin.policy import selected
 from ..builtin.registry import TOOL_GROUPS
 from ..core.project_rules import project_rules
-from ..core.skills import format_skills
 from .registry import PromptRegistry
 from .runtime import Environment
 
@@ -62,7 +61,7 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
         registry.add("host", "role", config.child_profile.prompt, order=10, private=True)
     elif config is not None and config.preset_role and (config.preset != "review" or selected(config, "builtin.review")):
         registry.add("host", "role", config.preset_role, order=10, private=config.preset not in ("minimal", "review"))
-    register_prompts(registry, config, env.tools, include_coding=("host", "role") not in registry.sections,
+    register_prompts(registry, config, env.tools, catalog=catalog, include_role=("host", "role") not in registry.sections,
                      delegated=delegated)
     registry.add("host", "evidence", (
         "Separate observed results from predictions. Claim a pass only with supporting output. "
@@ -106,8 +105,4 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
     rules, paths = project_rules(workspace, input_budget)
     for path, text in zip(paths, rules, strict=True):
         registry.add(path, "rules", text, order=200, category="rules", private=True)
-    if catalog is not None and "read" in env.tools and (config is None or selected(config, "builtin.skills")):
-        directory = format_skills(catalog)
-        if directory:
-            registry.add("builtin.skills", "catalog", directory, order=210, category="skills", private=True, kind="fact")
     return registry.render(paths)

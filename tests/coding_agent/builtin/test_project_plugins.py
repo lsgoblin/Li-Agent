@@ -110,3 +110,12 @@ async def test_absent_delegation_never_starts_empty_parent(host, monkeypatch, ca
     assert "未启用" in text and label not in visible_commands(host).get("/subagents", "")
     if key == "builtin.subagent":
         assert "/subagents" not in visible_commands(host)
+
+
+async def test_reader_does_not_enter_delegation(host, monkeypatch, capsys):
+    from coding_agent.profile import read_profile
+
+    cfg = replace(host, harness=read_profile("reader"))
+    monkeypatch.setattr(chat, "manage_children", lambda *_a, **_kw: pytest.fail("不能启用未挂载的委派"))
+    text = await script(cfg, monkeypatch, capsys, "/subagents roles", "/subagents auto on", "/subagents start explore x")
+    assert text.count("builtin.subagent 未启用") >= 3

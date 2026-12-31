@@ -10,6 +10,7 @@
 
 | 键 | 默认实现 | 可选实现或含义 |
 | --- | --- | --- |
+| `bundles` | 省略时保留历史候选与顺序 | 随包组合名列表。空列表不提供内置候选 |
 | `entry` | `builtin.entry.chat` | `builtin.entry.fullscreen`、`builtin.entry.rpc`。仅在显式指定 `--profile` 且省略命令时选择入口，RPC 仅使用标准输入输出 |
 | `loop` | `builtin.loop.default` | `builtin.loop.serial` 让支持并行的工具也按请求顺序串行运行 |
 | `session_store` | `builtin.session.disk` | `builtin.session.memory` 在句柄或连接内保留会话，关闭后不能用 ID 在其他进程重开 |
@@ -22,6 +23,14 @@
 | `preset` | 新会话为 `coding` | 同名预设按原规则查找。显式 `--preset` 优先，不能改变已绑定会话的预设 |
 
 `li-agent services` 对所有内置协议进行静态检查，输出提供者标识和配置中的预设名。此命令不加载项目预设、不检查端点凭据。执行时按实际操作解析所需服务。`history` 等离线命令直接查看持久日志，不需要模型组合可用。`--temporary` 强制新建内存会话。程序显式传入的 `store` 优先于工厂，由调用者保持其生命周期。
+
+## 组合与引用
+
+没有用户 profiles.toml 时可使用随包的 [reader](../../src/coding_agent/profiles/reader.toml)。有用户文件时只按文件选择，不回退到其他组合。项目不能提供 Bundle。CLI 可用 `li-agent --profile reader services` 查看引用路径与服务提供者。聊天中使用 `/plugins info builtin.filesystem` 检查引入路径和可用状态。
+
+每份随包组合文件最多 64 KiB。按列表顺序先展开 includes，再处理 plugins。最多 32 层、4096 次引用。同一 ID 保留所有路径，轮次只装配一次，所有引用随该轮一起结束。未知名称、循环、重定向和缺失实现均报告引用路径。组合只是候选范围，不能开启 Todo、取得记忆授权或给用户扩展授信。显式列表与预设、宿主开关和权限取交集，禁用优先。显式组合顺序参与有效业务插件的历史绑定。
+
+原有服务 ID 和版本保留旧摘要规则。新增受信实现或版本变化额外绑定服务标识与版本。更换安装包后重启进程。用户不能在配置文件里指定 Python 路径。
 
 ## Python 宿主
 

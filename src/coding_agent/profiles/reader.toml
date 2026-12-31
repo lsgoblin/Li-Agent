@@ -1,0 +1,5 @@
+bundles = ["base", "reader"]
+entry = "builtin.entry.chat"
+loop = "builtin.loop.serial"
+session_store = "builtin.session.memory"
+preset = "minimal"

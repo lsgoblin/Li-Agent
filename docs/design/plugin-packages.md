@@ -106,13 +106,13 @@ provides = []
 
 **Bundle** 是可复用的插件列表，**Profile** 选择本次进程装载的组合与服务，**Preset** 在新建或重开会话时限制可用能力。用户的授权和工作区策略始终生效。插件进入组合不会自动获得网络、命令、记忆、委派或工作区写权限。
 
-R13 拟在随包的 `bundles/reader.toml` 定义一个业务组合。示例只列业务插件，`base` 单独提供运行所需的核心服务。
+随包的 [reader 组合](../../src/coding_agent/bundles/reader.toml) 只引入文件插件。示例只列业务插件，`base` 单独提供运行所需的核心服务。
 
 ```toml
 plugins = ["builtin.filesystem"]
 ```
 
-再在启动组合中引用它。以下 `bundles` 是**拟增字段**，当前 [read_profile](../../src/coding_agent/profile.py) 会拒绝它。已发布的 `~/.coding-agent/profiles.toml` 无需提前改写。
+再在启动组合中引用它。[read_profile](../../src/coding_agent/profile.py) 支持以下写法。省略 `bundles` 时无需改写旧配置。
 
 ```toml
 [profile.reader]

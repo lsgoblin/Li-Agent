@@ -17,3 +17,22 @@ COMMANDS = MappingProxyType({
     "/usage": "builtin.usage_monitor", "/plan": "builtin.plan", "/todo": "builtin.todo",
     "/review": "builtin.review", "/memory": "builtin.memory", "/knowledge": "builtin.knowledge",
 })
+
+# Previously shipped service bindings did not contribute to preset digests.
+SERVICES = frozenset((
+    "builtin.loop.default",
+    "builtin.loop.serial",
+    "builtin.tools.default",
+    "builtin.session.disk",
+    "builtin.session.memory",
+    "builtin.context.summary",
+    "builtin.context.budget",
+    "builtin.context.default",
+    "builtin.model.openai",
+    "builtin.model.responses",
+    "builtin.model.gemini",
+    "builtin.model.anthropic",
+    "builtin.entry.chat",
+    "builtin.entry.fullscreen",
+    "builtin.entry.rpc",
+))

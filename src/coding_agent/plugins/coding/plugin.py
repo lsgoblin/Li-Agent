@@ -1,7 +1,9 @@
 """默认英文编程角色。"""
 
 
-def register(ctx, *, writable=True, delegated=False):
+def register(ctx):
+    writable = ctx.config["writable"]
+    delegated = ctx.config["delegated"]
     ctx.prompts.register("identity", "You are a terminal coding assistant.", order=0)
     workflow = "Respect scope, format and project rules (most specific first)."
     if writable:
