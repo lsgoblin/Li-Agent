@@ -43,6 +43,7 @@ Li-Agent/
 │       │   ├── runner.py      # 请求、事件与检查点
 │       │   ├── preset.py
 │       │   ├── delegation.py  # 父会话约束的保存与恢复
+│       │   ├── subagent_roles.py  # 子角色、模型选择与绑定复核
 │       │   ├── tool_registry.py
 │       │   ├── capabilities.py
 │       │   └── workspace.py
@@ -219,6 +220,8 @@ core/approval.py 从暂停快照提取唯一的 Bash 审批请求，校验 ASK �
 CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别维护方向调整与后续消息队列。队列项在新用户消息保存后移除，取消发生在写入收尾时会核对实际快照。Ctrl+C 保留未消费队列与编辑草稿，后续消息仅在正常完成后提交。消息级历史的轮次编号以完成状态转换为准，方向调整属于原轮次。
 
 Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创建、执行、审批与保存回调。`features.subagent.run_delegation` 负责等待子任务、接续审批、处理超时和取消，`tools/subagent` 将状态转换成工具结果。父子会话共用工作区，分别持锁并使用同一套单轮执行流程。新建时子会话只接收任务说明。续聊通过 `next_turn` 追加要求并沿用自身历史，不能继续委派。详见[工具契约](../spec/tools.md#delegate_task)。
+
+自动委派由宿主决定是否向父模型提供工具。手动 `start` 和 `send` 使用相同的工具和审批路径，父模型不参与改写。`harness/subagent_roles.py` 复用可信预设目录，将子角色工具与已开放的工具取交集，解析模型和推理强度。父预设继续生效，角色提示只进入子请求。模型与工具的独立额度和共享额度在同一次安全记录事务内预留。恢复根据子会话保存的角色摘要、模型及端点重新核对授权。参见[设计取舍](decisions.md#d34)。
 
 通用循环用 `current_tool_call_id` 在执行期间绑定原调用。应用层将该标识和会话关系写入日志，`core/delegation_log.py` 在回放时核对未决请求。`features/subagent/tasks.py` 负责按轮取证、续聊资格、查询、活动任务定位和补交条件。应用持锁绑定原调用与子轮次。手动追问复用同一委派工具和权限检查，运行中的调整交给子循环，后续追问只在当前 Chat 中排队。`cli/subagents.py` 为两种 Chat 界面提供同一套命令。单项停止只作用于当前存储实例中匹配的父子会话，不能通过读取日志重新取得活动句柄。
 

@@ -14,7 +14,11 @@
 
 ## delegate_task
 
-`delegate_task(task)` 用非空说明新建子会话。`delegate_task(task, child_session_id=ID)` 在指定子会话追加新一轮，ID 取上次返回的 32 位小写十六进制标识。传空值、格式不对或归属不符时失败，禁止改为新建。Chat 通过宿主提供的审批回调启用委派，最终可见性还受 `builtin.subagent`、预设和当前权限约束。子会话沿用工作区和模型，独立记账，不继承父会话消息或项目扩展，不能继续委派。会话头用 `delegated_from` 关联父会话，用 `delegation_scope` 保存父任务限制。
+`delegate_task(task)` 用非空说明新建子会话。首次允许可选字符串 `role` 和 `model`。角色名匹配 `^[a-z][a-z0-9_-]{0,63}$`，模型名必须在当前授权目录内。优先使用显式模型，其次角色模型，最后父模型。无可用配置时拒绝请求。只提供 task 时沿用原行为。`delegate_task(task, child_session_id=ID)` 追加新轮，ID 取上次返回的 32 位小写十六进制标识，不能附加角色或模型。传空值、格式不对或归属不符时失败，禁止改为新建。
+
+Chat 使用宿主审批回调。自动委派关闭时不向模型注册工具。手动新建、发送和补交可在宿主授权下使用同一工具。两条路径均受 `builtin.subagent`、预设和当前权限约束。子会话沿用工作区，独立记账，不继承父会话消息或项目扩展，不能继续委派。会话头用 `delegated_from` 关联父会话，用 `delegation_scope` 保存工具、权限和预算上限。
+
+有角色或指定模型时，子会话头的 `child_profile` 与父级首轮关联的 `profile` 对应。记录角色名、角色摘要、模型、选择来源（`explicit`、`role` 或 `parent`）、推理强度、父子端点摘要。后续轮次沿用原绑定。角色提示与凭据不写入绑定。`ToolResult.meta` 增加 `role`、`model`、`model_source`、`reasoning_effort`。工具和模型限额在父级安全记录的同一事务中检查和预留，子级额度按 ID 跨轮累计。详见[配置与操作](../product/manual.md#43-子-agent-委派)。
 
 复用时，在父子锁内核对原父会话、工作区、模型及端点、预设和原调用。子会话必须正常完成，无未决工具，且最近一轮有可见、已交付、证据节点一致的结果。权限、可用工具和预算继续受原上限及当前宿主约束。追加消息沿用子会话自己的历史、摘要和累计用量。直接在子会话独立开启新轮会解除原调用绑定，保留父级已保存结果。导入或分叉不能继承复用权。
 
@@ -24,7 +28,7 @@
 
 父模型委派时，父会话在 `pending` 和工具批次快照之间追加 `delegation`。首轮用 `version=1` 和 `child_session_id`，续聊用 `version=2` 并含从 2 开始递增的 `turn`。开始记录的 `call_id` 必须匹配该步未决的 `delegate_task` 和目标 ID。结果记录的 `result` 只写入对应轮一次，也可从 `ToolResult.meta.delegation_result` 读取。模型仍收到文本工具消息。
 
-手动 `send` 与排队后实际发出的 `follow` 用单条 `direct_delegation` 保存 `task`、`child_session_id`、`turn` 和宿主生成的 `call_id`。回放时同时还原父级用户输入、未决工具批次和关联。父级完成交付时计一个工具步骤，直接结束该轮，无父模型请求。以记录类型确定手动来源，不能通过模型自选调用 ID 获得这一行为。
+手动 `start`、`send` 与排队后实际发出的 `follow` 用单条 `direct_delegation` 保存 `task`、`child_session_id`、`turn` 和宿主生成的 `call_id`。仅 `start` 含 `profile` 且轮次为 1。回放时同时还原父级用户输入、未决工具批次和关联。父级完成交付时计一个工具步骤，直接结束该轮，无父模型请求。以记录类型确定手动来源，不能通过模型自选调用 ID 获得这一行为。
 
 子会话首轮头及每个续聊起始快照以 `delegation_call` 绑定父级步数和调用 ID，续聊绑定和新增用户消息一起写入。回放得到子轮号 `delegation_turn` 和消息起点 `delegation_start`。父级回放以 `delegations` 指向最新一轮，旧轮归 `delegation_history`。若父级已关联但子级未写入对应新轮，显示状态无法确认，禁止用上轮结果补交。
 

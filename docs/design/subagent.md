@@ -2,12 +2,12 @@
 
 从 [LOCAL-02 产品目标](../product/features.md#subagent)进入，任务编号与交付证据归[路线图](../product/roadmap.md)，现有工具行为见[委派契约](../spec/tools.md#delegate_task)。勾选表示该项已有可复核证据。已有实现需要补测时，只勾选已覆盖的场景。
 
-**执行顺序**　以 [P0 安全验证](#safety)和 [P1 结果与管理](#management)为基础，接续 [P1 子会话复用](#reuse)。[角色配置](#roles)是独立候选，[脚本入口与并行调度](#parallel)按需推进。跨平台缺少环境时单列未验项，继续本机能完成的工作。
+**执行顺序**　以 [P0 安全验证](#safety)和 [P1 结果与管理](#management)为基础，接续 [P1 子会话复用](#reuse)。[角色配置](#roles)支持自动与手动委派，[脚本入口与并行调度](#parallel)按需推进。跨平台缺少环境时单列未验项，继续本机能完成的工作。
 
 <a id="baseline"></a>
 ## LOCAL-02.1　保留现有行为
 
-- [x] 普通和全屏 Chat 通过 `delegate_task(task)` 顺序委派。子会话独立记账，使用当前模型和工作区，只接收任务说明，不能再次委派。
+- [x] 普通和全屏 Chat 通过 `delegate_task(task)` 顺序委派。子会话独立记账，无角色和模型参数时使用当前模型和工作区，只接收任务说明，不能再次委派。
 - [x] 子会话的工具、预算与权限受父会话上限约束。重开时继续收紧，无原始范围的旧会话降为只读。
 - [x] 子任务需要人工审批时交回当前聊天。过期决定重新选择，超时或重复取消共用一次清理。成功正文或失败原因回到父任务。
 
@@ -69,11 +69,13 @@
 证据见[复用与定向消息](../../tests/coding_agent/features/subagent/test_reuse.py)、[第二轮中断与补交](../../tests/coding_agent/features/subagent/test_reuse_recovery.py)、[真实模型](../../tests/coding_agent/test_subagent_reuse_live.py)及[验收记录](../history/log-20261230-subagent-reuse.md)。平台复验仍归 LOCAL-02.2。
 
 <a id="roles"></a>
-## LOCAL-02.5　P1 候选角色与模型配置
+## LOCAL-02.5　P1 角色与模型配置
 
-- [ ] **角色定义**　评估复用预设定义探索、规划、审查等角色，各自配置任务提示、工具允许列表和预算。没有角色参数时保留原委派行为。
-- [ ] **模型选择**　仅使用宿主已配置且获准的模型，保留实际模型与来源。未知角色、不可用模型和无权使用的工具要有明确诊断，禁止静默扩大权限。
-- [ ] **配置与禁用**　角色只能收紧父级限制。禁用角色或插件后，预览、实际执行、恢复均不能借用已撤销的授权。覆盖移除配置及跨项目切换。
+- [x] **角色定义**　内置 explore、plan、review、coding、test，支持可信 TOML、只读和工具允许列表、模型请求与工具调用上限。无角色和模型参数时保留原行为。Chat 允许关闭自动委派，用 start 直接指定角色。
+- [x] **模型选择**　仅使用宿主已配置且获准的模型，保存实际模型、来源、推理强度及端点摘要。跨服务商须在用户配置中授权。已用合成配置和两个真实端点验证，授权和复验范围见验收记录。
+- [x] **配置与禁用**　父级限制继续生效。复核角色禁用、配置变化或移除、插件禁用、项目授权、模型端点及独立预算。手动新建与模型委派共用工具校验，补交不运行模型。
+
+见[用户手册](../product/manual.md#43-子-agent-委派)、[角色与授权](../../tests/coding_agent/features/subagent/test_roles.py)、[恢复与终端](../../tests/coding_agent/features/subagent/test_role_recovery.py)、[真实模型](../../tests/coding_agent/test_subagent_roles_live.py)和[验收范围](../history/log-20261231-subagent-roles.md)。
 
 <a id="parallel"></a>
 ## LOCAL-02.4　P2 按需扩展入口与调度
@@ -87,6 +89,7 @@
 | 变更 | 负责位置 |
 | --- | --- |
 | 业务流程与状态转换 | [features/subagent](../../src/coding_agent/features/subagent/) |
+| 角色、模型和推理强度 | [subagent_roles.py](../../src/coding_agent/harness/subagent_roles.py) |
 | 工作区、父子会话、锁与审批回调 | [app.py](../../src/coding_agent/app.py) |
 | 父级上限、执行权限与审计 | [delegation.py](../../src/coding_agent/harness/delegation.py)、[security.py](../../src/coding_agent/core/security.py) |
 | 参数、模型可见结果与工具注册 | [tools/subagent](../../src/coding_agent/tools/subagent/)、[builtin/subagent](../../src/coding_agent/builtin/subagent/) |

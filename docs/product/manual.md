@@ -441,9 +441,66 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 
 ### 4.3 子 Agent 委派
 
-普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。主 Agent 一次委派一项，子 Agent 使用当前模型和工作区，在独立会话中执行。新子会话从委派说明开始。追问时保留自己的对话、工具结果和摘要，受上下文预算限制。它不会自动获得主会话历史。子任务最多使用父轮已开放的内置文件、搜索和 Bash 工具，权限最高为 default。不会借入父扩展，也不提供记忆、待办、Web、MCP 或再次委派的工具。会话中保存原工具和预算上限，重开后仍受当前宿主限制。没有原上限记录的旧委派会话按只读处理。普通 Bash 仍具备系统用户权限，工具列表限制无法阻止命令自行访问网络或文件。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
+普通和全屏 `chat` 中，可以直接提出委派要求，例如「让子 Agent 只读核对 README 的启动步骤，然后根据核对结果更新使用说明」。主 Agent 一次委派一项，子 Agent 共用工作区，默认使用当前模型，在独立会话中执行。新子会话从委派说明开始。追问时保留自己的对话、工具结果和摘要，受上下文预算限制。它不会自动获得主会话历史。子任务最多使用父轮已开放的内置文件、搜索和 Bash 工具，权限最高为 default。不会借入父扩展，也不提供记忆、待办、Web、MCP 或再次委派的工具。会话中保存原工具和预算上限，重开后仍受当前宿主限制。没有原上限记录的旧委派会话按只读处理。普通 Bash 仍具备系统用户权限，工具列表限制无法阻止命令自行访问网络或文件。主 Agent 收到子任务的最终正文或失败原因后继续处理原任务。
 
 `delegate_task` 工具卡片显示任务说明、模型、子会话和执行状态。用 `/tree` 查看会话关联。子任务需要人工审批时，当前聊天显示子会话 ID、实际工作目录和命令。按 ↑/↓ 选择一次允许或拒绝，Enter 确认，Esc 拒绝。委派限时 180 秒，包含等待审批的时间。按 Ctrl+C 停止当前任务时，聊天同时停止子任务并等待清理。已进入工具执行但结果未确认时，仍按未决工具规则处理。
+
+**选择角色和模型**
+
+默认开启自动委派。主 Agent 能根据任务选择是否委派及选择哪个角色。用自然语言说明角色、模型和任务时，主模型负责理解要求。要直接指定角色并保证使用所选模型，可以在空闲时输入 `/subagents start 角色 [--model 模型名称] 任务`。该命令直接发给子模型，绕过父模型改写，仍经过权限、插件、审批、预算和日志检查。首次在空白 Chat 中使用会建立本地父会话。
+
+```text
+/subagents roles
+/subagents role review
+/subagents models
+/subagents auto off
+/subagents start review 只检查登录模块的异常处理，按文件和行号列出问题。
+/subagents auto on
+```
+
+用 `/subagents auto` 查询开关。关闭时主模型拿不到委派工具，手动新建、追问和补交仍可用。开关调整仅对本次 Chat 进程生效。用 `/subagents show ID` 查看某个子会话的详情，也可使用原命令 `/subagents ID`。
+
+| 角色 | 任务 | 可用能力上限 |
+| --- | --- | --- |
+| `explore` | 查找代码、梳理依赖和调用路径 | 只读 |
+| `plan` | 拆解步骤、识别风险、设计验证方法 | 只读 |
+| `review` | 检查缺陷和回归，给出文件与行号 | 只读 |
+| `coding` | 实现改动并核验 | 按父级授权读写、执行 |
+| `test` | 编写、运行测试并报告遗漏 | 按父级授权读写、执行 |
+
+**自定义角色**
+
+用户文件 `~/.coding-agent/presets/inspect.toml` 或受信项目的 `.coding-agent/presets/inspect.toml` 可定义角色。自定义同名文件优先用受信项目版本。五个内置名称只接受用户文件定制，例如 `~/.coding-agent/presets/review.toml` 可以只写默认模型和预算，不能解除只读。子角色和启动参数 `--preset` 使用不同的字段校验，下面含子任务预算的样例仅用于委派。
+
+```toml
+role = "检查错误处理分支，列出可复现的问题和对应行号。"
+read_only = true
+allowed_tools = ["read", "grep", "find", "ls"]
+max_model_requests = 6
+max_tool_calls = 12
+# model = "@compat/your-model"
+# reasoning_effort = "high"
+```
+
+保存后可用 `/subagents start inspect 检查 src/ 下的错误处理`。搜索工具需父级已开放。角色允许列表与父级能力取交集，空列表不提供工具。两项预算均为正整数，按子会话跨轮累计，同时消耗[父子共享额度](#调用限额与安全记录)。未设的项只有父级限制。
+
+模型按本次指定、角色默认、父会话当前模型的顺序选择。可从 `/subagents models` 复制完整名称，例如 `/subagents start review --model @compat/your-model 核对错误分支`。指定模型不可用时会报错。推理强度省略时沿用所选模型设置，已知不支持的档位会被拒绝，未知档位由服务端决定。
+
+**授权与恢复**
+
+以下为 `~/.coding-agent/settings.json` 的可选顶层设置，示例模型需替换成[已经配置的模型](#多服务商配置和历史确认)。项目不能自行授予跨服务商权限。
+
+```json
+{
+  "autoDelegate": true,
+  "disabledSubagentRoles": [],
+  "subagentModels": ["your-current-model", "@compat/your-model"]
+}
+```
+
+省略 `subagentModels` 时仅允许父会话同一端点的目录模型。填写后，只允许列表中的模型，包括需要继续使用的父模型。跨服务商时，目标端点可能收到任务描述、工作区规则、工具结果及代码。子任务结果会进入父会话，请只授权可信服务商。设置变更后重新启动 Chat。角色文件在新建和接续时重新读取。
+
+指定角色或模型的子会话固定使用创建时的角色定义、模型、端点和推理强度。父级在同一端点切换模型后仍可继续原子会话。角色失效、授权撤回、角色定义变化或父级跨端点时会阻止原委派接续。要换角色或模型，请新建子会话。未指定角色和模型的旧式委派保留原有同模型接续约束。
 
 **给同一个子 Agent 发消息**　例如，先让主 Agent「委派一个子 Agent 只读检查登录逻辑，列出可能遗漏的测试」。在父会话输入 `/subagents`，复制显示「可续聊」的完整子会话 ID。把下列命令里的 `ID` 换成这串 32 位标识。
 
@@ -461,7 +518,7 @@ uv run li-agent trust-extensions --workspace D:/work/demo --allow
 | 指定子任务执行中 | `/subagents steer ID 消息` | 在下一次安全边界调整方向。无法撤销已执行的操作 |
 | 指定子任务执行中 | `/subagents follow ID 消息` | 等父任务正常结束再追问。仅在当前聊天排队，退出后丢失。目标已换轮或无法继续时不发送 |
 
-`/subagents` 还列出轮数、状态、耗时、停止原因、交付状态和未决工具。只有当前聊天持有的活动任务会显示运行中或等待审批。重开后没有可靠终态的任务显示状态无法确认。
+`/subagents` 还列出角色、模型及来源、推理强度、轮数、状态、耗时、停止原因、交付状态和未决工具。只有当前聊天持有的活动任务会显示运行中或等待审批。重开后没有可靠终态的任务显示状态无法确认。
 
 - `/subagents 子会话ID` 查看最近一轮的脱敏正文、文件变更、检查、证据节点和未解决项。`/subagents turn 子会话ID 轮次 [页码]` 查看历史，轮次从 1 开始。缺少证据时显示未知。长正文每页 1600 个字符，例如 `/subagents 子会话ID 2`。
 - `/subagents stop 子会话ID` 只停当前聊天的指定子任务，主任务接收停止结果后继续。审批面板打开时按 Ctrl+X 达到同样效果。停止不会撤销已有文件修改。
@@ -806,6 +863,8 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 | `/steer 消息`、`/follow 消息` | 运行中调整方向或排队下一项任务 |
 | `/pending`、`/take [steer\|follow]`、`/clear-queue` | 查看、取回或清空队列 |
 | `/subagents`、`/subagents ID [页码]`、`/subagents turn ID 轮次 [页码]` | [查看子任务及逐轮结果](#43-子-agent-委派) |
+| `/subagents roles`、`role 名称`、`models`、`show ID` | [查询角色、模型与子会话](#43-子-agent-委派)，每条命令都以 `/subagents` 开头 |
+| `/subagents auto [on\|off]`、`/subagents start 角色 [--model 模型] 任务` | [控制自动委派或手动新建](#43-子-agent-委派) |
 | `/subagents send ID 消息`、`/subagents steer ID 消息`、`/subagents follow ID 消息` | [追问、调整方向或排队](#43-子-agent-委派) |
 | `/subagents stop ID`、`/subagents deliver ID` | [单独停止或补交子任务](#43-子-agent-委派) |
 | `/resume` | 恢复适用的未完成轮次 |
