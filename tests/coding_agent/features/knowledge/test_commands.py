@@ -10,13 +10,13 @@ from threading import Event
 import pytest
 
 from coding_agent import app
-from coding_agent.cli.knowledge import manage
+from coding_agent.plugins.knowledge.commands import manage
 from coding_agent.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore
-from coding_agent.harness import knowledge_sources as sources
-from coding_agent.harness.knowledge_store import KnowledgeStore
+from coding_agent.plugins.knowledge import knowledge_sources as sources
+from coding_agent.plugins.knowledge.knowledge_store import KnowledgeStore
 
 ORIGINAL = "# 发布回退\n回退前先暂停发布队列。\n核对上一版本的构建编号。"
 

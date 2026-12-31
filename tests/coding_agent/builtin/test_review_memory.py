@@ -13,7 +13,7 @@ from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.builtin.commands import dispatch
 from coding_agent.cli import chat
-from coding_agent.cli.memory import manage
+from coding_agent.plugins.memory.commands import manage
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.sdk import AgentSession

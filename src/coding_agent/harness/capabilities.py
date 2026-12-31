@@ -13,7 +13,9 @@ from ..core.security import Security
 from ..prompts.builder import build_preview
 from ..plugin_runtime.permissions import ToolScope
 from ..core.skills import SkillCatalog
-from ..tools.subagent import DELEGATE_TASK, create_delegate_tool
+from ..builtin.interfaces import interface
+from ..builtin.registry import TOOL_GROUPS
+from ..builtin.inventory import OPERATIONS
 from .workspace import shell_path
 
 
@@ -43,10 +45,11 @@ class AgentCapabilities:
         self.scope.bind_session(security)
         tools = self.new_registry()
         for tool in self.registry:
-            if tool.name == DELEGATE_TASK.name:
+            owner = TOOL_GROUPS.get(tool.name)
+            if OPERATIONS.get(owner) == "delegate":
                 if self.delegated or self.scoped or not callable(dispatch_child):
                     raise PermissionError("缺少本轮委派权限或执行入口")
-                execute = create_delegate_tool(dispatch_child).execute
+                execute = interface(owner).create_delegate_tool(dispatch_child).execute
                 tool = replace(tool, execute=self.scope.bind(execute, tool.name, on_result=on_child_result))
             elif not callable(tool.execute):
                 tool = replace(tool, execute=_unavailable_tool)

@@ -1,7 +1,11 @@
-from ...tools.subagent import DELEGATE_TASK, create_delegate_tool
+from .tools import create_delegate_tool
 
 
 def register(ctx):
+    if ctx.resources:
+        from . import api
+        ctx.resources.register(api)
+        return
     ctx.tools.register(create_delegate_tool(), summary="Delegate one independent outcome.",
                        guidance="Honor explicit role/model. Choose explore to locate code, plan for design, review "
                        "to find defects (all read-only), coding for edits, test for tests. Omit model unless requested. "

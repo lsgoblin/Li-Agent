@@ -13,7 +13,7 @@ from coding_agent.cli.subagents import manage
 from coding_agent.core.context import SummaryResult
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.features.subagent import list_children, queue_steering
+from coding_agent.plugins.subagent.api import list_children, queue_steering
 from tests.coding_agent.test_delegation import configuration, tool, unexpected_approval, user_task
 
 

@@ -1,0 +1,14 @@
+id = "builtin.memory"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "storage", "prompts", "commands", "resources"]
+tools = ["memory"]
+commands = ["/memory"]
+requires = []
+optional = []
+provides = []
+explicit = true
+restricted = ["workspace", "child"]
+[help]
+"/memory" = "查看项目记忆、预览和确认笔记变更"

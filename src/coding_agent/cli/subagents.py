@@ -2,11 +2,10 @@
 
 import json
 
+from ..builtin.interfaces import interface
 from ..app import deliver_child, deliver_group, list_groups, stop_group
 from ..core.export import known_keys, redact
 from ..core.disk import run_disk
-from ..features.agents import validate_items
-from ..features.subagent import list_children, queue_steering, stop_child
 from ..harness.subagent_roles import check_model, load_role, role_names
 
 PAGE_SIZE = 1600
@@ -61,6 +60,7 @@ def describe(args, config):
 
 
 def group_items(args):
+    agents = interface("builtin.agents")
     try:
         items = json.loads(args[2]) if len(args) == 3 else None
     except (ValueError, RecursionError):
@@ -68,7 +68,7 @@ def group_items(args):
     if not isinstance(items, list):
         raise ValueError('用法：/subagents group start [{"item_id":"map","role":"explore","task":"定位入口"},'
                          '{"item_id":"risk","role":"review","task":"审查风险"}]')
-    validate_items(items)
+    agents.validate_items(items)
     return items
 
 
@@ -89,6 +89,7 @@ def group_summary(group, *, details=False):
 
 
 async def manage(args, store, parent, config, extensions, *, running=False):
+    subagent = interface("builtin.subagent")
     secrets = (config.api_key, *known_keys(config), *config.export_secrets_from_env())
     if args and args[0] in ("roles", "role", "models"):
         return redact(await run_disk(describe, args, config), secrets)
@@ -108,10 +109,10 @@ async def manage(args, store, parent, config, extensions, *, running=False):
             return "\n".join(group_summary(g, details=len(args) == 3) for g in groups) or "当前会话暂无任务组。"
         raise ValueError("用法：/subagents group [start JSON | show 组ID | stop 组ID [成员] | deliver 组ID]")
     if len(args) == 3 and args[0] == "steer" and running:
-        queue_steering(store, parent, args[1], args[2])
+        subagent.queue_steering(store, parent, args[1], args[2])
         return "已排队调整子任务，在下一安全边界生效。"
     if len(args) == 2 and args[0] == "stop":
-        stopped = await stop_child(store, parent, args[1])
+        stopped = await subagent.stop_child(store, parent, args[1])
         return "子任务已停止，清理结束。" if stopped else "当前聊天中没有该活动子任务。"
     if len(args) == 2 and args[0] == "deliver":
         if running:
@@ -126,7 +127,7 @@ async def manage(args, store, parent, config, extensions, *, running=False):
         args = [args[1], *args[3:]]
     if len(args) > 2 or (len(args) == 2 and not args[1].isdecimal()):
         raise ValueError("用法：/subagents [ID [页码] | turn ID 轮次 [页码] | stop ID | deliver ID | send/steer/follow ID 消息]")
-    rows = await list_children(store, parent, args[0] if args else None, secrets=secrets, turn=turn)
+    rows = await subagent.list_children(store, parent, args[0] if args else None, secrets=secrets, turn=turn)
     for row in rows:
         # 正文、变更和检查已在分页前过滤。日志中的自由文本也必须过滤。
         for field in ("call_id", "stop_reason", "pending_tools"):

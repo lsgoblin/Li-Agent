@@ -14,7 +14,7 @@ from coding_agent.cli.subagents import group_items, manage
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import security_report
 from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.features import subagent
+from coding_agent.plugins.subagent import api as subagent
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
 

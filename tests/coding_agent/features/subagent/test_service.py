@@ -6,7 +6,7 @@ import pytest
 
 from agent_core.state import AgentState
 from coding_agent.core.approval import StaleApprovalError
-from coding_agent.features.subagent import run_delegation
+from coding_agent.plugins.subagent.api import run_delegation
 
 
 async def test_expired_approval_requires_a_new_choice():

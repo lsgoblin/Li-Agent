@@ -36,14 +36,12 @@ Li-Agent/
 │       ├── profile.py         # 可信服务声明与用户组合
 │       ├── app.py             # 应用组装与会话入口
 │       ├── sdk.py
-│       ├── features/
+│       ├── plugins/            # 清单、入口、工具与功能实现
 │       │   ├── agents/        # 只读任务组的名额、取消与结果核对
 │       │   ├── knowledge/     # 文本分段、检索与引用校验
 │       │   ├── memory/        # 候选、合并、召回与遗忘
 │       │   └── subagent/      # 单层委派、审批接续与取消收尾
 │       ├── prompts/           # 提示词组装与预览
-│       ├── tools/              # memory、subagent
-│       ├── plugins/            # 发行包内的功能实现、清单和受信装配表
 │       ├── builtin/            # 受信授权、名称和贡献装配
 │       ├── plugin_runtime/     # 发现、授权与生命周期
 │       ├── harness/
@@ -247,17 +245,17 @@ core/approval.py 从暂停快照提取唯一的 Bash 审批请求，校验 ASK �
 
 CLI 的 `RunInput` 同时等待原生终端输入和当前执行任务，分别维护方向调整与后续消息队列。队列项在新用户消息保存后移除，取消发生在写入收尾时会核对实际快照。Ctrl+C 保留未消费队列与编辑草稿，后续消息仅在正常完成后提交。消息级历史的轮次编号以完成状态转换为准，方向调整属于原轮次。
 
-Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创建、执行、审批与保存回调。`features.subagent.run_delegation` 负责等待子任务、接续审批、处理超时和取消，`tools/subagent` 将状态转换成工具结果。父子会话共用工作区，分别持锁并使用同一套单轮执行流程。新建时子会话只接收任务说明。续聊通过 `next_turn` 追加要求并沿用自身历史，不能继续委派。详见[工具契约](../spec/tools.md#delegate_task)。
+Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创建、执行、审批与保存回调。`plugins.subagent.service.run_delegation` 负责等待子任务、接续审批、处理超时和取消，`plugins/subagent/tools.py` 将状态转换成工具结果。父子会话共用工作区，分别持锁并使用同一套单轮执行流程。新建时子会话只接收任务说明。续聊通过 `next_turn` 追加要求并沿用自身历史，不能继续委派。详见[工具契约](../spec/tools.md#delegate_task)。
 
 自动委派由宿主决定是否向父模型提供工具。手动 `start` 和 `send` 使用相同的工具和审批路径，父模型不参与改写。`harness/subagent_roles.py` 复用可信预设目录，将子角色工具与已开放的工具取交集，解析模型和推理强度。父预设继续生效，角色提示只进入子请求。模型与工具的独立额度和共享额度在同一次安全记录事务内预留。恢复根据子会话保存的角色摘要、模型及端点重新核对授权。参见[设计取舍](decisions.md#d34)。
 
-通用循环用 `current_tool_call_id` 在执行期间绑定原调用。应用层将该标识和会话关系写入日志，`core/delegation_log.py` 在回放时核对未决请求。`features/subagent/tasks.py` 负责按轮取证、续聊资格、查询、活动任务定位和补交条件。应用持锁绑定原调用与子轮次。手动追问复用同一委派工具和权限检查，运行中的调整交给子循环，后续追问只在当前 Chat 中排队。`cli/subagents.py` 为两种 Chat 界面提供同一套命令。单项停止只作用于当前存储实例中匹配的父子会话，不能通过读取日志重新取得活动句柄。
+通用循环用 `current_tool_call_id` 在执行期间绑定原调用。应用层将该标识和会话关系写入日志，`core/delegation_log.py` 在回放时核对未决请求。`plugins/subagent/tasks.py` 负责按轮取证、续聊资格、查询、活动任务定位和补交条件。应用持锁绑定原调用与子轮次。手动追问复用同一委派工具和权限检查，运行中的调整交给子循环，后续追问只在当前 Chat 中排队。`cli/subagents.py` 为两种 Chat 界面提供同一套命令。单项停止只作用于当前存储实例中匹配的父子会话，不能通过读取日志重新取得活动句柄。
 
 `evals/runner.py` 已复用 `coding_agent.app.run_task`：复制初始工程、执行 Agent、独立验证，再保存结构化结果与汇总。公开题另由 `verify_aider.py` 加载原始测试并核对哈希，任务与初始工程位于 `evals/`，报告见 [Day 4 公开评测](../reports/day4-public-eval.md)。
 
 **跨模块接入**　前台 [只读任务组](agents.md)由 `app.send_group` 绑定一组子会话，按 `features.agents` 给出的名额派发。每项沿用单项委派的权限检查与计量，父级按声明顺序交付结果。会话回放核验已交付首轮的证据。
 
-普通和全屏 Chat 都在本地分发 [项目记忆](memory.md) 和 [知识库](knowledge.md) 命令。确认状态按会话和模块隔离。记忆由内置插件在授权下提供，`harness/runner.py` 在模型请求前复核已组装的笔记。知识库的来源核对与索引事务由 `harness/knowledge_sources.py` 和 `knowledge_store.py` 处理，确认问答使用无工具的独立请求。两个功能包互不导入。
+普通和全屏 Chat 都在本地分发 [项目记忆](memory.md) 和 [知识库](knowledge.md) 命令。确认状态按会话和模块隔离。记忆由内置插件在授权下提供，`harness/runner.py` 在模型请求前复核已组装的笔记。知识库的来源核对与索引事务由 `plugins/knowledge/knowledge_sources.py` 和 `knowledge_store.py` 处理，确认问答使用无工具的独立请求。两个功能包互不导入。
 
 ## Skills 的实现边界
 
@@ -306,7 +304,7 @@ Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创
 | 预设、单轮能力、模型请求与检查点编排 | `src/coding_agent/harness/` |
 | 通用插件协议、发现、授权与生命周期 | `src/coding_agent/plugin_runtime/` |
 | 内置清单、启用条件与注册 | `src/coding_agent/builtin/` |
-| 有独立流程和状态的业务功能 | `src/coding_agent/features/<功能名>/` |
+| 有独立流程和状态的业务功能 | `src/coding_agent/plugins/<功能名>/` |
 | 提示词片段组装、预览与计量输入 | `src/coding_agent/prompts/` |
 | grep、find 等编程工具 | `src/coding_agent/plugins/search/` |
 | 编程上下文、安全、会话管理 | `src/coding_agent/core/` |
@@ -316,7 +314,7 @@ Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创
 
 ### 接入约定
 
-1. 先确定入口、需要的权限和关闭后的行为。单一工具、命令或提示段直接扩展对应目录。遇到需要独立协调多步操作的功能，再在 `features/` 建模块，例如委派要跨越执行、审批和取消三个阶段。
+1. 先确定入口、需要的权限和关闭后的行为。单一工具、命令或提示段直接扩展对应目录。遇到需要独立协调多步操作的功能，在同一插件内拆分业务模块，例如委派要跨越执行、审批和取消三个阶段。
 2. 功能模块从包入口公开操作和结果类型，独立维护自身状态和测试。宿主通过参数传入具体操作。功能模块不导入应用入口、CLI、工具、插件注册、运行编排或其他功能模块。共享的会话、审批与存储规则由 `core/` 维护。
 3. 内置插件登记 ID、能力和归属，通过 `register(ctx)` 发布贡献。通用开关和预设限制由 `plugin_runtime.discovery.configured` 判断，专属启用条件放在 `builtin/policy.py`。按需在 `builtin/contributions.py` 或命令分发处接入依赖。配置和存储按来源、插件 ID 与作用域隔离。
 4. 在宿主组装处注入会话相关回调。预检和执行沿用同一轮能力，禁用后不得通过回调补回工具。执行时重新检查授权，涉及外部副作用的操作保留审批、执行前日志和未决保护。通用循环不识别功能名。
@@ -326,6 +324,6 @@ Chat 通过 `builtin.subagent` 注册 `delegate_task`，`app.py` 提供会话创
 
 隔离插件由 plugin_runtime/isolated.py 在静态发现阶段核对用户按项目固定的来源、入口摘要和工具声明。工具分发前后复核文件和授权。仅在 Linux 子进程内由 isolated_worker.py 载入工具代码，工具只收 JSON 参数，宿主只接收布尔结果与正文。进程内扩展属于独立的完全信任模式，两种加载模式互斥。见[隔离配置](../product/manual.md#linux-工具插件隔离)。
 
-`harness/delegation.py` 保存父任务的工具、权限、审计和预算限制，重开时只允许收紧。`core/security.py` 将模型、工具和审批执行的预留关联至父会话。写入受文件锁和原子替换保护，临时会话仅用内存。`features/subagent/supervisor.py` 让超时和取消等待同一次清理，实际进程、流和未决状态的收尾仍归各执行层负责。
+`harness/delegation.py` 保存父任务的工具、权限、审计和预算限制，重开时只允许收紧。`core/security.py` 将模型、工具和审批执行的预留关联至父会话。写入受文件锁和原子替换保护，临时会话仅用内存。`plugins/subagent/supervisor.py` 让超时和取消等待同一次清理，实际进程、流和未决状态的收尾仍归各执行层负责。
 
 ToolScope 在工具开始前准备单次回调，执行时复查权限和工作区身份。core/file_access.py 管理普通文件访问与替换。local_bash.py 负责受限进程的操作系统隔离及退出清理，具体限制见[工具契约](../spec/tools.md#project-only)。

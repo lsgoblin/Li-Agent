@@ -2,7 +2,7 @@ import json
 
 from agent_core.tools import Tool, ToolResult
 from ...core.disk import run_disk
-from ...core.project_notes import MAX_TEXT, NoteError, checked_text, decode
+from .notes import MAX_TEXT, NoteError, checked_text, decode
 
 
 def retrieve(storage, query="", secrets=()):

@@ -17,11 +17,11 @@ from ..core.extensions import ExtensionRuntime, WorkspaceExtensions, can_borrow_
 from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from .tool_registry import build_default_registry
-from ..plugin_runtime.network import WEB_TOOLS
 from ..plugin_runtime.permissions import ToolScope, permits
 from ..plugin_runtime.storage import turn_state
 from .preset import check_required
-from .subagent_roles import role_names
+from ..builtin.inventory import OPERATIONS
+from ..builtin.interfaces import interface
 from .capabilities import AgentCapabilities
 from .workspace import shell_path
 
@@ -81,7 +81,6 @@ class AgentRuntime:
                     tools.register(tool)
             if ((activate if discover_mcp is None else discover_mcp) and not scoped and not delegated
                     and config.effective_permissions != "read-only" and selected(config, "builtin.mcp")):
-                from ..builtin.interfaces import interface
                 discover = interface("builtin.mcp").discover
                 dynamic, sources, warnings = await discover(config, resources, mcp_calls)
                 diagnostics = (*diagnostics, *warnings)
@@ -90,22 +89,17 @@ class AgentRuntime:
                 name = tool.name
                 if not permits(config, name) or (config.effective_permissions == "read-only" and name not in builtin_names):
                     continue
-                if name in {"delegate_task", "read_image", *WEB_TOOLS} and name not in builtin_names:
+                if name in TOOL_GROUPS and name not in builtin_names:
                     continue
                 item = PACKAGES.get(TOOL_GROUPS.get(name))
                 restricted = item.manifest.restricted if item else ()
-                if delegated and ("child" in restricted or name == "memory" or name not in builtin_names):
+                if delegated and ("child" in restricted or name not in builtin_names):
                     continue
-                if scoped and ("workspace" in restricted or name not in builtin_names or name == "memory"):
+                if scoped and ("workspace" in restricted or name not in builtin_names):
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
-                if name == "delegate_task":
-                    roles = await run_disk(role_names, config)
-                    fields = bound.parameters["properties"]
-                    if roles:
-                        fields["role"]["enum"] = roles
-                    else:
-                        del fields["role"]
+                if item and OPERATIONS.get(item.descriptor.id) == "delegate":
+                    await run_disk(interface(item.descriptor.id).schema, config, bound.parameters)
                 if callable(bound.execute):
                     bound.execute = scope.bind(bound.execute, name)
                 registry.register(bound)

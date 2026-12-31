@@ -12,7 +12,7 @@ from coding_agent import app
 from coding_agent.core.security import security_report
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.core.shell.bash_options import BashOptions
-from coding_agent.features.subagent import list_children, stop_child
+from coding_agent.plugins.subagent.api import list_children, stop_child
 
 
 @pytest.fixture

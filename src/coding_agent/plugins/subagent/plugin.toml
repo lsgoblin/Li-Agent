@@ -1,0 +1,11 @@
+id = "builtin.subagent"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["tools", "resources"]
+tools = ["delegate_task"]
+commands = []
+requires = []
+optional = []
+provides = []
+restricted = ["workspace", "child"]

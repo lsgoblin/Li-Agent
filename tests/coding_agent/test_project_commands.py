@@ -153,7 +153,7 @@ def memory_config(config, root):
 
 @pytest.mark.parametrize("after_record", [False, True])
 async def test_forget_after_assembly_blocks_request(host, monkeypatch, after_record):
-    from coding_agent.cli import memory
+    from coding_agent.plugins.memory import commands as memory
 
     config = memory_config(host, Path(host.workspace) / "project")
     store = SessionStore(config.session_dir)
@@ -195,7 +195,7 @@ async def test_live_chat_keeps_local_search_out_of_memory_proposal(tmp_path, mon
     """在子任务管理创建的父会话中检索，再用一轮真实对话触发记忆候选。"""
     if not os.environ.get("AGENT_API_KEY", "").strip():
         pytest.skip("需要真实 API 配置")
-    from coding_agent.builtin import memory
+    from coding_agent.plugins.memory import project as memory
 
     home, root = tmp_path / "home", tmp_path / "project"
     (home / ".coding-agent").mkdir(parents=True)

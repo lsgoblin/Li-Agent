@@ -14,7 +14,7 @@ from coding_agent.config import Config, ModelProfile, Provider
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore
-from coding_agent.features.subagent import list_children
+from coding_agent.plugins.subagent.api import list_children
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.harness.subagent_roles import load_role, role_names
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task

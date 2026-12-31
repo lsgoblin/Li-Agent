@@ -10,7 +10,7 @@ from coding_agent import app
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security
 from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.features.subagent import list_children, stop_child
+from coding_agent.plugins.subagent.api import list_children, stop_child
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
 

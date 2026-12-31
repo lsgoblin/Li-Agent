@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from coding_agent import app
 from coding_agent.core.session import SessionStore
-from coding_agent.features.subagent import list_children
+from coding_agent.plugins.subagent.api import list_children
 from coding_agent.harness import runner
 from tests.coding_agent.test_delegation_live import actions, live, no_approval
 

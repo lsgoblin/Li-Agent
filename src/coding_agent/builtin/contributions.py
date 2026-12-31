@@ -8,6 +8,7 @@ from ..plugin_runtime.registry import Registration
 from .policy import WEB_PLUGINS, selected
 from .registry import BUILTINS, PACKAGES
 from .inventory import OPERATIONS
+from .interfaces import interface
 
 
 def contribute(config, capability, entries, publish, *, inputs=None):
@@ -76,16 +77,12 @@ def _bind(tool, **policy):
 
 def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fallback_encoding, discovery_tools,
                    skill_catalog, config, delegation, close_callbacks, scoped):
-    from . import memory, subagent
-
     entries = {}
-    if config is not None:
-        entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
-    if delegation:
-        entries["builtin.subagent"] = subagent.register
     for key, item in PACKAGES.items():
         grant = OPERATIONS.get(key)
         if config is None and grant not in ("files", "shell", "search"):
+            continue
+        if grant == "delegate" and not delegation:
             continue
         if grant == "search" and not discovery_tools:
             continue
@@ -105,6 +102,8 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
             return dict(workspace=workspace_root, options=bash_options, path=bash_path, encoding=bash_fallback_encoding,
                         bind=partial(_bind, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
                                      approval_policy=config.approval_policy if config else "ask"))
+        if grant == "project":
+            return {"tool": interface(descriptor.id).operations(config)["tool"]}
         if owner in WEB_PLUGINS:
             from ..plugin_runtime.network import Network
             return {"network": Network(config, owner), "on_close": close_callbacks.append}
@@ -130,7 +129,7 @@ def discover_resource(config, plugin_id, scan, empty):
 
 
 def register_prompts(registry, config, tools, *, include_coding=True, delegated=False):
-    from . import coding, memory
+    from . import coding
 
     entries = {}
     if include_coding:
@@ -139,8 +138,13 @@ def register_prompts(registry, config, tools, *, include_coding=True, delegated=
     if config is not None:
         for key, item in PACKAGES.items():
             if "prompts" in item.descriptor.capabilities:
+                if item.manifest.tools and not set(item.manifest.tools).intersection(tools):
+                    continue
                 entries[key] = None
-        if "memory" in tools:
-            entries[memory.ID] = lambda ctx: memory.prompts(ctx, config)
-    contribute(config, "prompts", entries, registry.add,
-               inputs=lambda _: {"plan_mode": config.plan_mode, "preset": config.preset} if config else {})
+
+    def options(descriptor):
+        if OPERATIONS.get(descriptor.id) == "project":
+            return {"prompt": interface(descriptor.id).operations(config)["prompt"]}
+        return {"plan_mode": config.plan_mode, "preset": config.preset} if config else {}
+
+    contribute(config, "prompts", entries, registry.add, inputs=options)

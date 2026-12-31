@@ -15,3 +15,13 @@ def interface(owner):
     item.check()
     value, = values
     return value
+
+
+
+def dependency(owner, name):
+    from .inventory import INTERFACES
+
+    if (owner not in PACKAGES or name not in PACKAGES[owner].manifest.requires
+            or name not in INTERFACES):
+        raise ValueError(f"插件依赖不可用：{owner} → {name}")
+    return interface(INTERFACES[name])

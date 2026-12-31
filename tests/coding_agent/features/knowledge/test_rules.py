@@ -2,7 +2,7 @@ from collections import Counter
 
 import pytest
 
-from coding_agent.features.knowledge import Hit, index_document, messages, render_answer, search
+from coding_agent.plugins.knowledge.api import Hit, index_document, messages, render_answer, search
 
 
 def test_scoring_stable_ties_paragraphs_terms_and_budget():

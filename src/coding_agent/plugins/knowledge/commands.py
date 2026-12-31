@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import Counter
-from contextlib import aclosing, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -11,21 +11,19 @@ from secrets import token_hex
 from time import monotonic
 from urllib.parse import urlsplit
 
-from agent_ai.types import StreamResponse
 from agent_core.state import AgentState, PROTECTED_STOPS
 
-from .. import app
-from ..builtin.policy import KNOWLEDGE_ID, selected
-from ..config import valid_provider_url
-from ..core.disk import run_disk
-from ..core.export import redact, safe_text
-from ..core.metrics import measured_stream
-from ..core.security import Security
-from ..features.knowledge import messages, render_answer, search
-from ..harness.knowledge_sources import Sources, credentials, relative, sensitive
-from ..harness.knowledge_store import KnowledgeError, KnowledgeStore
-from ..harness.preset import apply_preset
-from ..plugin_runtime.permissions import permits
+from ... import app
+from ...builtin.policy import KNOWLEDGE_ID, selected
+from ...config import valid_provider_url
+from ...core.disk import run_disk
+from ...core.export import redact, safe_text
+from ...core.security import Security
+from .api import messages, render_answer, search
+from .knowledge_sources import Sources, credentials, relative, sensitive
+from .knowledge_store import KnowledgeError, KnowledgeStore
+from ...harness.preset import apply_preset
+from ...plugin_runtime.permissions import permits
 
 
 USAGE = """项目知识库 · 默认无来源，仅支持项目内 UTF-8 的 .md、.txt
@@ -210,43 +208,15 @@ async def _send(pending, config, store, session_id, temporary, state):
         return hits
 
     sent = await run_disk(verified)
-    request = messages(question, sent)
-
-    async def checked(view, tools):
-        # 额度预留与插件决策可能等待。紧邻模型适配器再次核对授权和实际输入。
-        if await run_disk(verified) != sent or view != messages(question, sent) or tools:
-            raise KnowledgeError("发送内容已变化，请重新提问。")
-        async with aclosing(app._configured_stream(bound, caps.services)(view, [])) as stream:
-            async for event in stream:
-                yield event
-
-    async def unmetered():
-        security = Security(store, session_id, bound)
-        if security.enabled:
-            raise KnowledgeError("启用了会话预算或审计，请先打开会话。")
-        async with security.guard("model", "main"), aclosing(checked(request, [])) as stream:
-            async for event in stream:
-                yield event
-
-    reply = StreamResponse(summary=True)
-    async with app._model_turn(bound, agent, header, None, False) as (caps, plugins):
-        if not await plugins.allow("before_model_request", purpose="main"):
-            raise KnowledgeError("宿主或插件拒绝发送。")
-        response = (measured_stream(checked, request, [], store=store, session_id=session_id,
-                                    config=bound, purpose="main") if session_id else unmetered())
-        size = 0
-        async with asyncio.timeout(90), aclosing(response):
-            async for event in response:
-                size += len(event.text)
-                if size > 65536 or not reply.accept(event):
-                    raise KnowledgeError("模型响应无效，已隐藏。")
-        if reply.error():
-            raise KnowledgeError("模型未返回完整回答。")
-        await plugins.emit("after_model_response", purpose="main")
+    try:
+        answer = await app.private_answer(bound, store, session_id, agent, header, sent,
+                                          lambda hits: messages(question, hits), verified)
+    except app.PrivateRequestError as exc:
+        raise KnowledgeError(str(exc)) from None
     if await run_disk(verified) != sent:
         raise KnowledgeError("来源已失效，已隐藏回答。")
     try:
-        return render_answer("".join(reply.text), sent)
+        return render_answer(answer, sent)
     except ValueError:
         raise KnowledgeError("回答或引用无法核对，已隐藏。") from None
 

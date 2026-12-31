@@ -8,7 +8,7 @@ import pytest
 
 from coding_agent import app
 from coding_agent.core.session import SessionStore
-from coding_agent.features.subagent import list_children
+from coding_agent.plugins.subagent.api import list_children
 from tests.coding_agent.test_delegation import unexpected_approval
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.plugin_runtime import hooks

@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from coding_agent.features.agents import Member, Result, reconcile, validate_items
+from coding_agent.plugins.agents.api import Member, Result, reconcile, validate_items
 
 
 M, R, D = MEMBERS = tuple(Member("g", name, f"child-{name}", f"call-{name}", 3)

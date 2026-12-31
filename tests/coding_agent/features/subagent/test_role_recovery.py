@@ -17,7 +17,7 @@ from coding_agent import app
 from coding_agent.cli import chat as cli
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
-from coding_agent.features.subagent import list_children
+from coding_agent.plugins.subagent.api import list_children
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
 

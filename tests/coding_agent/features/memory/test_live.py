@@ -10,8 +10,8 @@ from uuid import uuid4
 import pytest
 
 from coding_agent import app
-from coding_agent.builtin.memory import load
-from coding_agent.cli.memory import after_turn, manage
+from coding_agent.plugins.memory.project import load
+from coding_agent.plugins.memory.commands import after_turn, manage
 from coding_agent.config import Config
 from coding_agent.core.session import SessionStore
 

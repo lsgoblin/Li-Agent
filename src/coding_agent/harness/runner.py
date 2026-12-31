@@ -194,14 +194,17 @@ async def run_turn(
 
     request_step = initial.step + 1
 
-    async def memory_current():
-        from ..builtin.memory import prompt_current
+    async def protected_current():
+        from ..builtin.interfaces import interface
 
-        return await _disk(prompt_current, config, capabilities.preview)
+        for owner in plugins.protected:
+            if not await _disk(interface(owner).prompt_current, config, capabilities.preview):
+                return False
+        return True
 
     async def checked_stream(messages, schemas):
         # 写入请求记录和预留额度都可能等待。最后一次复核在适配器取到正文前执行。
-        if not await memory_current():
+        if not await protected_current():
             raise PermissionError("项目记忆已变化，请重新组装提示。")
         async with aclosing(raw_stream(messages, schemas)) as response:
             async for event in response:
@@ -226,7 +229,7 @@ async def run_turn(
         await _disk(store.record_request, session_id, {"step": request_step, **request_details})
         if extensions.active and not await _disk(sources_current, extensions):
             raise PermissionError("扩展入口已变化，请重新加载。")
-        stream = checked_stream if "builtin.memory" in plugins.protected else raw_stream
+        stream = checked_stream if plugins.protected else raw_stream
         response = measured_stream(stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=session_id, config=config, purpose="main")
         prompt_tokens = None
@@ -262,7 +265,7 @@ async def run_turn(
         if not await plugins.allow("before_model_request", purpose="main"):
             return False
         # 同一轮可能多次发送已组装的提示。另一会话合并或遗忘后，旧正文不能再发。
-        model_allowed = "builtin.memory" not in plugins.protected or await memory_current()
+        model_allowed = not plugins.protected or await protected_current()
         return model_allowed
 
     options = {"has_steering": has_steering} if has_steering is not None else {}

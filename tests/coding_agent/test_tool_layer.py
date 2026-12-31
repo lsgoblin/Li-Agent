@@ -15,8 +15,8 @@ import coding_agent.tools as tools
 for module in pkgutil.walk_packages(tools.__path__, tools.__name__ + "."):
     importlib.import_module(module.name)
 
-from coding_agent.tools.memory import create_memory_tool
-from coding_agent.tools.subagent import create_delegate_tool
+from coding_agent.plugins.memory.tools import create_memory_tool
+from coding_agent.plugins.subagent.tools import create_delegate_tool
 from coding_agent.plugins.shell.bash import create_bash_tool
 from agent_core.tools import ToolResult
 

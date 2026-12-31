@@ -9,11 +9,11 @@ from uuid import uuid4
 import httpx2
 import pytest
 
-from coding_agent.cli.knowledge import manage
+from coding_agent.plugins.knowledge.commands import manage
 from coding_agent.config import Config
 from coding_agent.core.security import security_report
 from coding_agent.core.session import SessionStore
-from coding_agent.harness.knowledge_store import KnowledgeStore
+from coding_agent.plugins.knowledge.knowledge_store import KnowledgeStore
 
 
 @pytest.mark.parametrize("changed", [False, True], ids=["answer", "invalidate-in-flight"])

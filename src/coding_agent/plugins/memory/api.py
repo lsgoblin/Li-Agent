@@ -6,7 +6,7 @@ import re
 from secrets import token_hex
 from time import time_ns
 
-from ...core.project_notes import MAX_NOTES, MAX_TEXT, Note, NoteError, Notes, checked_text
+from .notes import MAX_NOTES, MAX_TEXT, Note, NoteError, Notes, checked_text
 
 
 @dataclass(frozen=True)

@@ -31,6 +31,10 @@ def visible_commands(config):
     from ..builtin.inventory import PACKAGES
     if "builtin.mcp" not in PACKAGES:
         visible.pop("/mcp", None)
-    if not selected(config, AGENTS_ID):
+    if "builtin.subagent" not in PACKAGES:
+        visible.pop("/subagents", None)
+    elif AGENTS_ID not in PACKAGES:
+        visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP + "、", "")
+    elif not selected(config, AGENTS_ID):
         visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP, "group [show 组ID | stop 组ID [成员]]")
     return visible

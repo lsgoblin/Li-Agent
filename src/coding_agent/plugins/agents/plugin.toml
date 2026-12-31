@@ -1,0 +1,10 @@
+id = "builtin.agents"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["commands", "resources"]
+tools = []
+commands = []
+requires = ["delegation@1"]
+optional = []
+provides = []

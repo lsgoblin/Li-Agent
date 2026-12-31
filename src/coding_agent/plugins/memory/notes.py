@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import re
 
-from .export import redact, safe_text
+from ...core.export import redact, safe_text
 
 MAX_NOTES = 32
 MAX_TEXT = 500

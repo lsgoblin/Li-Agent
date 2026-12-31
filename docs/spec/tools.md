@@ -8,7 +8,7 @@
 
 ## Python 调用与注册
 
-工具定义放在 [coding_agent.tools](../../src/coding_agent/tools/)。直接调用时由调用方传入受信参数和服务，例如 `create_bash_tool(workspace_root, options=...)`。工具工厂不负责插件授权。向模型发布时，宿主通过 `coding_agent.harness.tool_registry.build_default_registry` 组装内置工具，核对归属和启用条件，限制模型可传字段。每轮再由 ToolScope 复核执行权限。独立分发插件时必须包含它引用的工具、共享模块与对应可选依赖。
+工具定义放在 [对应的功能插件](../../src/coding_agent/plugins/)。直接调用时由调用方传入受信参数和服务，例如 `create_bash_tool(workspace_root, options=...)`。工具工厂不负责插件授权。向模型发布时，宿主通过 `coding_agent.harness.tool_registry.build_default_registry` 组装内置工具，核对归属和启用条件，限制模型可传字段。每轮再由 ToolScope 复核执行权限。独立分发插件时必须包含它引用的工具、共享模块与对应可选依赖。
 
 `AgentRuntime.turn` 为预检和执行提供同一组工具声明。`AgentCapabilities.execution_tools` 在会话锁内绑定一次执行权限，保留工具名、顺序和参数。独立预览和已结束的轮次不能领取执行权限。只有声明、缺少执行入口的旧扩展工具仍可展示，调用时单独失败。
 

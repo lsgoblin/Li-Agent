@@ -12,18 +12,16 @@ from uuid import uuid4
 from agent_core.state import AgentState
 from agent_core.tools import ToolPersistenceError, ToolResult, current_tool_call_id
 
+from ..builtin.interfaces import interface
 from ..config import Config
 from ..core.disk import run_disk as _disk
 from ..core.export import known_keys, redact
 from ..core.extensions import WorkspaceExtensions
 from ..core.security import Security, security_report
 from ..core.session import SessionStore
-from ..features import agents, subagent
-from ..features.subagent import DelegationUpdate
 from ..plugin_runtime.events import PluginEvents
 from ..plugin_runtime.hooks import filter_result
 from ..plugin_runtime.permissions import check_tool
-from ..tools.subagent import delegation_result
 from . import delegation, subagent_roles
 from .builder import AgentBuilder
 from .preset import apply_preset, session_binding
@@ -32,6 +30,7 @@ ChildApproval = Callable[[str, dict], Awaitable[str | None]]
 
 
 async def save_child_result(store, parent, result, *, hidden):
+    subagent = interface("builtin.subagent")
     record = result.meta.get("delegation_result")
     if record is None:
         return
@@ -44,6 +43,7 @@ async def save_child_result(store, parent, result, *, hidden):
 
 
 def _reuse_child(store, source, snapshot, config, session_config):
+    subagent = interface("builtin.subagent")
     if not subagent.reusable(source, snapshot):
         raise ValueError("子会话未正常交付、已被单独追问或不属于当前父会话。")
     sid = snapshot.state.session_id
@@ -74,7 +74,8 @@ async def delegate_task(task: str, *, child_session_id=None, role=None, model=No
                          config: Config, store: SessionStore, parent: str, skill_catalog,
                          policy: dict, choose_approval: ChildApproval | None,
                          on_update: Callable[[ToolResult], Awaitable[None]], direct=False,
-                         group_member: agents.Member | None = None) -> ToolResult:
+                         group_member=None) -> ToolResult:
+    subagent = interface("builtin.subagent")
     config = delegation.restore(config, {"delegated_from": parent, "delegation_scope": policy})
     if config.execution_stopped():
         return ToolResult(False, "宿主已停用委派")
@@ -99,8 +100,8 @@ async def delegate_task(task: str, *, child_session_id=None, role=None, model=No
     elif not child_session_id and config.subagent_models is not None and config.model not in config.subagent_models:
         return ToolResult(False, "主模型未获 subagentModels 委派授权。")
 
-    def report(update: DelegationUpdate) -> ToolResult:
-        result = delegation_result(task, redact(config.model, secrets), child_id, update.status,
+    def report(update) -> ToolResult:
+        result = subagent.delegation_result(task, redact(config.model, secrets), child_id, update.status,
                                    update.label, update.detail, profile=config.child_profile)
         if child_id:
             result.meta["delegation_turn"] = turn
@@ -120,7 +121,7 @@ async def delegate_task(task: str, *, child_session_id=None, role=None, model=No
         if event.kind == "run_end" and event.data.get("finished"):
             completed = await _disk(owned_snapshot)
 
-    def finish(update: DelegationUpdate):
+    def finish(update):
         result = report(replace(update, detail=redact(update.detail, secrets)))
         if child_id:
             saved = subagent.result_record(completed or owned_snapshot(), update.status, update.detail,
@@ -128,7 +129,7 @@ async def delegate_task(task: str, *, child_session_id=None, role=None, model=No
             result.meta["delegation_result"] = saved
         return result
 
-    async def notify(update: DelegationUpdate):
+    async def notify(update):
         control.status = update.status
         if update.status == "cancelled" and not group_member:
             try:
@@ -236,7 +237,7 @@ async def delegate_task(task: str, *, child_session_id=None, role=None, model=No
             subagent.register(store, parent, child_id, control)
             control.accepting = True
             try:
-                await notify(DelegationUpdate("running", "运行中"))
+                await notify(subagent.DelegationUpdate("running", "运行中"))
                 snapshot = await _disk(store.snapshot, child_id)
                 return await run_child(snapshot, snapshot.load())
             finally:
@@ -296,6 +297,7 @@ async def send_child(parent: str, child: str | None, task: str, config: Config, 
                      session_config, dispatch_child, choose_child_approval: ChildApproval, on_update, extension_runtime=None,
                      role=None, model=None) -> ToolResult:
     """手动新建或续聊均经委派工具执行，父模型无需替用户重写要求。"""
+    subagent = interface("builtin.subagent")
     if (child is None and not role) or (child is not None and (role is not None or model is not None)):
         raise ValueError("新建须指定角色，续聊不可更换角色或模型。")
     with store.claim(parent):
@@ -336,6 +338,7 @@ async def send_child(parent: str, child: str | None, task: str, config: Config, 
 async def deliver_child(parent: str, child: str, config: Config, *, store: SessionStore,
                         session_config, extension_runtime: WorkspaceExtensions | None = None) -> bool:
     """显式补交成功结果，不调用模型或重新执行工具。"""
+    subagent = interface("builtin.subagent")
     with store.claim(parent):
         source = await _disk(store.snapshot, parent)
         args = subagent.delivery_request(source, child)
@@ -362,7 +365,7 @@ async def deliver_child(parent: str, child: str, config: Config, *, store: Sessi
                     saved = subagent.result_record(snapshot, "done", body, int(elapsed * 1000), secrets)
                 if saved["body"] is not None and saved["body"] != redact(body, secrets):
                     raise ValueError("子任务结果与已保存正文不一致。")
-                result = delegation_result(args["task"], redact(child_config.model, secrets), child,
+                result = subagent.delegation_result(args["task"], redact(child_config.model, secrets), child,
                                            "done", "已完成", saved["body"] or "", profile=child_config.child_profile)
                 if saved["body"] is None:
                     result.content = "工具结果已由插件策略隐藏"

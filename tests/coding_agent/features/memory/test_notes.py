@@ -1,7 +1,7 @@
 import pytest
 
-from coding_agent.core.project_notes import Note, Notes, decode
-from coding_agent.features.memory import extract, forget, propose, recall, resolve
+from coding_agent.plugins.memory.notes import Note, Notes, decode
+from coding_agent.plugins.memory.api import extract, forget, propose, recall, resolve
 
 
 def test_recall_budgets_and_priority():

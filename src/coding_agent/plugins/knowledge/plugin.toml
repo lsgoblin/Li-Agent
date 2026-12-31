@@ -1,0 +1,12 @@
+id = "builtin.knowledge"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["commands", "resources"]
+tools = []
+commands = ["/knowledge"]
+requires = []
+optional = []
+provides = []
+[help]
+"/knowledge" = "管理项目文档索引，检索带出处的内容"

@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import pytest
 
-from coding_agent.builtin import memory
-from coding_agent.cli import memory as cli
+from coding_agent.plugins.memory import project as memory
+from coding_agent.plugins.memory import commands as cli
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.plugin_runtime import storage

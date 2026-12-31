@@ -31,7 +31,7 @@ from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.config import Config, PERMISSIONS, project_root
 from coding_agent.app import new_delegation_parent, refresh_efforts, send_child, session_config
-from coding_agent.features.subagent import list_children
+from coding_agent.builtin.interfaces import interface
 from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
@@ -309,14 +309,9 @@ async def run_interruptibly[T](turn: Coroutine[Any, Any, T]) -> T | None:
 
 
 def project_manager(command: str):
-    # 保留惰性加载，普通对话不必加载索引和存储实现。
-    if command == "/memory":
-        from .memory import manage
-    elif command == "/knowledge":
-        from .knowledge import manage
-    else:
+    if command not in PROJECT_COMMANDS:
         raise ValueError("未知项目命令。")
-    return manage
+    return interface(PROJECT_COMMANDS[command][0]).manage
 
 
 async def chat(
@@ -641,7 +636,7 @@ async def _chat(
                 if not running:
                     raise ValueError("仅运行中可调整或排队，空闲时请用 /subagents send ID 消息。")
                 if action == "follow":
-                    row, = await list_children(store, session_id, child)
+                    row, = await interface("builtin.subagent").list_children(store, session_id, child)
                     if row["status"] not in ("running", "waiting_approval"):
                         raise ValueError("该子任务未在当前聊天中运行。")
                     ahead = sum(item[1] == child for item in child_queue)
@@ -868,7 +863,7 @@ async def _chat(
             if child_queue:
                 parent, child, expected, text = child_queue.popleft()
                 try:
-                    row, = await list_children(store, parent, child)
+                    row, = await interface("builtin.subagent").list_children(store, parent, child)
                     if parent != session_id or not row["reusable"] or row["turn"] != expected:
                         raise ValueError("子任务未正常完成或轮次已变化，未发送排队追问。")
                     await send_to_child(child, text)
@@ -1494,26 +1489,32 @@ async def _chat(
                 continue
             session_id = state.session_id
             finish_response(renderer, state)
-            memory_state = project_state["/memory"]
-            if (state.finished and state.stop_reason == "done" and not temporary
-                    and raw_user is not None and "auto" in memory_state):
-                from .memory import after_turn
+            for command, local_state in project_state.items():
+                if (state.finished and state.stop_reason == "done" and not temporary
+                        and raw_user is not None and "auto" in local_state):
+                    owner = PROJECT_COMMANDS[command][0]
+                    if not plugin_configured(config, owner):
+                        local_state.clear()
+                        continue
+                    after_turn = getattr(interface(owner), "after_turn", None)
+                    if after_turn is None:
+                        continue
 
-                try:
-                    if config.execution_stopped() or await run_disk(store.delegated_from, session_id):
-                        memory_state.clear()
-                    else:
-                        notice = await run_interruptibly(after_turn(
-                            raw_user, config=await active_config(), store=store, session_id=session_id,
-                            temporary=temporary, state=memory_state,
-                        ))
-                        if notice:
-                            feedback(mask_known(notice, known_keys(config)))
-                        elif notice is None:
-                            memory_state.clear()
-                except (ValueError, OSError, RuntimeError) as exc:
-                    memory_state.clear()
-                    feedback(mask_known(str(exc), known_keys(config)), error=True)
+                    try:
+                        if config.execution_stopped() or await run_disk(store.delegated_from, session_id):
+                            local_state.clear()
+                        else:
+                            notice = await run_interruptibly(after_turn(
+                                raw_user, config=await active_config(), store=store, session_id=session_id,
+                                temporary=temporary, state=local_state,
+                            ))
+                            if notice:
+                                feedback(mask_known(notice, known_keys(config)))
+                            elif notice is None:
+                                local_state.clear()
+                    except (ValueError, OSError, RuntimeError) as exc:
+                        local_state.clear()
+                        feedback(mask_known(str(exc), known_keys(config)), error=True)
             if not state.finished:
                 offer_approval = state.stop_reason == "requires_approval"
                 if state.stop_reason == "no_progress":

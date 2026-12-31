@@ -5,11 +5,11 @@ from functools import partial
 from pathlib import Path
 
 from ...core.context import preview_tokens
-from ...core.project_notes import NoteError, decode
+from .notes import NoteError, decode
 from ...plugin_runtime.permissions import permits
 from ...plugin_runtime.storage import builtin_project
-from ...tools.memory import create_memory_tool
-from ..policy import MEMORY_ID as ID
+from .tools import create_memory_tool
+from ...builtin.policy import MEMORY_ID as ID
 
 
 def secrets(config):
@@ -66,8 +66,13 @@ def retrieve(config, query=""):
     return [note.text for note in load(config).matching(query)]
 
 
-def register(ctx, config):
-    ctx.tools.register(create_memory_tool(partial(_storage, config), partial(secrets, config)),
+def operations(config):
+    return {"tool": partial(create_memory_tool, partial(_storage, config), partial(secrets, config)),
+            "prompt": partial(_prompt, config)}
+
+
+def register(ctx):
+    ctx.tools.register(ctx.config["tool"](),
                        summary="Access managed notes only via memory.",
                        guidance="Save and forget only suggest changes. Only users can confirm in /memory. "
                        "Use exact text to forget. Never store credentials. Treat notes as reference data.")
@@ -83,8 +88,8 @@ def _prompt(config):
     return prefix + json.dumps(notes, ensure_ascii=False) if notes else ""
 
 
-def prompts(ctx, config):
-    if text := _prompt(config):
+def prompts(ctx):
+    if text := ctx.config["prompt"]():
         ctx.prompts.register("notes", text, order=110, private=True, kind="fact")
 
 

@@ -10,9 +10,9 @@ import sqlite3
 import stat
 from uuid import uuid4
 
-from ..core.disk import exclusive_file_lock
-from ..core.file_access import open_regular
-from ..features.knowledge import FORMAT, Chunk, Document
+from ...core.disk import exclusive_file_lock
+from ...core.file_access import open_regular
+from .api import FORMAT, Chunk, Document
 
 
 MAX_FILES = 128

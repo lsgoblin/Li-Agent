@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import partial
 from collections.abc import Callable
-from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
+from contextlib import AsyncExitStack, aclosing, asynccontextmanager, nullcontext
 from pathlib import Path
 import asyncio
 import os
@@ -37,7 +37,7 @@ from .harness.services import context_provider, model_adapter, open_store
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.extensions import WorkspaceExtensions, can_borrow_extensions, sources_current
-from .features.subagent import run_delegation
+from .builtin.interfaces import interface
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
 from .harness.runtime import AgentRuntime
@@ -358,6 +358,10 @@ async def decide_approval(
         config = await _disk(bind_workspace, config, request["workspace"])
         return await _execute(task, config, store, initial,
                               on_event=on_event, extension_runtime=extension_runtime, **options)
+
+
+async def run_delegation(*args, **kwargs):
+    return await interface("builtin.subagent").run_delegation(*args, **kwargs)
 
 
 def _child_runner():
@@ -746,3 +750,49 @@ async def summarize_branch(
             item.update(text="", error=f"summary_error:{type(exc).__name__}")
         await _disk(store.save_branch_summary, session_id, item, switching=leaving is not None)
         return item
+
+
+class PrivateRequestError(ValueError):
+    """Safe user-facing rejection from the controlled request path."""
+
+
+async def private_answer(bound, store, session_id, agent, header, sent, compose, verified):
+    """Send a checked, tool-free view without attaching the dialogue history."""
+    from agent_ai.types import StreamResponse
+    from .core.metrics import measured_stream
+    from .core.disk import run_disk
+
+    request = compose(sent)
+
+    async def checked(view, tools):
+        # 额度预留与插件决策可能等待。紧邻模型适配器再次核对授权和实际输入。
+        if await run_disk(verified) != sent or view != compose(sent) or tools:
+            raise PrivateRequestError("发送内容已变化，请重新提问。")
+        async with aclosing(_configured_stream(bound, caps.services)(view, [])) as stream:
+            async for event in stream:
+                yield event
+
+    async def unmetered():
+        security = Security(store, session_id, bound)
+        if security.enabled:
+            raise PrivateRequestError("启用了会话预算或审计，请先打开会话。")
+        async with security.guard("model", "main"), aclosing(checked(request, [])) as stream:
+            async for event in stream:
+                yield event
+
+    reply = StreamResponse(summary=True)
+    async with _model_turn(bound, agent, header, None, False) as (caps, plugins):
+        if not await plugins.allow("before_model_request", purpose="main"):
+            raise PrivateRequestError("宿主或插件拒绝发送。")
+        response = (measured_stream(checked, request, [], store=store, session_id=session_id,
+                                    config=bound, purpose="main") if session_id else unmetered())
+        size = 0
+        async with asyncio.timeout(90), aclosing(response):
+            async for event in response:
+                size += len(event.text)
+                if size > 65536 or not reply.accept(event):
+                    raise PrivateRequestError("模型响应无效，已隐藏。")
+        if reply.error():
+            raise PrivateRequestError("模型未返回完整回答。")
+        await plugins.emit("after_model_response", purpose="main")
+    return "".join(reply.text)

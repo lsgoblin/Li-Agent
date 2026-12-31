@@ -13,7 +13,7 @@ from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.features import subagent
+from coding_agent.plugins.subagent import api as subagent
 from tests.coding_agent.test_delegation import configuration, results, tool, user_task
 
 

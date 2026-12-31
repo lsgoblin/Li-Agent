@@ -54,7 +54,8 @@ def assembly():
         raise ValueError("发行包插件目录字段无效")
     operations = table.get("operations", {})
     if not isinstance(operations, dict) or any(
-            grant not in ("plan", "metrics", "preset.review", "files", "shell", "search") for grant in operations.values()):
+            grant not in ("plan", "metrics", "preset.review", "files", "shell", "search",
+                          "project", "local", "delegate") for grant in operations.values()):
         raise ValueError("宿主操作授权无效")
     return table
 

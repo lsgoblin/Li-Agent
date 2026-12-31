@@ -8,29 +8,20 @@ from ..plugin_runtime.types import API_VERSION, PluginDescriptor, PluginSource
 from .inventory import PACKAGES, DIAGNOSTICS
 from . import compatibility
 from .terminal_commands import HOST_COMMANDS
-from .policy import AGENTS_ID, KNOWLEDGE_ID, MEMORY_ID
+from .inventory import OPERATIONS, INTERFACES
 
 BUILTINS = tuple(
     PluginDescriptor(id="builtin." + name, version=__version__, api_version=API_VERSION,
                      source=PluginSource.BUILTIN, author="Li-Agent", capabilities=tuple(capabilities))
     for name, *capabilities in (
         ("coding", "prompts"),
-        ("memory", "tools", "storage", "prompts", "commands"),
-        ("subagent", "tools"), ("skills", "resources"), ("templates", "resources"),
+        ("skills", "resources"), ("templates", "resources"),
     )
 )
 
 # 既有本地命令增加开关，不向历史会话的模型工具与提示组合追加新成员。
-PROJECT_PLUGINS = tuple(
-    PluginDescriptor(id=key, version=__version__, api_version=API_VERSION,
-                     source=PluginSource.BUILTIN, author="Li-Agent", capabilities=("commands",))
-    for key in (KNOWLEDGE_ID, AGENTS_ID)
-)
-
-PROJECT_COMMANDS = {
-    "/memory": (MEMORY_ID, "查看项目记忆、预览和确认笔记变更"),
-    "/knowledge": (KNOWLEDGE_ID, "管理项目文档索引，检索带出处的内容"),
-}
+PROJECT_PLUGINS = ()
+PROJECT_COMMANDS = {}
 
 
 class CommandAction(Enum):
@@ -45,9 +36,7 @@ class CommandAction(Enum):
 
 PLUGIN_COMMANDS = {}
 
-TOOL_GROUPS = {
-    "memory": "builtin.memory", "delegate_task": "builtin.subagent",
-}
+TOOL_GROUPS = {}
 
 
 @dataclass(frozen=True)
@@ -65,6 +54,8 @@ def _ordered(items, historical):
 
 
 def _catalog():
+    projects = []
+    local = {}
     descriptors = {d.id: d for d in BUILTINS}
     commands, tools = PLUGIN_COMMANDS.copy(), TOOL_GROUPS.copy()
     for key, candidate in PACKAGES.items():
@@ -73,21 +64,26 @@ def _catalog():
             continue
         if key in descriptors or any(key == d.id for d in PROJECT_PLUGINS):
             raise ValueError(f"重复插件 ID：{key}")
-        descriptors[key] = candidate.descriptor
+        if OPERATIONS.get(key) == "local":
+            projects.append(candidate.descriptor)
+        else:
+            descriptors[key] = candidate.descriptor
         for name in manifest.tools:
             if name in tools or compatibility.TOOLS.get(name, key) != key:
                 raise ValueError(f"内置工具归属冲突：{name}")
             tools[name] = key
         for name, description in manifest.help:
-            if (name in commands or name in PROJECT_COMMANDS or name in HOST_COMMANDS
+            if (name in commands or name in local or name in HOST_COMMANDS
                     or compatibility.COMMANDS.get(name, key) != key):
                 raise ValueError(f"内置命令归属冲突：{name}")
-            commands[name] = key, description
+            target = local if OPERATIONS.get(key) in ("project", "local") else commands
+            target[name] = key, description
     return (tuple(_ordered(descriptors, compatibility.PLUGIN_ORDER).values()),
-            _ordered(commands, compatibility.COMMANDS), _ordered(tools, compatibility.TOOLS))
+            _ordered(commands, compatibility.COMMANDS), _ordered(tools, compatibility.TOOLS),
+            tuple(projects), _ordered(local, compatibility.COMMANDS))
 
 
-BUILTINS, PLUGIN_COMMANDS, TOOL_GROUPS = _catalog()
+BUILTINS, PLUGIN_COMMANDS, TOOL_GROUPS, PROJECT_PLUGINS, PROJECT_COMMANDS = _catalog()
 RESERVED_TOOLS = frozenset((*compatibility.TOOLS, *TOOL_GROUPS))
 RESERVED_COMMANDS = frozenset(k[1:] for k in (*HOST_COMMANDS, *compatibility.COMMANDS, *PLUGIN_COMMANDS, *PROJECT_COMMANDS))
 
@@ -104,6 +100,8 @@ def validate_selection(config):
         if item.manifest.provides or not selected(config, key):
             continue
         for dep in item.manifest.requires:
+            if dep in INTERFACES and selected(config, INTERFACES[dep]):
+                continue
             name, version = dep.split("@")
             if version != "1" or not any(dep in c.manifest.provides for c in PACKAGES.values()):
                 raise ValueError(f"服务不可用：{key} → {name}@{version}")

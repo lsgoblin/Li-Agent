@@ -76,17 +76,20 @@ def web_enabled(config, plugin):
 
 
 def selected(config, plugin_id):
-    from .inventory import PACKAGES, DIAGNOSTICS
+    from .inventory import PACKAGES, DIAGNOSTICS, INTERFACES
     if plugin_id in DIAGNOSTICS or not configured(config, plugin_id):
         return False
+    if plugin_id in (AGENTS_ID, MEMORY_ID, KNOWLEDGE_ID, "builtin.subagent") and plugin_id not in PACKAGES:
+        return False
     if plugin_id == AGENTS_ID:
-        return configured(config, "builtin.subagent")
+        delegate = INTERFACES.get("delegation@1")
+        return bool(delegate in PACKAGES and selected(config, delegate))
     if plugin_id == MCP_ID:
         return plugin_id in PACKAGES and mcp_enabled(config)
     if plugin_id in WEB_PLUGINS:
         return plugin_id in PACKAGES and web_enabled(config, plugin_id)
     item = PACKAGES.get(plugin_id)
-    if (plugin_id == MEMORY_ID or item and item.manifest.explicit) and (
+    if item and item.manifest.explicit and (
             config.preset_plugins is None and config.enabled_plugins is None):
         return False
     return plugin_id != MEMORY_ID or memory_granted(config)

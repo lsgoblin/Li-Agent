@@ -6,14 +6,14 @@ import json
 from secrets import token_hex
 from time import monotonic
 
-from ..builtin import memory
-from ..core.disk import run_disk
-from ..core.export import redact, safe_text
-from ..core.project_notes import NoteError
-from ..core.safety import project_only
-from ..features.memory import Proposal, extract, forget, propose, recall, resolve
-from ..harness.preset import apply_preset
-from ..plugin_runtime.discovery import configured
+from . import project as memory
+from ...core.disk import run_disk
+from ...core.export import redact, safe_text
+from .notes import NoteError
+from ...core.safety import project_only
+from .api import Proposal, extract, forget, propose, recall, resolve
+from ...harness.preset import apply_preset
+from ...plugin_runtime.discovery import configured
 
 USAGE = """项目长期记忆用法（需启用 builtin.memory 并授权当前项目，先打开持久会话）
 /memory list 或 /memory recall [关键词]　查看全部或召回最近 5 条
@@ -228,3 +228,12 @@ async def after_turn(raw_user: str, *, config, store, session_id, temporary: boo
     if "auto" not in state:
         return ""
     return await _run(raw_user, config, store, session_id, temporary, state, True)
+
+
+
+def operations(config):
+    return memory.operations(config)
+
+
+def prompt_current(config, preview):
+    return memory.prompt_current(config, preview)

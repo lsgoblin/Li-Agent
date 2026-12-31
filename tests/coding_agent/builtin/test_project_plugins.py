@@ -98,3 +98,15 @@ def register(ctx):
     output = await script(cfg, monkeypatch, capsys, "/forge", "/plan")
     assert Path("invoked").exists() and "forged_notice" not in output
     assert "规划模式已关闭" in output
+
+
+@pytest.mark.parametrize("key,label", [("builtin.agents", "group"), ("builtin.subagent", "/subagents")])
+async def test_absent_delegation_never_starts_empty_parent(host, monkeypatch, capsys, key, label):
+    from coding_agent.builtin.inventory import PACKAGES
+    monkeypatch.delitem(PACKAGES, key)
+    monkeypatch.setattr(chat, "new_delegation_parent", lambda *_: pytest.fail("不应创建空会话"))
+    text = await script(host, monkeypatch, capsys,
+                        '/subagents group start [{"item_id":"demo","task":"inspect","role":"explore"}]')
+    assert "未启用" in text and label not in visible_commands(host).get("/subagents", "")
+    if key == "builtin.subagent":
+        assert "/subagents" not in visible_commands(host)

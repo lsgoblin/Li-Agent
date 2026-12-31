@@ -12,6 +12,7 @@ from uuid import uuid4
 from agent_core.state import PROTECTED_STOPS
 from agent_core.tools import ToolPersistenceError, current_tool_call_id
 
+from ..builtin.interfaces import interface, dependency
 from ..builtin.policy import AGENTS_ID, selected
 from ..config import Config
 from ..core.delegation_log import first_options, group_delivery
@@ -20,23 +21,24 @@ from ..core.export import known_keys, redact
 from ..core.extensions import can_borrow_extensions, sources_current
 from ..core.security import Security, security_report
 from ..core.session import SessionStore
-from ..features import agents, subagent
 from ..plugin_runtime.events import PluginEvents
 from ..plugin_runtime.hooks import filter_result
 from ..plugin_runtime.permissions import READ_ONLY, check_tool
-from ..tools.subagent import delegation_result
 from . import delegation, subagent_roles
 from .builder import AgentBuilder
 from .preset import session_binding
 
 
 def _group_members(group):
+    agents = interface("builtin.agents")
     return tuple(agents.Member(group["group_id"], item["item_id"], item["child_session_id"],
                                item["call_id"], group["step"]) for item in group["items"])
 
 
 def _group_view(store, source, group, secrets, *, active=None, final=False):
     """只采信能和原始子轮对应的父级结果。重开时缺失的成员不能自动排队。"""
+    agents = interface("builtin.agents")
+    subagent = dependency("builtin.agents", "delegation@1")
     members = _group_members(group)
     rows, results = [], []
     delivered = source.state.step >= group["step"]
@@ -71,6 +73,7 @@ def _group_view(store, source, group, secrets, *, active=None, final=False):
 
 
 async def list_groups(parent, config, *, store, group_id=None):
+    agents = interface("builtin.agents")
     source = await _disk(store.snapshot, parent)
     groups = source.header["delegation_groups"]
     if (source.header.get("delegated_from") or source.header.get("imported_from_session_id")
@@ -91,6 +94,7 @@ async def list_groups(parent, config, *, store, group_id=None):
 
 async def stop_group(store, parent, group_id, item_id=None):
     """控制权只在持有原存储实例的前台有效，不从日志恢复。"""
+    agents = interface("builtin.agents")
     return await agents.stop_group(id(store), parent, group_id, item_id)
 
 
@@ -138,6 +142,8 @@ def _group_capacity(store, parent, caps):
 
 
 def _collect_member(store, parent, member, response, reason, secrets, elapsed_ms):
+    agents = interface("builtin.agents")
+    subagent = dependency("builtin.agents", "delegation@1")
     child = member.child_session_id
     with store.claim(child):
         snapshot = store.snapshot(child)
@@ -170,6 +176,9 @@ def _collect_member(store, parent, member, response, reason, secrets, elapsed_ms
 async def send_group(parent: str, items: list[dict], config: Config, *, store: SessionStore,
                      session_config, dispatch_child, on_update=None, extension_runtime=None):
     """Chat 显式发起一组只读新会话，等待整批交付。"""
+    if not selected(config, AGENTS_ID):
+        raise PermissionError(f"{AGENTS_ID} 未启用")
+    agents = interface("builtin.agents")
     items = deepcopy(items)
     agents.validate_items(items)
     with store.claim(parent):
@@ -194,6 +203,8 @@ async def send_group(parent: str, items: list[dict], config: Config, *, store: S
 
 
 async def _run_group(store, source, caps, items, on_update, dispatch_child):
+    agents = interface("builtin.agents")
+    subagent = dependency("builtin.agents", "delegation@1")
     parent = source.state.session_id
     config = caps.config
     secrets = (config.api_key, *known_keys(config))
@@ -274,6 +285,7 @@ async def _run_group(store, source, caps, items, on_update, dispatch_child):
 
 async def deliver_group(parent, group_id, config, *, store, session_config, extension_runtime=None):
     """只补交已有全部成员证据、仅缺最终快照的组。不能补跑或重建被隐藏的正文。"""
+    subagent = dependency("builtin.agents", "delegation@1")
     with store.claim(parent):
         source = await _disk(store.snapshot, parent)
         group = source.header["delegation_groups"].get(group_id)
@@ -305,7 +317,7 @@ async def deliver_group(parent, group_id, config, *, store, session_config, exte
                     raise PermissionError("组成员已撤权，禁止补交。")
                 saved = link["result"]
                 if saved["body"] is not None:
-                    result = delegation_result(item["task"], redact(child.model, secrets), sid, saved["status"],
+                    result = subagent.delegation_result(item["task"], redact(child.model, secrets), sid, saved["status"],
                                                saved["status"], saved["body"], profile=child.child_profile)
                     result.meta.update(delegation_result=saved, delegation_turn=1)
 
