@@ -9,23 +9,12 @@ import stat
 from time import sleep
 
 from ..core.disk import exclusive_file_lock, run_disk, staged_write
+from ..core.session_scope import current_session, session_state as session_state
 from .types import PluginSource
 
 _turn = ContextVar("plugin_turn", default=None)
-_session = ContextVar("plugin_session", default=None)
 _MISSING = object()
 _LIMIT = 256 * 1024
-
-
-@contextmanager
-def session_state(root, session_id, memory=None):
-    binding = [root, session_id, memory]
-    token = _session.set(binding)
-    try:
-        yield
-    finally:
-        binding.clear()  # 子任务可能仍持有创建时的上下文。
-        _session.reset(token)
 
 
 @contextmanager
@@ -211,10 +200,7 @@ def _access_value(plugin_id, origin, project, transient, scope, key, operation, 
     if scope in ("project", "session"):
         identity.append(project)
     if scope == "session":
-        session = _session.get()
-        if not session:
-            raise PermissionError("当前未绑定会话")
-        root, session_id, memory = session
+        root, session_id, memory = current_session()
         identity.extend((str(root), session_id))
     name = _digest(plugin_id, *identity, key)
     if memory is not None:

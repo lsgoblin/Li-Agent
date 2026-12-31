@@ -66,6 +66,17 @@ def test_no_cycle_through_composition_or_plugin_loading(graph):
             assert name not in reachable(graph, name), name
 
 
+def test_session_storage_and_replay_do_not_load_plugins(graph):
+    forbidden = ("coding_agent.builtin", "coding_agent.plugin_runtime", "coding_agent.harness",
+                 "coding_agent.features", "coding_agent.app", "coding_agent.cli")
+    for module in ("session", "memory_session", "session_log", "security_log", "session_scope"):
+        source = "coding_agent.core." + module
+        for target in reachable(graph, source):
+            assert not any(target == name or target.startswith(name + ".") for name in forbidden), (source, target)
+    replay_dependencies = reachable(graph, "coding_agent.core.session_log")
+    assert not replay_dependencies & {"coding_agent.core.session", "coding_agent.core.memory_session"}
+
+
 def test_static_discovery_and_registration_do_not_load_implementations(graph):
     for name in ("coding_agent.plugin_runtime.discovery", "coding_agent.plugin_runtime.loader",
                  "coding_agent.builtin.registry", "coding_agent.builtin.policy"):

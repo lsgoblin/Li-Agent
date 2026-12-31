@@ -1,0 +1,2 @@
+{"version": 1, "session_id": "00000000000000000000000000000001", "task": "样例"}
+{"state": {"messages": [{"role": "user", "content": "样例"}, {"role": "assistant", "content": "完成"}], "step": 1, "tokens_in": 9, "tokens_out": 3, "recent_actions": [], "finished": true, "stop_reason": "done", "summary": "", "summary_until": 0, "summary_error": "", "session_id": "00000000000000000000000000000001"}}

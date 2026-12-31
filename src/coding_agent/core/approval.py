@@ -1,6 +1,5 @@
 """已暂停 Bash 或 MCP 请求的精确绑定；模型工具 Schema 不包含审批参数。"""
 
-from dataclasses import asdict
 import hashlib
 import json
 import re
@@ -13,6 +12,18 @@ from .shell.bash_input import validate_arguments, execution_arguments
 
 class StaleApprovalError(ValueError):
     """决定引用的审批绑定已经失效。"""
+
+
+# 此字段集固定既有审批契约。未来的日志、运行时属性不能隐式改变待批请求的标识。
+_BINDING_FIELDS = (
+    "messages", "step", "tokens_in", "tokens_out", "recent_actions", "finished", "stop_reason",
+    "summary", "summary_until", "summary_error", "session_id", "turn_start_step", "context_error",
+    "summary_pending_until", "summary_attempted_until", "summary_stage", "summary_missing_usage", "prompt_sample",
+)
+
+
+def _binding_state(state: AgentState) -> dict:
+    return {name: getattr(state, name) for name in _BINDING_FIELDS}
 
 
 def approval_request(state: AgentState, workspace: str | None, shell: str | None, *, check_policy: bool = True, execution_binding: dict | None = None, allow_unbound: bool = False) -> dict:
@@ -37,7 +48,7 @@ def approval_request(state: AgentState, workspace: str | None, shell: str | None
                 or not re.fullmatch(r"[0-9a-f]{64}:[0-9a-f]{64}", marker.get("approval_binding", ""))):
             raise ValueError("MCP 审批绑定无效。")
         workspace = str(Path(workspace).resolve())
-        data = json.dumps([asdict(state), workspace], sort_keys=True, allow_nan=False)
+        data = json.dumps([_binding_state(state), workspace], sort_keys=True, allow_nan=False)
         return {"approval_contract": 4, "approval_binding": marker["approval_binding"],
                 "approval_permissions": marker["approval_permissions"], "workspace": workspace,
                 "token": hashlib.sha256(data.encode()).hexdigest(), "call": call, "arguments": args}
@@ -67,7 +78,7 @@ def approval_request(state: AgentState, workspace: str | None, shell: str | None
         actual = raw if execution_binding is None else SafetyPolicy(execution_binding["cwd"]).check_command(execution_binding["command"])
         if raw is Decision.DENY or actual is Decision.DENY or Decision.ASK not in (raw, actual):
             raise ValueError("该命令不属于可审批的 ASK 请求；拒绝规则不能被批准绕过。")
-    payload = {"state": asdict(state), "workspace": workspace, "shell": shell}
+    payload = {"state": _binding_state(state), "workspace": workspace, "shell": shell}
     if state.prompt_sample is None:  # 保持既有审批快照的绑定字节不变。
         payload["state"].pop("prompt_sample")
     if execution_binding is not None:
