@@ -1,0 +1,12 @@
+id = "builtin.review"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["commands", "prompts"]
+tools = []
+commands = ["/review"]
+requires = []
+optional = []
+provides = []
+[help]
+"/review" = "在新会话审查指定范围：/review [范围]"

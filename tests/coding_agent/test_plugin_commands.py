@@ -5,7 +5,7 @@ from pathlib import Path
 
 from coding_agent import app
 from coding_agent.cli import chat
-from coding_agent.builtin.usage_monitor import report
+from coding_agent.plugins.usage_monitor.plugin import report
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 
@@ -25,15 +25,14 @@ async def script(config, monkeypatch, capsys, *commands):
 
 
 async def test_builtin_command_uses_registry(host, monkeypatch, capsys):
-    from coding_agent.builtin import commands
+    from coding_agent.plugins.plan import plugin as plan
 
     def register(ctx):
-        ctx.commands.register("sample", "sample", lambda args, config, *_: (config, "registry-result", None))
+        if ctx.commands:
+            ctx.commands.register("plan", "sample", lambda args, fact: (None, "registry-result", None))
 
-    monkeypatch.setitem(commands.PLUGIN_COMMANDS, "/sample", ("builtin.plan", "sample"))
-    monkeypatch.setitem(commands.ENTRIES, "builtin.plan", register)
-    monkeypatch.setitem(chat.COMMANDS, "/sample", "sample")
-    assert "registry-result" in await script(host, monkeypatch, capsys, "/sample")
+    monkeypatch.setattr(plan, "register", register)
+    assert "registry-result" in await script(host, monkeypatch, capsys, "/plan")
 
 
 async def test_chat_management_and_request(host, monkeypatch, capsys):

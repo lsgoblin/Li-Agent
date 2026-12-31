@@ -8,7 +8,7 @@ from itertools import chain
 from ..plugin_runtime.services import ServicePlan
 
 from ..builtin.policy import selected
-from ..builtin.registry import ToolInfo
+from ..builtin.registry import PACKAGES, TOOL_GROUPS, ToolInfo
 
 from ..config import Config
 from ..core.builtin_commands import COMMAND_NAMES
@@ -91,9 +91,11 @@ class AgentRuntime:
                     continue
                 if name in {"delegate_task", "read_image", *WEB_TOOLS} and name not in builtin_names:
                     continue
-                if delegated and (name in {"memory", "todo", *WEB_TOOLS} or name not in builtin_names):
+                item = PACKAGES.get(TOOL_GROUPS.get(name))
+                restricted = item.manifest.restricted if item else ()
+                if delegated and ("child" in restricted or name in {"memory", *WEB_TOOLS} or name not in builtin_names):
                     continue
-                if scoped and (name not in builtin_names or name in {"todo", "memory"}):
+                if scoped and ("workspace" in restricted or name not in builtin_names or name == "memory"):
                     continue
                 bound = replace(tool, parameters=deepcopy(tool.parameters))
                 if name == "delegate_task":

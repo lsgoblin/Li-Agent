@@ -55,15 +55,9 @@ def contribute(config, capability, entries, publish, *, inputs=None):
         publish(owner, *args, **kwargs)
 
 
-def task_storage(config, *, read_only=False):
-    """工具和命令使用同一个会话键，宿主负责在每次访问时复核权限。"""
-    from ..plugin_runtime.storage import session_operation
-    return session_operation(config, "builtin.todo", "tasks", read_only=read_only)
-
-
 def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fallback_encoding, discovery_tools,
                    skill_catalog, config, delegation, close_callbacks):
-    from . import filesystem, memory, search, shell, subagent, todo
+    from . import filesystem, memory, search, shell, subagent
 
     entries = {
         "builtin.filesystem": lambda ctx: filesystem.register(ctx, workspace_root, skill_catalog),
@@ -73,13 +67,24 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
         from . import web
         for plugin in WEB_PLUGINS:
             entries[plugin] = lambda ctx: web.register(ctx, config, close_callbacks)
-        entries["builtin.todo"] = lambda ctx: todo.register(ctx, task_storage(config))
+        for key, candidate in PACKAGES.items():
+            if candidate.manifest.tools:
+                entries[key] = None
         entries["builtin.memory"] = lambda ctx: memory.register(ctx, config)
     if discovery_tools:
         entries["builtin.search"] = lambda ctx: search.register(ctx, workspace_root)
     if delegation:
         entries["builtin.subagent"] = subagent.register
-    contribute(config, "tools", entries, publish)
+
+    def inputs(descriptor):
+        from ..plugin_runtime.storage import session_operation
+        if item := PACKAGES.get(descriptor.id):
+            key = item.manifest.session_key
+            if key:
+                return {"session": session_operation(config, descriptor.id, key)}
+        return {}
+
+    contribute(config, "tools", entries, publish, inputs=inputs)
 
 
 def discover_resource(config, plugin_id, scan, empty):
@@ -96,17 +101,17 @@ def discover_resource(config, plugin_id, scan, empty):
 
 
 def register_prompts(registry, config, tools, *, include_coding=True, delegated=False):
-    from . import coding, memory, plan, review
+    from . import coding, memory
 
     entries = {}
     if include_coding:
         writable = bool({"edit", "write", "bash"}.intersection(tools))
         entries["builtin.coding"] = partial(coding.register, writable=writable, delegated=delegated)
     if config is not None:
-        if config.preset == "review":
-            entries["builtin.review"] = review.register
+        for key, item in PACKAGES.items():
+            if "prompts" in item.descriptor.capabilities:
+                entries[key] = None
         if "memory" in tools:
             entries[memory.ID] = lambda ctx: memory.prompts(ctx, config)
-        if config.plan_mode:
-            entries["builtin.plan"] = plan.register
-    contribute(config, "prompts", entries, registry.add)
+    contribute(config, "prompts", entries, registry.add,
+               inputs=lambda _: {"plan_mode": config.plan_mode, "preset": config.preset} if config else {})

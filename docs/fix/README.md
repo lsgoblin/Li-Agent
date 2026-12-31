@@ -192,8 +192,9 @@
 | [FIX-176](#fix-176) | 缺陷 | 磁盘新建会话接受无效端点标识 | 2027-01-01 | 已修 |
 | [FIX-177](#fix-177) | 缺陷 | 替代循环漏报启动时 RPC 持续等待 | 2027-01-01 | 已修 |
 | [FIX-178](#fix-178) | 缺陷 | 项目记忆未获授权时显式停用仍显示命令 | 2027-01-01 | 已修 |
-| [FIX-179](#fix-179) | 缺陷 | 移除未选中的 Todo 后最小会话不能启动 | 2027-01-01 | 待修 |
+| [FIX-179](#fix-179) | 缺陷 | 移除未选中的 Todo 后最小会话不能启动 | 2027-01-01 | 已修 |
 | [FIX-180](#fix-180) | 缺陷 | 会话锁释放后已准备的工具仍可使用 | 2027-01-01 | 已修 |
+| [FIX-181](#fix-181) | 缺陷 | 激活期的工具和发行清单可能占用保留名 | 2027-01-01 | 已修 |
 
 ---
 
@@ -1502,10 +1503,16 @@
 
 ## FIX-179 移除未选中的 Todo 后最小会话不能启动
 
-- 2027-01-01，待修。在 a909d2b 移除 builtin/todo 或 tools/todo 后，minimal 构造轮次在集中导入时分别抛出 ImportError 和 ModuleNotFoundError，见[缺包对照](../history/log-20270101-plugin-packages.md#实测现状)。
+- 2027-01-01，已修。在 a909d2b 移除 builtin/todo 或 tools/todo 后，minimal 构造轮次在集中导入时分别抛出 ImportError 和 ModuleNotFoundError，见[缺包对照](../history/log-20270101-plugin-packages.md#实测现状)。
 
 <a id="fix-180"></a>
 
 ## FIX-180 会话锁释放后已准备的工具仍可使用
 
 - 2027-01-01，已修。在有效轮次内更换会话锁后，已准备的操作可能作用于另一份会话数据。见[持锁范围测试](../../tests/coding_agent/plugin_runtime/test_mount.py)。
+
+<a id="fix-181"></a>
+
+## FIX-181 激活期的工具和发行清单可能占用保留名
+
+- 2027-01-01，已修。R8 审查时旧扩展可以在激活期间登记保留工具，新发行清单可以覆盖 /help。两例已由[注册与挂载测试](../../tests/coding_agent/plugin_runtime/test_mount.py)核验。

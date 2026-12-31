@@ -1,0 +1,12 @@
+id = "builtin.usage_monitor"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["commands"]
+tools = []
+commands = ["/usage"]
+requires = []
+optional = []
+provides = []
+[help]
+"/usage" = "查看会话请求用量和耗时（需启用 builtin.usage_monitor）"

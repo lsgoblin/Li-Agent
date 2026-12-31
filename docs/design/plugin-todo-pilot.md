@@ -1,6 +1,6 @@
 # Todo 独立插件迁移试点
 
-**提案 · HAR-R7～R9**　以 `a909d2b` 为基线。以下目录、装配和验收步骤尚待实施。清单约定见[独立插件设计](plugin-packages.md#manifest)，阶段范围见[计划](../product/roadmap.md#plugin-migration)。
+**迁移对照 · HAR-R7～R9**　以 `a909d2b` 为基线。实际入口为[注册函数](../../src/coding_agent/plugins/todo/plugin.py)和[清单](../../src/coding_agent/plugins/todo/plugin.toml)。清单约定见[独立插件设计](plugin-packages.md#manifest)，阶段范围见[计划](../product/roadmap.md#plugin-migration)。
 
 **完成标准**　在隔离副本里移除 Todo 目录及其装配引用，重新安装后，其他功能仍能启动、读取文件和追问。装回同一版本后，原会话能用 `/todo` 读出原清单。两个方向都无需修改宿主代码。
 
@@ -13,8 +13,8 @@
 | --- | --- |
 | [内置清单](../../src/coding_agent/builtin/registry.py) | `BUILTINS` 固定 ID、版本、能力和顺序，`TOOL_GROUPS` 固定工具归属与位置，`PLUGIN_COMMANDS` 固定命令和帮助，`CommandAction.TODO` 指定专用动作。迁走声明和帮助，撤去专用动作 |
 | [启用策略](../../src/coding_agent/builtin/policy.py)与[轮次过滤](../../src/coding_agent/harness/runtime.py) | `selected` 对 Todo 默认关闭，轮次按名称剔除子会话和工作区受限的工具。改用通用的显式选择、作用域和权限约束 |
-| [贡献装配](../../src/coding_agent/builtin/contributions.py)与[内置入口](../../src/coding_agent/builtin/todo/__init__.py) | 集中导入 Todo，`task_storage` 绑定固定键，入口发布工具说明、使用指导和命令解析。由插件申请受限操作并注册 |
-| [工具实现](../../src/coding_agent/tools/todo/__init__.py) | 工厂、参数声明、校验、读写和进度格式移入插件。每次创建独立参数副本，沿用异步磁盘调用 |
+| [贡献装配](../../src/coding_agent/builtin/contributions.py)与旧 `builtin/todo` | 集中导入 Todo，`task_storage` 绑定固定键，入口发布工具说明、使用指导和命令解析。由插件申请受限操作并注册 |
+| 旧 `tools/todo` | 工厂、参数声明、校验、读写和进度格式移入插件。每次创建独立参数副本，沿用异步磁盘调用 |
 | [命令分发](../../src/coding_agent/builtin/commands.py) | 直接导入工具和解析函数，按名称传入会话存在性，再匹配来源与动作、持锁读取。迁走解析和格式化，宿主统一核对来源与会话、执行受限读取 |
 
 集中表的消费者也须迁移。按下列用途区分可用能力和历史名称，不能只删表项。
@@ -42,7 +42,7 @@
 
 ### R9　一次切换 Todo
 
-目标目录为 `src/coding_agent/plugins/todo/`。只有注册入口接触注册上下文。
+插件目录为 `src/coding_agent/plugins/todo/`。只有注册入口接触注册上下文。
 
 | 文件 | 职责 |
 | --- | --- |
@@ -57,7 +57,7 @@
 <a id="checks"></a>
 ## 3. 验收矩阵
 
-以下均为实施时要执行的检查。每项记录配置、实际调用和写入次数、预期与实测差异。
+核验结果见[验收记录](../history/log-20270101-plugin-packages.md#har-r9)。每项记录配置、实际调用和写入次数、预期与实测差异。
 
 | 场景 | 通过条件 |
 | --- | --- |

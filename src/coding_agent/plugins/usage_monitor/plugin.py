@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from ...core.metrics import usage_totals
-from ..registry import CommandAction
+from ...builtin.registry import CommandAction
 
 
 def report(items):
@@ -27,4 +27,9 @@ def report(items):
 def command(args, _):
     if args:
         raise ValueError("用法：/usage")
-    return CommandAction.USAGE, "", None
+    return CommandAction.READ_METRICS, "", None
+
+
+def register(ctx):
+    if ctx.commands:
+        ctx.commands.register("usage", ctx.config["help"]["/usage"], command, render=report)

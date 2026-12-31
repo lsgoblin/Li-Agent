@@ -60,7 +60,7 @@ async def test_independent_plugins_share_factory_only():
         API_VERSION, PluginContext, PluginDescriptor, PluginSource, register_plugins,
     )
     from coding_agent.plugin_runtime.registry import Registration
-    from coding_agent.tools.todo import create_todo_tool
+    from coding_agent.plugins.todo.tools import create_todo_tool
 
     registries = {}
 

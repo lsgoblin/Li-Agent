@@ -76,7 +76,8 @@ def web_enabled(config, plugin):
 
 
 def selected(config, plugin_id):
-    if not configured(config, plugin_id):
+    from .inventory import PACKAGES, DIAGNOSTICS
+    if plugin_id in DIAGNOSTICS or not configured(config, plugin_id):
         return False
     if plugin_id == AGENTS_ID:
         return configured(config, "builtin.subagent")
@@ -84,6 +85,8 @@ def selected(config, plugin_id):
         return mcp_enabled(config)
     if plugin_id in WEB_PLUGINS:
         return web_enabled(config, plugin_id)
-    if plugin_id in ("builtin.todo", MEMORY_ID) and config.preset_plugins is None and config.enabled_plugins is None:
+    item = PACKAGES.get(plugin_id)
+    if (plugin_id == MEMORY_ID or item and item.manifest.explicit) and (
+            config.preset_plugins is None and config.enabled_plugins is None):
         return False
     return plugin_id != MEMORY_ID or memory_granted(config)

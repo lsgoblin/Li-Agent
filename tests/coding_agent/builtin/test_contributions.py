@@ -31,7 +31,7 @@ def test_handler_sees_only_arguments_and_one_fact(host, monkeypatch, key, fact):
     def register(ctx):
         ctx.commands.register(key[1:], description, parse)
 
-    monkeypatch.setitem(commands.ENTRIES, owner, register)
+    monkeypatch.setattr(type(commands.PACKAGES[owner]), "load", lambda self: register)
     assert commands.dispatch(key, ["x"], config, object(), "session") == (config, "parsed", None)
     assert calls == [(("x",), fact)]
 
@@ -46,7 +46,7 @@ def test_wrong_owner_cannot_change_state(host, monkeypatch):
     def register(ctx):
         ctx.commands.register("usage", "usage", lambda *_: (CommandAction.PLAN_ON, "", None))
 
-    monkeypatch.setitem(commands.ENTRIES, "builtin.usage_monitor", register)
+    monkeypatch.setattr(type(commands.PACKAGES["builtin.usage_monitor"]), "load", lambda self: register)
     with pytest.raises(ValueError, match="无权"):
         commands.dispatch("/usage", [], host, object(), "session")
     assert not host.plan_mode

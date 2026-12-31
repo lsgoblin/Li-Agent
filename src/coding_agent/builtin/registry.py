@@ -5,7 +5,7 @@ from enum import Enum, auto
 
 from .. import __version__
 from ..plugin_runtime.types import API_VERSION, PluginDescriptor, PluginSource
-from ..plugin_runtime.official import installed
+from .inventory import PACKAGES, DIAGNOSTICS
 from . import compatibility
 from .terminal_commands import HOST_COMMANDS
 from .policy import AGENTS_ID, KNOWLEDGE_ID, MEMORY_ID
@@ -15,10 +15,8 @@ BUILTINS = tuple(
                      source=PluginSource.BUILTIN, author="Li-Agent", capabilities=tuple(capabilities))
     for name, *capabilities in (
         ("coding", "prompts"), ("filesystem", "tools"), ("shell", "tools"), ("search", "tools"),
-        ("todo", "tools", "commands", "storage"), ("plan", "commands", "prompts"),
-        ("review", "commands", "prompts"), ("memory", "tools", "storage", "prompts", "commands"),
+        ("memory", "tools", "storage", "prompts", "commands"),
         ("subagent", "tools"), ("skills", "resources"), ("templates", "resources"),
-        ("usage_monitor", "commands"),
         ("web_fetch", "tools", "network"), ("web_search", "tools", "network"),
         ("browser", "tools", "network"),
         ("mcp", "tools", "subprocess"),
@@ -43,22 +41,17 @@ class CommandAction(Enum):
 
     PLAN_ON = auto()
     PLAN_OFF = auto()
-    REVIEW = auto()
-    TODO = auto()
-    USAGE = auto()
+    USE_PRESET = auto()
+    READ_SESSION = auto()
+    READ_METRICS = auto()
 
 
-PLUGIN_COMMANDS = {
-    "/usage": ("builtin.usage_monitor", "查看会话请求用量和耗时（需启用 builtin.usage_monitor）"),
-    "/plan": ("builtin.plan", "查看或切换计划模式：/plan [on|off]"),
-    "/todo": ("builtin.todo", "查看当前会话待办"),
-    "/review": ("builtin.review", "在新会话审查指定范围：/review [范围]"),
-}
+PLUGIN_COMMANDS = {}
 
 TOOL_GROUPS = {
     "read": "builtin.filesystem", "read_image": "builtin.filesystem", "edit": "builtin.filesystem", "bash": "builtin.shell",
     "write": "builtin.filesystem", "grep": "builtin.search", "find": "builtin.search",
-    "todo": "builtin.todo", "memory": "builtin.memory",
+    "memory": "builtin.memory",
     "web_fetch": "builtin.web_fetch", "web_search": "builtin.web_search", "browser": "builtin.browser",
     "ls": "builtin.search", "delegate_task": "builtin.subagent",
 }
@@ -101,7 +94,6 @@ def _catalog():
             _ordered(commands, compatibility.COMMANDS), _ordered(tools, compatibility.TOOLS))
 
 
-PACKAGES, DIAGNOSTICS = installed()
 BUILTINS, PLUGIN_COMMANDS, TOOL_GROUPS = _catalog()
 RESERVED_TOOLS = frozenset((*compatibility.TOOLS, *TOOL_GROUPS))
 RESERVED_COMMANDS = frozenset(k[1:] for k in (*HOST_COMMANDS, *compatibility.COMMANDS, *PLUGIN_COMMANDS, *PROJECT_COMMANDS))

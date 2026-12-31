@@ -42,8 +42,9 @@ Li-Agent/
 │       │   ├── memory/        # 候选、合并、召回与遗忘
 │       │   └── subagent/      # 单层委派、审批接续与取消收尾
 │       ├── prompts/           # 提示词组装与预览
-│       ├── tools/              # filesystem、search、shell、memory、todo、web、subagent、mcp
-│       ├── builtin/            # 按插件组合并注册
+│       ├── tools/              # filesystem、search、shell、memory、web、subagent、mcp
+│       ├── plugins/            # 发行包内的功能实现、清单和受信装配表
+│       ├── builtin/            # 受信授权、名称和贡献装配
 │       ├── plugin_runtime/     # 发现、授权与生命周期
 │       ├── harness/
 │       │   ├── __init__.py
@@ -163,6 +164,8 @@ CLI、SDK 和 RPC 共用应用入口。默认组合由 `harness/builder.py` 绑�
 `AgentRuntime.turn` 复制并筛选工具声明，输入预检和执行共享技能目录、规则、工具顺序与提示词。`AgentCapabilities.execution_tools` 从这份声明生成执行表，绑定同一轮的会话权限和已声明的委派回调。独立预览、已结束或已绑定的轮次不能再绑定会话。退出时先关闭 `ToolScope`，随后释放本轮资源。借入的聊天扩展由原宿主清理，子会话不加载用户或项目扩展。
 
 **工具与插件**　`tools/` 提供可独立构造的工具，负责参数、执行和结果转换。`builtin/registry.py` 保存静态清单与工具归属，`builtin/policy.py` 核验启用条件，`builtin/contributions.py` 为工具、提示段和资源提供者注入依赖。`harness/tool_registry.py` 核对注册贡献的归属和配置，`harness/runtime.py` 按当前权限、委派身份等条件筛选并绑定工具。
+
+**发行包候选**　宿主从 `plugins/catalog.toml` 获取允许安装的标识，按标识定位静态清单。旧版顺序和审计名称保存在 `builtin/compatibility.py`。只有选中的贡献可以进入注册批次，命令处理器只接收解析所需的事实。会话读写操作由宿主绑定到当前工具权限或一次只读锁。
 
 **插件授权与发布**　用户及项目的 `.coding-agent/plugins/` 由 `plugin_runtime/discovery.py` 读取静态 JSON 描述，支持同名单文件和带 `plugin.json`、`plugin.py` 的目录。宿主确定来源，拒绝重复 ID、伪造来源、非法版本和越界链接。新入口执行前同时要求项目可执行授权及本项目 `Config.plugin_grants` 对来源和 ID 的明确授权。旧项目 `register(registry)` 和已启用的本地 wheel 仍由原入口与索引校验，资源授权不能替代执行授权。所有进程内 Python 代码都必须受信，接口检查无法限制任意 Python 副作用。
 

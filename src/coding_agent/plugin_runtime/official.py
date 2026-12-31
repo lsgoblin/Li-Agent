@@ -45,10 +45,20 @@ class Installed:
         return module.register
 
 
-def installed():
+def assembly():
     table = tomllib.loads(installed_bytes(ROOT / "catalog.toml").decode("utf-8"))
-    if table.keys() != {"plugins", "services"}:
+    if table.keys() - {"operations"} != {"plugins", "services"}:
         raise ValueError("发行包插件目录字段无效")
+    operations = table.get("operations", {})
+    if not isinstance(operations, dict) or any(
+            grant not in ("plan", "metrics", "preset.review") for grant in operations.values()):
+        raise ValueError("宿主操作授权无效")
+    return table
+
+
+def installed():
+    table = assembly()
+    table.pop("operations", None)
     accepted, issues = {}, {}
     for group, keys in table.items():
         if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):

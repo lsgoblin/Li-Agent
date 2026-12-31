@@ -1,0 +1,12 @@
+id = "builtin.plan"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["commands", "prompts"]
+tools = []
+commands = ["/plan"]
+requires = []
+optional = []
+provides = []
+[help]
+"/plan" = "查看或切换计划模式：/plan [on|off]"
