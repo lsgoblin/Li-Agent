@@ -1,0 +1,3 @@
+# Explicit installation list. Adding a directory alone grants no execution.
+plugins = []
+services = []

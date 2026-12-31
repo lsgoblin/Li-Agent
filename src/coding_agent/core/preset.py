@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 
 from ..builtin.policy import selected
-from ..builtin.registry import BUILTINS
+from ..builtin.registry import BUILTINS, validate_selection
 from ..plugin_runtime.discovery import discover
 from ..plugin_runtime.permissions import authorized
 from .extensions import _extension_entry, _package_sources
@@ -41,6 +41,7 @@ def _intersection(current, requested):
 
 
 def _signature(config, preset):
+    validate_selection(config)
     root = config._bound_root
     packages, _ = _package_sources(root, config)
     candidates, _ = discover(root, config, packages)

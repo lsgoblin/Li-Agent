@@ -1,5 +1,7 @@
 """按原有顺序发布内置插件的工具声明和执行绑定。"""
 
+from contextlib import AsyncExitStack
+
 from agent_core.tools import ToolRegistry
 
 from ..builtin.contributions import register_tools
@@ -14,8 +16,10 @@ class BuiltinTools(ToolRegistry):
         self.close_callbacks = []
 
     async def aclose(self):
-        while self.close_callbacks:
-            await self.close_callbacks.pop()()
+        async with AsyncExitStack() as stack:
+            for close in self.close_callbacks:
+                stack.push_async_callback(close)
+            self.close_callbacks.clear()
 
 
 def build_default_registry(

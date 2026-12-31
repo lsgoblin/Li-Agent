@@ -459,7 +459,7 @@ def load_workspace_extensions(
         for runtime in group._runtimes():
             if runtime.module_name is not None:
                 diagnostics += runtime.add_tools(registry)
-    except asyncio.CancelledError:
+    except BaseException:
         # 取消的候选实例自行释放，这里回收此前已激活的入口和包。
         group.cleanup()
         raise

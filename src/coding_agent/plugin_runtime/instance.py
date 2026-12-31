@@ -236,9 +236,16 @@ class ExtensionRuntime:
             self.module_name = None
         self.active = False
 
+    def conflicts(self):
+        from ..builtin.registry import RESERVED_TOOLS
+        return next((n for n in self.tools.names() if n in RESERVED_TOOLS or n.startswith("mcp__")), None)
+
     def add_tools(self, registry: ToolRegistry) -> tuple[ExtensionDiagnostic, ...]:
         if self.path is None:
             return ()
+        if name := self.conflicts():
+            self.cleanup()
+            return (self._warning(f"扩展工具与保留工具重名：{name}"),)
         diagnostics = []
         loaded = []
         existing = set(registry.names())
@@ -280,11 +287,15 @@ class ExtensionRegistry:
     ) -> None:
         self.tools = tools
         self.runtime = runtime
-        self.runtime.reserved_commands = _reserved_keys(reserved_commands)
+        from ..builtin.registry import RESERVED_COMMANDS
+        self.runtime.reserved_commands = _reserved_keys(reserved_commands) | RESERVED_COMMANDS
 
     def register(self, tool: Tool) -> Tool:
         if not isinstance(tool, Tool):
             raise TypeError("扩展只能注册 Tool 实例")
+        from ..builtin.registry import RESERVED_TOOLS
+        if tool.name in RESERVED_TOOLS or tool.name.startswith("mcp__"):
+            raise ExtensionRegistrationError(f"扩展工具与保留工具重名：{tool.name}")
         return self.tools.register(tool)
 
     def get(self, name: str) -> Tool:

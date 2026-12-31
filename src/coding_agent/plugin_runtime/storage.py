@@ -212,3 +212,38 @@ def _access_value(plugin_id, origin, project, transient, scope, key, operation, 
             memory.pop(name, None)
         return None
     return _file(_storage_path(plugin_id, name), operation, data)
+
+
+_access = ContextVar("session_key_access", default=None)
+
+
+@contextmanager
+def tool_access(config, name, allowed):
+    """Revoke inherited task contexts when one authorised execution returns."""
+    binding = [config, name, allowed]
+    token = _access.set(binding)
+    try:
+        yield
+    finally:
+        binding.clear()
+        _access.reset(token)
+
+
+def session_operation(config, owner, key, *, read_only=False):
+    """An opaque operation bound to one owner and one key. Commands can only read."""
+    from ..builtin.registry import TOOL_GROUPS
+    from ..core.session_scope import claim_active
+
+    def access(*, default=None, value=_MISSING):
+        if read_only:
+            if value is not _MISSING or not active():
+                raise PermissionError("无权修改会话状态")
+        else:
+            binding = _access.get()
+            if (not binding or binding[0] is not config or TOOL_GROUPS.get(binding[1]) != owner
+                    or not binding[2]()):
+                raise PermissionError("工具未获当前轮次授权")
+        return builtin_value(config, owner, "session", key, value=value, default=default)
+
+    active = claim_active() if read_only else None
+    return access

@@ -24,3 +24,11 @@ def current_session():
     if not binding:
         raise PermissionError("当前未绑定会话")
     return tuple(binding)
+
+
+def claim_active():
+    """Capture one lease, not just the session ID, which can be reopened."""
+    binding = _session.get()
+    if not binding:
+        raise PermissionError("当前未绑定会话")
+    return lambda: bool(binding) and _session.get() is binding

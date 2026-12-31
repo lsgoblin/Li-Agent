@@ -65,6 +65,9 @@ def register_entry(
         else:
             register_plugins([(collector.descriptor, register)],
                              context_factory=lambda _: registration_context(collector, api, config))
+        # Legacy entries may have accessed the old public registry directly.
+        if name := collector.conflicts():
+            raise ExtensionRegistrationError(f"扩展工具与保留工具重名：{name}")
     except asyncio.CancelledError:
         collector.clear()
         raise
@@ -78,6 +81,9 @@ def register_entry(
         activation_error = collector.activate()
         if activation_error is not None:
             return tuple(collector.diagnostics)
+        if name := collector.conflicts():
+            collector.cleanup()
+            return (collector._warning(f"扩展工具与保留工具重名：{name}"),)
     return ()
 
 

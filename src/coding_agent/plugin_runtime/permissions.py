@@ -17,7 +17,7 @@ READ_ONLY = frozenset({"read", "read_image", "find", "grep", "ls"})
 
 def permits(config, name):
     from ..builtin.policy import selected
-    from ..builtin.registry import TOOL_GROUPS
+    from ..builtin.registry import TOOL_GROUPS, RESERVED_TOOLS
     if config.execution_stopped():
         return False
     if config._delegated_tools is not None and name not in config._delegated_tools:
@@ -27,7 +27,7 @@ def permits(config, name):
         return False
     if name == "read_image" and not config.image_input_supported:
         return False
-    if name in TOOL_GROUPS and not selected(config, TOOL_GROUPS[name]):
+    if name in RESERVED_TOOLS and (name not in TOOL_GROUPS or not selected(config, TOOL_GROUPS[name])):
         return False
     return (config.effective_permissions != "read-only" or name in READ_ONLY) and (
         config.allowed_tools is None or name in config.allowed_tools)
@@ -61,6 +61,7 @@ class ToolScope:
         self.config = config
         self.extensions = extensions
         self.security = None
+        self._claim = None
         self._enabled = activate
         self._bindings = {}
         self._owners = tuple(r for r in extensions._runtimes() if r.active)
@@ -74,12 +75,23 @@ class ToolScope:
         self._bindings.clear()
 
     def _available(self):
-        return self._enabled and all(r.active for r in self._owners)
+        return (self._enabled and (self.security is None or self._claim())
+                and all(r.active for r in self._owners))
 
     def bind_session(self, security):
         """预览、已释放或已绑定的轮次不能领取新的会话执行权限。"""
         if not self._available() or self.security is not None or security.config is not self.config:
             raise PermissionError("当前轮次不能绑定会话")
+        from ..core.session_scope import claim_active, current_session
+        try:
+            root, session, _ = current_session()
+        except PermissionError:
+            # Callers may inspect a detached table, but cannot execute it.
+            self._claim = lambda: False
+        else:
+            if (root, session) != (security.store.root, security.session):
+                raise PermissionError("当前轮次的持锁会话不匹配")
+            self._claim = claim_active()
         self.security = security
 
     async def prepare(self, bound, arguments):
@@ -136,7 +148,9 @@ class ToolScope:
                     return ToolResult(False, "轮次已结束或授权已失效")
                 audit.info("tool=%r phase=dispatch", name)
                 try:
-                    result = await execute(**arguments, **updates)
+                    from .storage import tool_access
+                    with tool_access(self.config, name, still_allowed):
+                        result = await execute(**arguments, **updates)
                 except BaseException:
                     await self._record(name, "unknown", request)
                     audit.info("tool=%r phase=unknown", name)

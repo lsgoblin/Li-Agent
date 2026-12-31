@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 
 from agent_core import tools as api
-from ..builtin.registry import TOOL_GROUPS
+from ..builtin.registry import RESERVED_TOOLS
 from ..config import read_settings
 from ..core.disk import run_disk
 from ..core.shell.local_bash import linux_backend
@@ -138,7 +138,7 @@ def isolated_tools(config):
         return [], ()
     grants = _settings(config)
     candidates, _ = discover(root, config)
-    tools, warnings, names = [], [], set(TOOL_GROUPS)
+    tools, warnings, names = [], [], set(RESERVED_TOOLS)
     for item in candidates.values():
         try:
             pin = _candidate(config, item, grants)

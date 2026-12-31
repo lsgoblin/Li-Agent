@@ -23,7 +23,7 @@ def _account(state, now):
 
 
 def _validate(state):
-    from ..builtin.registry import TOOL_GROUPS
+    from ..builtin.registry import RESERVED_TOOLS
     if isinstance(state, dict) and "children" in state:
         children = state["children"]
         if not isinstance(children, dict) or any(
@@ -44,7 +44,7 @@ def _validate(state):
             or any(type(state[k]) is not int or state[k] < 0 for k in ("model", "tool"))):
         raise ValueError("安全记录损坏")
     sources = {"model": {"main", "summary", "branch_summary", "effort"},
-               "tool": {*TOOL_GROUPS, "approved_bash", "mcp", "extension"}}
+               "tool": {*RESERVED_TOOLS, "approved_bash", "mcp", "extension"}}
     phases = {"proposed", "denied", "dispatch", "revoked", "pending", "success", "failure", "unknown",
               "stopped", "exhausted", "cleanup", "time_exhausted", "parallel_limit", "stop_cancelled", "time_cancelled"}
     for item in state["events"]:
@@ -118,10 +118,10 @@ class Security:
         return request
 
     async def _record(self, kind, source, phase, request, *, reserve=False):
-        from ..builtin.registry import TOOL_GROUPS
+        from ..builtin.registry import RESERVED_TOOLS
         if kind == "model" and source not in {"main", "summary", "branch_summary", "effort"}:
             source = "summary"
-        if kind == "tool" and source not in TOOL_GROUPS and source != "approved_bash":
+        if kind == "tool" and source not in RESERVED_TOOLS and source != "approved_bash":
             source = "mcp" if source.startswith("mcp__") else "extension"
         limit = self.config.max_model_requests if kind == "model" else self.config.max_tool_calls
 

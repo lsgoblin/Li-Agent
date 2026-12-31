@@ -67,3 +67,5 @@ def make_session(config: Config):
 [静态读取器](../../src/coding_agent/plugin_runtime/manifest.py)只从安装目录的 `plugins/<ID 去掉 builtin 前缀后的分段>/plugin.toml` 读取最多 64 KiB 的 UTF-8 清单。清单不可指定来源。入口固定为 `plugin.py:register`。版本、API、静态能力、命令帮助、工具名及服务主版本须通过校验。命令和工具分别需要 commands 和 tools，动态 MCP 前缀保留。只有宿主指定的服务目录可声明 provides。
 
 `explicit` 要求显式选择。可选的 `session_key` 限制会话键，`restricted` 指定拒绝子会话或限项目写入时使用工具。清单本身不构成授权或挂载。
+
+[受信装配表](../../src/coding_agent/plugins/catalog.toml)分开业务和服务候选。无效候选保留诊断，显式选用缺失实现时拒绝创建轮次。命令、工具使用同一注册批次校验。会话键操作只在当前工具授权内或当前只读命令持锁内有效。旧会话工具名和命令名独立保留，外部入口不得占用。

@@ -5,6 +5,9 @@ from enum import Enum, auto
 
 from .. import __version__
 from ..plugin_runtime.types import API_VERSION, PluginDescriptor, PluginSource
+from ..plugin_runtime.official import installed
+from . import compatibility
+from .terminal_commands import HOST_COMMANDS
 from .policy import AGENTS_ID, KNOWLEDGE_ID, MEMORY_ID
 
 BUILTINS = tuple(
@@ -69,3 +72,53 @@ class ToolInfo:
     capability: str
     summary: str
     guidance: str
+
+
+def _ordered(items, historical):
+    return {k: items[k] for k in dict.fromkeys((*historical, *items)) if k in items}
+
+
+def _catalog():
+    descriptors = {d.id: d for d in BUILTINS}
+    commands, tools = PLUGIN_COMMANDS.copy(), TOOL_GROUPS.copy()
+    for key, candidate in PACKAGES.items():
+        manifest = candidate.manifest
+        if manifest.provides:
+            continue
+        if key in descriptors or any(key == d.id for d in PROJECT_PLUGINS):
+            raise ValueError(f"重复插件 ID：{key}")
+        descriptors[key] = candidate.descriptor
+        for name in manifest.tools:
+            if name in tools or compatibility.TOOLS.get(name, key) != key:
+                raise ValueError(f"内置工具归属冲突：{name}")
+            tools[name] = key
+        for name, description in manifest.help:
+            if (name in commands or name in PROJECT_COMMANDS or name in HOST_COMMANDS
+                    or compatibility.COMMANDS.get(name, key) != key):
+                raise ValueError(f"内置命令归属冲突：{name}")
+            commands[name] = key, description
+    return (tuple(_ordered(descriptors, compatibility.PLUGIN_ORDER).values()),
+            _ordered(commands, compatibility.COMMANDS), _ordered(tools, compatibility.TOOLS))
+
+
+PACKAGES, DIAGNOSTICS = installed()
+BUILTINS, PLUGIN_COMMANDS, TOOL_GROUPS = _catalog()
+RESERVED_TOOLS = frozenset((*compatibility.TOOLS, *TOOL_GROUPS))
+RESERVED_COMMANDS = frozenset(k[1:] for k in (*HOST_COMMANDS, *compatibility.COMMANDS, *PLUGIN_COMMANDS, *PROJECT_COMMANDS))
+
+
+def validate_selection(config):
+    from .policy import selected
+    from ..plugin_runtime.discovery import configured
+
+    known = {d.id for d in (*BUILTINS, *PROJECT_PLUGINS)}
+    for key in (*(config.enabled_plugins or ()), *(config.preset_plugins or ())):
+        if key.startswith("builtin.") and key not in known and configured(config, key):
+            raise ValueError(DIAGNOSTICS.get(key, f"必需插件不可用：{key}"))
+    for key, item in PACKAGES.items():
+        if item.manifest.provides or not selected(config, key):
+            continue
+        for dep in item.manifest.requires:
+            name, version = dep.split("@")
+            if version != "1" or not any(dep in c.manifest.provides for c in PACKAGES.values()):
+                raise ValueError(f"服务不可用：{key} → {name}@{version}")

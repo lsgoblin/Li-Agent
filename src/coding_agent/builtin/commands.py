@@ -76,7 +76,7 @@ def dispatch(command, args, config, store, session_id):
 
     if (command, owner) == ("/todo", "builtin.todo") and action is CommandAction.TODO and session_id is not None:
         with store.claim(session_id):
-            return config, progress(task_storage(config)), None
+            return config, progress(task_storage(config, read_only=True)), None
 
     if (command, owner) == ("/usage", "builtin.usage_monitor") and action is CommandAction.USAGE:
         return config, usage_monitor.report(store.metrics(session_id) if session_id else []), None

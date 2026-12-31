@@ -7,7 +7,7 @@ import sys
 from prompt_toolkit import PromptSession
 
 from ..builtin.policy import selected
-from ..builtin.registry import BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
+from ..builtin.registry import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
 from ..config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
 from ..core.disk import run_disk
@@ -54,7 +54,7 @@ def describe(config, group, key=None):
     rows = inventory(config, group)
     if key is not None and key not in rows:
         raise ValueError(f"未知插件：{key}")
-    lines = []
+    lines = [] if key else list(DIAGNOSTICS.values())
     for name in [key] if key else sorted(rows):
         item = rows[name]
         runtime = item.runtime
