@@ -1,0 +1,10 @@
+id = "builtin.context.default"
+version = "0.1.0b1"
+api_version = 1
+entry = "plugin.py:register"
+capabilities = ["services"]
+tools = []
+commands = []
+requires = ["context.policy@1", "context.summary@1"]
+optional = []
+provides = ["context@1"]

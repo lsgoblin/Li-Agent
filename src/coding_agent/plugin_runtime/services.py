@@ -8,11 +8,76 @@ from types import MappingProxyType
 from typing import Any
 
 from ..profile import HarnessProfile, Service
+from .api import register_plugins
+from .official import Installed
+from .registry import Registration
+from .types import PluginDescriptor
+
+
+@dataclass(frozen=True, slots=True)
+class _Declaration:
+    candidate: Installed
+    name: str
+    version: int
+    requires: tuple[str, ...]
+    optional: tuple[str, ...]
+    scope: str = "application"
+
+    @property
+    def plugin_id(self):
+        return self.candidate.descriptor.id
+
+
+def installed_services(candidates: Iterable[Installed]):
+    """Describe installed providers without executing any plugin code."""
+    for item in candidates:
+        manifest = item.manifest
+        for target in manifest.provides:
+            name, version = target.split("@")
+            yield _Declaration(item, name, int(version),
+                               tuple(d.split("@")[0] for d in manifest.requires),
+                               tuple(d.split("@")[0] for d in manifest.optional))
+
+
+@dataclass(frozen=True, slots=True)
+class _ServiceContext:
+    descriptor: PluginDescriptor
+    services: Registration
+
+
+def _register(ordered):
+    """Only after resolution, register each selected package once into a private table."""
+    selected = {d.plugin_id: d.candidate for d in ordered if isinstance(d, _Declaration)}
+    if not selected:
+        return ordered
+    factories = {}
+    accepting = True
+
+    def context(descriptor):
+        def add(name, create):
+            if not accepting or not isinstance(name, str) or (descriptor.id, name) in factories or not callable(create):
+                raise ValueError(f"{descriptor.id} 服务重复、无效或已结束注册")
+            factories[descriptor.id, name] = create
+
+        return _ServiceContext(descriptor, Registration(add))
+
+    try:
+        register_plugins(((item.descriptor, item.load()) for item in selected.values()), context_factory=context)
+    finally:
+        accepting = False
+    for owner, item in selected.items():
+        item.check()
+        declared = {target.split("@")[0] for target in item.manifest.provides}
+        actual = {name for key, name in factories if key == owner}
+        if actual != declared:
+            raise ValueError(f"{owner} 注册服务与清单不符")
+    return tuple(Service(d.plugin_id, d.name, factories[d.plugin_id, d.name], d.requires, d.optional, d.version)
+                 if isinstance(d, _Declaration) else d for d in ordered)
 
 
 @dataclass(frozen=True, slots=True)
 class ServicePlan:
-    ordered: tuple[Service, ...]
+    ordered: tuple[Service | _Declaration, ...]
     roots: tuple[str, ...]
 
     @property
@@ -33,7 +98,7 @@ class ServicePlan:
         if any(p.scope != "application" for p in self.ordered):
             raise ValueError("临时服务需要在轮次内激活")
         values = {}
-        for spec in self.ordered:
+        for spec in _register(self.ordered):
             values[spec.name] = self._create(spec, values)
         return MappingProxyType({k: values[k] for k in self.roots})
 
@@ -41,7 +106,7 @@ class ServicePlan:
     async def open(self, *, activate=True):
         values, published = {}, {}
         async with AsyncExitStack() as stack:
-            for spec in self.ordered:
+            for spec in _register(self.ordered):
                 value = self._create(spec, values)
                 if activate and spec.activate is not None:
                     resource = spec.activate(value)
@@ -63,7 +128,7 @@ def _cleanup(exit_resource):
     return release
 
 
-def resolve(profile: HarnessProfile, builtins: Iterable[Service], *roots: str) -> ServicePlan:
+def resolve(profile: HarnessProfile, builtins: Iterable[Service | _Declaration], *roots: str) -> ServicePlan:
     """Version 1 consumers. Dependency order is deterministic, including optional edges."""
     choices = dict(profile.bindings)
     catalog = {}
@@ -100,6 +165,14 @@ def resolve(profile: HarnessProfile, builtins: Iterable[Service], *roots: str) -
             raise ValueError(f"服务版本不兼容：{path}，需要 1，实际 {spec.version}")
         if owner is not None and owner.scope == "application" and spec.scope == "turn":
             raise ValueError("常驻服务不能引用轮次实例：" + path)
+        if isinstance(spec, _Declaration):
+            manifest = spec.candidate.manifest
+            for dependency in (*manifest.requires, *manifest.optional):
+                key, version = dependency.split("@")
+                if dependency in manifest.optional and key not in catalog and key not in choices:
+                    continue
+                if version != "1":
+                    raise ValueError(f"服务版本不兼容：{path} → {dependency}")
         if name in ordered:
             return
         visiting.append(name)

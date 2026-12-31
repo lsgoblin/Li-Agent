@@ -2,8 +2,9 @@
 
 from dataclasses import replace
 
-from ..builtin.providers import BUILTIN_SERVICES, ContextProvider, ModelAdapter
-from ..plugin_runtime.services import resolve
+from ..builtin.inventory import PACKAGES
+from ..builtin.providers import ContextProvider, ModelAdapter
+from ..plugin_runtime.services import installed_services, resolve
 from ..profile import HarnessProfile
 
 
@@ -15,7 +16,7 @@ def profile_plan(profile, *roots):
     choices = {"loop": "builtin.loop.default", "session_store": "builtin.session.disk"}
     choices.update(profile.bindings)
     selected = replace(profile, bindings=tuple(choices.items()))
-    resolved = resolve(selected, BUILTIN_SERVICES, *roots)
+    resolved = resolve(selected, installed_services(PACKAGES.values()), *roots)
     for spec in resolved.ordered:
         if spec.scope == "turn" and (spec.name.startswith("model.") or spec.name in {"session_store", "context"}):
             raise ValueError(f"服务需要可在轮次外校验的应用级工厂：{spec.name}")

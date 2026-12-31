@@ -1,6 +1,19 @@
 # Explicit installation list. Adding a directory alone grants no execution.
 plugins = ["builtin.todo", "builtin.usage_monitor", "builtin.plan", "builtin.review", "builtin.filesystem", "builtin.shell", "builtin.search", "builtin.web_fetch", "builtin.web_search", "builtin.browser", "builtin.mcp", "builtin.memory", "builtin.knowledge", "builtin.subagent", "builtin.agents"]
-services = []
+services = [
+    "builtin.loop.default",
+    "builtin.loop.serial",
+    "builtin.tools.default",
+    "builtin.session.disk",
+    "builtin.session.memory",
+    "builtin.context.summary",
+    "builtin.context.budget",
+    "builtin.context.default",
+    "builtin.model.openai",
+    "builtin.model.responses",
+    "builtin.model.gemini",
+    "builtin.model.anthropic",
+]
 
 [operations]
 "builtin.plan" = "plan"
