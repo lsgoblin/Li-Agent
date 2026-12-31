@@ -6,6 +6,7 @@ from collections import deque
 from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 
+from coding_agent.core.builtin_commands import PROJECT_COMMANDS
 from coding_agent.core.prompt_templates import PROMPT_PREFIX
 
 from .render import console
@@ -64,6 +65,9 @@ class RunInput:
                 return
             if parts[0].strip().startswith("!"):
                 self.notify("!/!! 只在空闲时执行，不能排队；请等本轮结束后再输入。", markup=False)
+                return
+            if parts[0].split(maxsplit=1)[0] in PROJECT_COMMANDS:
+                self.notify("项目命令只能在空闲时直接输入，不能作为消息排队。")
                 return
             queue = self.steering if command == "/steer" else self.followups
             queue.append(parts[0])

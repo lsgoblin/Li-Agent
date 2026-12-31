@@ -37,7 +37,7 @@ from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.builtin.registry import PLUGIN_COMMANDS
-from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
+from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, PROJECT_COMMANDS
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import export_text, known_keys, mask_known, redact
 from coding_agent.harness.preset import apply_preset, check_required
@@ -275,7 +275,7 @@ def check_open(store: SessionStore, session_id: str) -> AgentState:
         return state
 
 
-async def run_interruptibly(turn: Coroutine[Any, Any, AgentState | None]) -> AgentState | None:
+async def run_interruptibly[T](turn: Coroutine[Any, Any, T]) -> T | None:
     """在终端主线程中，将 Ctrl+C 转给当前轮次并等待其清理。"""
     loop = asyncio.get_running_loop()
     parent = asyncio.current_task()
@@ -303,6 +303,17 @@ async def run_interruptibly(turn: Coroutine[Any, Any, AgentState | None]) -> Age
         return None
     finally:
         signal.signal(signal.SIGINT, previous)
+
+
+def project_manager(command: str):
+    # 保留惰性加载，普通对话不必加载索引和存储实现。
+    if command == "/memory":
+        from .memory import manage
+    elif command == "/knowledge":
+        from .knowledge import manage
+    else:
+        raise ValueError("未知项目命令。")
+    return manage
 
 
 async def chat(
@@ -413,6 +424,13 @@ async def _chat(
     shell_pending = False
     images_pending = False
     share_preview: str | None = None
+    project_state = {name: {} for name in PROJECT_COMMANDS}
+
+    def clear_project_state():
+        for state in project_state.values():
+            state.clear()
+
+    cleanup.callback(clear_project_state)
     status = ChatStatus(config)
     skills = SkillCache(config)
     extension_runtime = WorkspaceExtensions()
@@ -485,6 +503,7 @@ async def _chat(
             prompt.refresh_interval = 0.3
 
         if not initial:
+            clear_project_state()
             refresh_extensions(reload=True)
         status.request = status.request_usage = None
         view = getattr(status, "transcript", None)
@@ -690,6 +709,7 @@ async def _chat(
             if not workspace:
                 raise ValueError("会话缺少有效工作区绑定。")
             if reload_all:
+                clear_project_state()
                 if session_id is None:
                     config = await run_disk(apply_preset, replace(config, preset_digest=None))
                     skills.config = config
@@ -877,6 +897,8 @@ async def _chat(
         except KeyboardInterrupt:
             # 空闲时 Ctrl+C 清掉当前输入。
             share_preview = None
+            for state in project_state.values():
+                state.pop("pending", None)
             continue
         if isinstance(message, tuple) and plugin_ui:
             key, inputs.draft = message
@@ -910,9 +932,41 @@ async def _chat(
         try:
             if stripped.split() == ["/plugins", "reload"]:
                 stripped = "/reload"
-            if stripped.split()[0] not in {"/reload", "/exit", "/new", "/open"}:
+            first_word = stripped.split(maxsplit=1)[0]
+            if first_word not in {"/reload", "/exit", "/new", "/open"}:
                 refresh_extensions()
-            if stripped.split()[0] == "/subagents":
+            if first_word in PROJECT_COMMANDS:
+                # 多行输入也按本地命令处理，避免笔记或检索材料落入普通对话。
+                command_state = project_state[first_word]
+                try:
+                    if len(stripped.splitlines()) > 1:
+                        raise ValueError("请单行输入项目命令。")
+                    if config.execution_stopped():
+                        raise ValueError("宿主已停用执行。")
+                    if status.project_only or (session_id and await run_disk(store.delegated_from, session_id)):
+                        raise ValueError("当前会话不允许使用项目记忆或知识库。")
+                    bound = await active_config()
+                    await run_disk(bound.check_workspace_binding)
+                    manage = project_manager(first_word)
+                    notice = await run_interruptibly(manage(
+                        stripped[len(first_word):].lstrip(), config=bound, store=store,
+                        session_id=session_id, temporary=temporary, state=command_state,
+                    ))
+                    if notice is None:
+                        command_state.pop("pending", None)
+                        feedback("项目命令已中止，请核对结果。")
+                    else:
+                        feedback(mask_known(notice, known_keys(bound)))
+                except (ValueError, OSError, RuntimeError) as exc:
+                    # 取消本次确认，保留临时 Chat 已建好的内存索引。
+                    command_state.pop("pending", None)
+                    feedback(mask_known(str(exc), known_keys(config)), error=True)
+                continue
+            # 队列入口也要先识别多行输入，避免携带项目命令的原文直接进入模型。
+            if first_word in {"/steer", "/follow"}:
+                inputs.accept(stripped)
+                continue
+            if first_word == "/subagents":
                 await subagents(subagent_args(stripped))
                 continue
             if stripped.startswith("/") and not stripped.startswith(("/skill:", PROMPT_PREFIX)) and "\n" not in stripped:
@@ -940,6 +994,7 @@ async def _chat(
                             if confirmed != "YES":
                                 feedback("已取消，权限未变。")
                                 continue
+                        clear_project_state()
                         config = candidate
                         skills = SkillCache(config)
                         refresh_extensions(reload=True)
@@ -969,6 +1024,7 @@ async def _chat(
                     updated, notice, request = await run_disk(dispatch, command, args, config, store, session_id)
                     feedback(notice)
                     if updated is not config:
+                        clear_project_state()
                         config = updated
                         skills = SkillCache(config)
                         refresh_extensions(reload=True)
@@ -983,6 +1039,7 @@ async def _chat(
                         updated = await run_disk(plugin_view.toggle, config, extension_runtime, key, enable,
                                                  disabled_here, session_id)
                         if updated is not config:
+                            clear_project_state()
                             config = updated
                             if enable:
                                 disabled_here.discard(key)
@@ -1070,12 +1127,14 @@ async def _chat(
                             feedback(f"{name} · {image} · 推理级别：{effort}{suffix}")
                     elif session_id:
                         await switch_model(session_id, args[0], config, store=store, confirm_history=confirmed)
+                        clear_project_state()
                         status.model = args[0]
                         feedback(f"已选择 {args[0]}。用 /resume 继续未完成轮次。")
                     else:
                         if args[0] not in config.model_catalog:
                             raise ValueError("模型未配置，请用 /model 查看可选名称。")
                         config = replace(config, model=args[0], fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
+                        clear_project_state()
                         status.model = config.model
                         feedback(f"已选择 {args[0]}。")
                     continue
@@ -1119,7 +1178,7 @@ async def _chat(
                     feedback(f"已附加图片 {attachment.name}（{attachment.mime}，{attachment.size}B）；"
                              f"共 {len(pending_images)} 张，随下一次普通消息发送。")
                     continue
-                if command in ("/steer", "/follow", "/pending"):
+                if command == "/pending":
                     inputs.accept(stripped)
                     continue
                 if command == "/take":
@@ -1323,8 +1382,12 @@ async def _chat(
                         images_pending = False
                 renderer(event)
 
+            # 只考虑这次前台原文。恢复、模板、附件和排队输入不自动提取。
+            raw_user = (message if not resume_current and not stripped.startswith("/")
+                        and not pending_images and not shell_context else None)
+
             async def execute_messages():
-                nonlocal message, session_id, renderer, resume_current, shell_pending, images_pending
+                nonlocal message, raw_user, session_id, renderer, resume_current, shell_pending, images_pending
                 steering = False
                 queue = None
                 first = True
@@ -1382,6 +1445,7 @@ async def _chat(
                         return state
                     finish_response(renderer, state)
                     renderer = StreamRenderer(status.model, verbose_tools=verbose_tools, chat_status=status, ui=ui)
+                    raw_user = None
                     message = queue[0]
 
             state = await run_interruptibly(execute_messages())
@@ -1400,6 +1464,26 @@ async def _chat(
                 continue
             session_id = state.session_id
             finish_response(renderer, state)
+            memory_state = project_state["/memory"]
+            if (state.finished and state.stop_reason == "done" and not temporary
+                    and raw_user is not None and "auto" in memory_state):
+                from .memory import after_turn
+
+                try:
+                    if config.execution_stopped() or await run_disk(store.delegated_from, session_id):
+                        memory_state.clear()
+                    else:
+                        notice = await run_interruptibly(after_turn(
+                            raw_user, config=await active_config(), store=store, session_id=session_id,
+                            temporary=temporary, state=memory_state,
+                        ))
+                        if notice:
+                            feedback(mask_known(notice, known_keys(config)))
+                        elif notice is None:
+                            memory_state.clear()
+                except (ValueError, OSError, RuntimeError) as exc:
+                    memory_state.clear()
+                    feedback(mask_known(str(exc), known_keys(config)), error=True)
             if not state.finished:
                 offer_approval = state.stop_reason == "requires_approval"
                 if state.stop_reason == "no_progress":

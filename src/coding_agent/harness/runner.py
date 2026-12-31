@@ -1,7 +1,7 @@
 """在同一轮能力范围内准备模型视图，记录检查点并运行通用循环。"""
 
+from contextlib import aclosing
 from dataclasses import asdict, replace
-from functools import partial
 from inspect import isawaitable
 import logging
 from time import monotonic
@@ -164,6 +164,19 @@ async def run_turn(
 
     request_step = initial.step + 1
 
+    async def memory_current():
+        from ..builtin.memory import prompt_current
+
+        return await _disk(prompt_current, config, capabilities.preview)
+
+    async def checked_stream(messages, schemas):
+        # 写入请求记录和预留额度都可能等待。最后一次复核在适配器取到正文前执行。
+        if not await memory_current():
+            raise PermissionError("项目记忆已变化，请重新组装提示。")
+        async with aclosing(raw_stream(messages, schemas)) as response:
+            async for event in response:
+                yield event
+
     async def task_stream(messages, schemas):
         nonlocal request_usage, pending_sample
         request_usage = pending_sample = None
@@ -174,7 +187,8 @@ async def run_turn(
         await _disk(store.record_request, initial.session_id, {"step": request_step, **request_details})
         if extensions.active and not await _disk(sources_current, extensions):
             raise PermissionError("扩展入口已变化，请重新加载。")
-        response = measured_stream(raw_stream, to_wire_messages(messages), schemas, store=store,
+        stream = checked_stream if "builtin.memory" in plugins.protected else raw_stream
+        response = measured_stream(stream, to_wire_messages(messages), schemas, store=store,
                                    session_id=initial.session_id, config=config, purpose="main")
         prompt_tokens = None
         usage_events = 0
@@ -195,10 +209,16 @@ async def run_turn(
             prompt_tokens = None
         pending_sample = (messages, schemas, prompt_tokens)
 
+    async def before_model_request():
+        if not await plugins.allow("before_model_request", purpose="main"):
+            return False
+        # 同一轮可能多次发送已组装的提示。另一会话合并或遗忘后，旧正文不能再发。
+        return "builtin.memory" not in plugins.protected or await memory_current()
+
     options = {"has_steering": has_steering} if has_steering is not None else {}
     if plugins.protected or any(r.decisions or "agent_start" in r.hooks for r in extensions._runtimes()):
         options.update(before_agent_start=plugins.start,
-                       before_model_request=partial(plugins.allow, "before_model_request", purpose="main"),
+                       before_model_request=before_model_request,
                        prepare_tool=capabilities.scope.prepare)
     state = await run_loop(
         task,
