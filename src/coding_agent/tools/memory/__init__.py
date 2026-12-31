@@ -2,42 +2,41 @@ import json
 
 from agent_core.tools import Tool, ToolResult
 from ...core.disk import run_disk
-from ...core.export import redact
+from ...core.project_notes import MAX_TEXT, NoteError, checked_text, decode
 
 
-def retrieve(storage, query=""):
-    notes = storage(default=[])
-    if not isinstance(notes, list) or not all(isinstance(n, str) for n in notes):
-        raise ValueError("项目记忆格式无效")
-    return [note for note in notes if query.casefold() in note.casefold()]
+def retrieve(storage, query="", secrets=()):
+    notes = decode(storage(default=[]), secrets)
+    return [note.text for note in notes.matching(query)]
 
 
 def access(storage, keys, action, text=""):
-    if not isinstance(text, str) or len(text) > 500:
-        raise ValueError("记忆文本上限为 500 字")
+    if not isinstance(text, str) or len(text) > MAX_TEXT:
+        raise NoteError("记忆文本上限为 500 字。")
+    secrets = keys()
     if action == "search":
-        return json.dumps(retrieve(storage, text), ensure_ascii=False)
-    if action not in ("save", "forget") or not text.strip():
-        raise ValueError("保存或删除记忆需要非空文本")
-    text = text.strip()
-    notes = [note for note in retrieve(storage) if note != text]
-    if action == "save":
-        if redact(text, keys()) != text:
-            raise ValueError("不能保存当前模型凭据")
-        if len(notes) >= 32:
-            raise ValueError("项目记忆已满，请先删除不需要的记录")
-        notes.append(text)
-    storage(value=notes)
-    return "已保存项目记忆" if action == "save" else "已删除匹配记忆"
+        return json.dumps(retrieve(storage, text, secrets), ensure_ascii=False)
+    if action not in ("save", "forget"):
+        raise NoteError("仅支持查询、建议保存或建议遗忘。")
+    text = checked_text(text, secrets)
+    notes = retrieve(storage, secrets=secrets)
+    if action == "forget" and text not in notes:
+        return "该记忆已不存在。"
+    if action == "save" and text in notes:
+        return "该记忆已存在。"
+    command = "propose" if action == "save" else "forget"
+    return f"仅为建议，未写入。请用户本人输入 /memory {command} 后接所选原文，预览后确认。"
 
 
 def create_memory_tool(storage, keys):
     async def execute(action, text=""):
         try:
             return ToolResult(True, await run_disk(access, storage, keys, action, text))
-        except (OSError, ValueError) as exc:
+        except NoteError as exc:
             return ToolResult(False, str(exc))
+        except (OSError, ValueError, RuntimeError):
+            return ToolResult(False, "项目记忆不可用，请核对授权和记录。")
 
     schema = {"type": "object", "properties": {"action": {"type": "string", "enum": ["search", "save", "forget"]},
-              "text": {"type": "string", "maxLength": 500}}, "required": ["action"], "additionalProperties": False}
-    return Tool("memory", "Search, save or forget a project note.", schema, execute)
+              "text": {"type": "string", "maxLength": MAX_TEXT}}, "required": ["action"], "additionalProperties": False}
+    return Tool("memory", "Search notes. Save and forget are suggestions only, pending user confirmation.", schema, execute)

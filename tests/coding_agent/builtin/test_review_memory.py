@@ -4,6 +4,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 
 import pytest
@@ -12,6 +13,8 @@ from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.builtin.commands import dispatch
 from coding_agent.cli import chat
+from coding_agent.cli.memory import manage
+from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.sdk import AgentSession
 from tests.coding_agent.test_delegation import configuration, tool
@@ -78,6 +81,14 @@ def grants(*roots):
         {"memoryProjects": {str(root): True for root in roots}}))
 
 
+async def confirm(config, command):
+    store = SessionStore(config.session_dir)
+    sid = store.new_session("project notes", workspace=config.workspace)
+    args = dict(config=config, store=store, session_id=sid, temporary=False, state={})
+    preview = await manage(command, **args)
+    await manage(re.search(r"confirm [a-f0-9]+", preview)[0], **args)
+
+
 async def test_memory_project_and_revocation(host, tmp_path):
     other = tmp_path / "other"
     other.mkdir()
@@ -86,7 +97,12 @@ async def test_memory_project_and_revocation(host, tmp_path):
     agent = await AgentBuilder.build(config)
     async with agent.turn([]) as caps:
         execute = caps.registry.get("memory").execute
-        assert (await execute(action="save", text="unit suite uses pytest")).ok
+        proposal = await execute(action="save", text="unit suite uses pytest")
+        assert proposal.ok and "未写入" in proposal.content
+        assert (await execute(action="search")).content == "[]"
+    await confirm(config, "propose unit suite uses pytest")
+    async with agent.turn([]) as caps:
+        execute = caps.registry.get("memory").execute
         assert "pytest" in (await execute(action="search", text="UNIT")).content
         assert "pytest" not in (await execute(action="search", text="absent")).content
     async with agent.turn([], delegated=True) as child:
@@ -104,7 +120,10 @@ async def test_memory_project_and_revocation(host, tmp_path):
         assert not caps.registry.names() and "unit suite uses pytest" not in caps.prompt[0]
     grants(host.workspace)
     async with agent.turn([]) as caps:
-        await caps.registry.get("memory").execute(action="forget", text="unit suite uses pytest")
+        proposal = await caps.registry.get("memory").execute(action="forget", text="unit suite uses pytest")
+        assert proposal.ok and "未写入" in proposal.content
+        assert "pytest" in (await caps.registry.get("memory").execute(action="search")).content
+    await confirm(config, "forget unit suite uses pytest")
     async with agent.turn([]) as caps:
         assert "unit suite uses pytest" not in caps.prompt[0]
 
@@ -125,6 +144,9 @@ async def test_memory_actual_request_and_late_revocation(host, monkeypatch):
 
     monkeypatch.setattr(app, "stream_chat", model)
     assert (await app.run_task("remember", config)).finished
+    assert (await app.run_task("before confirmation", config)).finished
+    assert "build with make" not in seen[-1]
+    await confirm(config, "propose build with make")
     assert (await app.run_task("recall", config)).finished
     assert "build with make" in seen[-1]
 
@@ -133,7 +155,7 @@ async def test_memory_actual_request_and_late_revocation(host, monkeypatch):
             grants()
 
     state = await app.run_task("late", config, on_event=revoke)
-    assert state.stop_reason == "plugin_denied" and len(seen) == 3
+    assert state.stop_reason == "plugin_denied" and len(seen) == 4
     assert (await app.run_task("after", config)).finished
     assert "build with make" not in seen[-1]
 
