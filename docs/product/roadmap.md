@@ -1,6 +1,6 @@
 # Li-Agent 产品路线与任务进度
 
-Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追踪的任务](#task-ledger)、[五模块集成计划](#feature-plan)或[三层架构与插件化重构](#harness-refactor)。各项交付的版本和验证范围见[阶段记录](../README.md#3-阶段历史)。
+Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追踪的任务](#task-ledger)、[五模块集成计划](#feature-plan)、[三层架构与插件化重构](#harness-refactor)或[独立插件迁移](#plugin-migration)。各项交付的版本和验证范围见[阶段记录](../README.md#3-阶段历史)。
 
 本文件承担跨日期任务总表的职责：查已完成任务编号、剩余任务、交付顺序及验收记录；功能状态与统计见 [功能清单](features.md)。按日期的具体执行安排、状态、临时新增和完成情况见 [每日任务台账](../tasks/README.md)，当前首份为 [20261109-tasks.md](../tasks/20261109-tasks.md)。不另建重复的全量 task.md。
 
@@ -209,6 +209,38 @@ Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追�
 **实施与回退。** 在 `codex/refactor-harness` 合入本地 `codex/features-integration` 后分工开发，共享入口按文件和职责复核。`b3c82ef` 可用于对照三项功能集成后的旧实现。工作流和调度按 [FLOW-01、SCH-01](#feature-plan) 另行排期。合回主线前核对代码差异、旧会话可用性与[回退条件](../design/harness-refactor.md#rollback)。
 
 **验证分工。** [依赖测试](../../tests/architecture/test_dependencies.py)检查静态导入，[服务用例](../design/plugin-services.md#verification)检查动态绑定和失败处理。真实模型回归至少分别覆盖 [工具执行后恢复](../../tests/coding_agent/test_resume_live.py)、[多批摘要](../../tests/coding_agent/test_summary_batches.py)、[分支摘要](../../tests/coding_agent/test_branch_summary.py)和[子角色独立模型](../../tests/coding_agent/test_subagent_roles_live.py)。模型行为以独立可核对的文件、日志、计量及返回内容为准。性能对照固定输入、模型和工作区副本，分别记录启动时间、首个响应、主请求与摘要用量、任务通过数。
+
+<a id="plugin-migration"></a>
+### 4.13 独立功能插件与组合包
+
+接续 HAR-R0～R6，沿用 EXT-03～05、HAR 与 BPL 的能力编号。[设计提案](../design/plugin-packages.md)定义归属和装配规则，[Todo 试点](../design/plugin-todo-pilot.md)说明首个功能如何拆分。**下表是后续实施与验收顺序，目前只交付设计文档。** 编号保留，验收通过后逐行附上实际提交与证据。
+
+| 编号 | 优先级及前置 | 本步交付 | 允许继续迁移的条件 |
+| --- | --- | --- | --- |
+| HAR-R7 | P0 · R6 | 固定 `a909d2b` 的工具、命令、提示、会话和打包基线，定义插件目录、清单解析、依赖方向和来源边界 | 同一描述可从源码和已安装 wheel 读取。错误字段、版本、路径、越权来源有诊断。架构检查同时覆盖新旧目录 |
+| HAR-R8 | P0 · R7 | 将旧内置描述、官方插件目录、用户与项目清单和包入口接入统一的候选筛选、冲突检查、注册与撤销流程 | 静态发现不导入业务实现。旧插件仍可加载。重复名称、缺失依赖、激活失败、中途取消、撤权重载均不会发布残留回调 |
+| HAR-R9 | P0 · R8 | 先迁 Todo，再逐个迁 Plan、Review、Usage Monitor。移除对应的集中导入、命令分支和工具名特判 | Todo 先通过[试点验收](../design/plugin-todo-pilot.md)。恢复会话、计划限制、审查草稿、用量统计行为一致。第二个普通插件无需改宿主源码 |
+| HAR-R10 | P0 · R9 | 迁移 Filesystem、Shell、Search、Web、MCP。依次收拢工具声明、执行、配置与资源释放 | 文件越界、审批失效、禁用网络和未授权 MCP 均被拒绝。预览不启动进程。取消后无遗留资源，结果顺序和未决保护与基线相同 |
+| HAR-R11 | P0 · R10 | 分开迁移 Memory、Knowledge、Subagent 和 Agents。用已授权操作连接记忆、问答与父子任务 | 撤权后旧提示与发送确认失效。子级不继承私有数据。停止、审批、补交、父子预算、并发占用和同会话联合任务通过 |
+| HAR-R12 | P1 · R11 | 将模型协议入口、循环、工具表、会话后端与上下文服务迁到受信插件目录。复用底层实现 | 替换提供者只改插件和选择配置。四种协议离线对照。主请求与摘要独立计量。旧日志可读，临时会话不落盘，缺必需服务时拒绝相关操作 |
+| HAR-R13 | P1 · R12 | 按[组合规则](../design/plugin-packages.md#bundles)展开 Bundle、Profile 与插件挂载树。迁移 Coding 提示、Skills、Templates 的资源贡献 | 旧启动组合可直接重开。显式列表顺序可复现，重复引用只挂载一次。缺项、环和冲突有可定位诊断。预设与授权不扩大 |
+| HAR-R14 | P1 · R13 | 迁移普通终端、全屏终端和 RPC，保留 SDK 公开操作。按依赖清单清理旧实现和过渡注册 | 同一配置下入口能力一致，交互、取消和会话绑定时机不变。入口选择不意外打开网络监听。没有被遗漏的旧导入、双注册或包资源 |
+| HAR-R15 | P0 · R14 | 从干净副本跑独立安装、功能移除、全仓离线、真实模型、回退与对照，形成验收记录 | 下表逐项给出证据。阻断项未解决时不切换默认组合。未验证的协议、系统和端点分别列明 |
+
+**第一步可直接开工的范围。** R7 先固定 [Todo 与 Plan](../../tests/coding_agent/builtin/test_plan_todo.py)、[贡献来源](../../tests/coding_agent/builtin/test_contributions.py)、[预设摘要](../../src/coding_agent/core/preset.py)和[依赖方向](../../tests/architecture/test_dependencies.py)的现状，再为清单、静态发现和安装包编写正反用例。先证明缺少 Todo 时现存哪些导入或注册会失败，保留失败证据。R9 通过后才复制迁移方式。无需先重写 CLI 或搭建第二套运行时。
+
+<a id="plugin-acceptance"></a>
+#### HAR-R15 验收矩阵
+
+| 验收场景 | 对照与证据 |
+| --- | --- |
+| 默认组合和旧配置 | 复用[六组对照](../history/log-20270101-harness-refactor.md#对照与回退)核验预设摘要、工具顺序、参数声明和提示。能解释每个新增差异。旧 CLI、SDK 与 RPC 行为有回归测试 |
+| 干净安装与删除 | 从完整、显式停用、无 Todo 三份独立环境验证源码和 wheel。缺少可选功能时其余能力可用。配置仍显式要求已移除插件时拒绝相应启动。核对导入记录、帮助、模型工具表、回调与会话文件 |
+| 独立开发与回收 | 用新名称添加普通测试插件，只允许插件目录、组合和测试发生变化。验证加载失败、重复加载、取消、卸载、旧回调、同名冒用与资源计数，撤权后不能复用旧实例 |
+| 真实任务与恢复 | 在合成项目复验[读取与重开](../../tests/coding_agent/test_harness_live.py)、[编辑后恢复](../../tests/coding_agent/test_resume_live.py)、[审批](../../tests/coding_agent/test_approval.py)、[摘要](../../tests/coding_agent/test_summary_batches.py)和[三功能联动](../../tests/coding_agent/test_features_integration_live.py)。独立核验文件、调用次数、历史与用量，保留失败和跳过 |
+| 回退和发布 | 同一批脱敏日志按旧版、新版、旧版依次重开。核对审批标识、未决保护、累计用量和临时会话不落盘。报告离线、真实请求与启动性能各自的样本及范围 |
+
+每个阶段单独保留可回退提交，切换规则见[兼容与回退](../design/plugin-packages.md#compatibility)。工作流、定时调度、远程插件市场和自动热更新不作为本次迁移的前置条件。
 
 ## 5. 下一步建议与验收范围
 

@@ -4,6 +4,8 @@
 
 **重构阅读顺序**　[当前架构](design/architecture.md#入口与数据流) → [三层架构与插件组合](design/harness-refactor.md) → [服务接口](spec/harness-services.md) → [迁移与验收](product/roadmap.md#harness-refactor)。
 
+**下一阶段提案**　[独立功能插件与组合](design/plugin-packages.md) → [Todo 试点](design/plugin-todo-pilot.md) → [HAR-R7～R15](product/roadmap.md#plugin-migration)。拟议清单与组合包尚未接入运行时。
+
 各版本的安装包、主要变化和使用限制见[更新日志](../CHANGELOG.md)。
 
 ## 1. 文档规则
@@ -88,7 +90,8 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [三层架构与插件化重构验收](history/log-20270101-harness-refactor.md) | 服务装配、旧会话双向兼容、真实请求及平台边界，本地接续 `history/handoff-20270101-harness-refactor.md` |
+| [独立插件迁移设计核验](history/log-20270101-plugin-packages.md) | 文档范围、现状核对与后续验收边界，当前本地接续 `history/handoff-20270101-plugin-packages.md` |
+| [三层架构与插件化重构验收](history/log-20270101-harness-refactor.md) | 服务装配、旧会话双向兼容、真实请求及平台边界，原本地接续 `history/handoff-20270101-harness-refactor.md` |
 | [三层架构与插件化重构基线](history/log-20270101-harness-baseline.md) | 分支范围、隔离环境、回归结果与复现步骤 |
 | [应用模块边界与单轮执行](history/log-20261229-architecture.md) | 插件生命周期、会话权限绑定、单层委派与架构回归验证 |
 | [手动刷新推理档位](history/log-20261226-effort-refresh.md) | FIX-153 参数校验、缓存和请求边界 |
@@ -200,6 +203,8 @@ docs/
 │   ├── architecture.md     当前模块、依赖、入口
 │   ├── harness-refactor.md 三层架构与插件组合
 │   ├── plugin-services.md  服务声明、依赖与作用域
+│   ├── plugin-packages.md  独立功能插件与组合设计
+│   ├── plugin-todo-pilot.md Todo 首个迁移试点
 │   ├── plugin-harness.md   原 HAR 与 BPL 实施清单
 │   ├── features-integration.md 五模块的业务接口与集成顺序
 │   ├── prompt-assembly.md  提示词组装专项设计

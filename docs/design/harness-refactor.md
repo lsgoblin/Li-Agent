@@ -6,6 +6,8 @@
 
 [现有实现](architecture.md#入口与数据流) · [服务设计](plugin-services.md) · [分步迁移与验收](../product/roadmap.md#harness-refactor) · [基线记录](../history/log-20270101-harness-baseline.md)
 
+**后续设计。** HAR-R0～R6 的[交付记录](../history/log-20270101-harness-refactor.md)覆盖服务替换与执行保护。HAR-R7～R15 拟继续收拢各功能的实现，见[独立插件设计](plugin-packages.md)与[Todo 试点](plugin-todo-pilot.md)。下文描述第一阶段的现有分工。
+
 <a id="starting-point"></a>
 ## 1. 先看一次真实调用
 
