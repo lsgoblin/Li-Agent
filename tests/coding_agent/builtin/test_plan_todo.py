@@ -121,7 +121,7 @@ async def test_plan_blocks_indirect_extensions(host):
 
 
 async def test_chat_commands(host, monkeypatch, capsys):
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
 
     config = replace(host, enabled_plugins=("builtin.plan", "builtin.todo", "builtin.shell"))
     class Script:
@@ -147,7 +147,7 @@ async def test_chat_commands(host, monkeypatch, capsys):
 
 
 async def _chat_plan(config, monkeypatch, capsys, commands, **options):
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
     requests = []
 
     class Script:
@@ -211,7 +211,7 @@ async def test_welcome_preserves_host_plan(host, monkeypatch, commands, capsys):
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
     from rich.console import Console
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
 
     output = StringIO()
     monkeypatch.setenv("TERM", "xterm-256color")

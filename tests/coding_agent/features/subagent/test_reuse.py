@@ -9,7 +9,7 @@ import pytest
 
 from agent_ai.types import StreamEvent, Usage
 from coding_agent.host import runtime as app
-from coding_agent.cli.subagents import manage
+from coding_agent.plugins.entry.subagents import manage
 from coding_agent.plugins.context.summary.strategy import SummaryResult
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore, UncertainSessionError

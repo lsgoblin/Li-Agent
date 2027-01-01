@@ -43,7 +43,7 @@ async def test_host_fields_cannot_be_supplied_by_model(tmp_path):
 
 
 def test_legacy_exports_are_canonical_objects():
-    from coding_agent.core import tools
+    from coding_agent.host import tools
     from coding_agent.host.shell.bash_options import BashOptions
     from coding_agent.host.shell.local_bash import create_local_bash_operations
     from coding_agent.plugins.shell.bash import create_bash_tool

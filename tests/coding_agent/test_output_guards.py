@@ -6,11 +6,11 @@ import json
 from urllib.parse import quote
 
 from agent_core.events import RunEvent
-from coding_agent.cli.delta_guard import DeltaGuard
-from coding_agent.cli.json_events import JsonEvents
-from coding_agent.cli.render import approval_text
-from coding_agent.cli.rpc import RpcServer, _Writer
-from coding_agent.cli.transcript import Transcript
+from coding_agent.host.console.delta_guard import DeltaGuard
+from coding_agent.host.console.json_events import JsonEvents
+from coding_agent.host.console.render import approval_text
+from coding_agent.plugins.entry.rpc.rpc import RpcServer, _Writer
+from coding_agent.host.console.transcript import Transcript
 from coding_agent.host.config import Config
 from test_stream_render import setup_renderer
 

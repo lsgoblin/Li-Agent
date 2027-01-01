@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
-from coding_agent.cli.main import app as cli
+from coding_agent.host.main import app as cli
 from coding_agent.host.config import Config
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.builder import AgentBuilder
@@ -154,7 +154,7 @@ async def test_required_plugin_activation_denied(host):
 
 @pytest.mark.parametrize("name", ["minimal", "review"])
 async def test_shell_and_model_write_are_blocked(host, name, monkeypatch, capsys):
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
     host = replace(host, preset=name)
 
     class Script:

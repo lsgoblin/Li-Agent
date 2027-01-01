@@ -285,7 +285,7 @@ async def test_filter_cannot_clear_approval(host, tmp_path):
 @pytest.mark.parametrize("prefix", ["!", "!!"])
 @pytest.mark.parametrize("allow", [False, True])
 async def test_chat_shortcut_checks_command_and_result(host, tmp_path, monkeypatch, capsys, prefix, allow):
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
     from agent_core.tools import ToolResult
 
     install, log = host

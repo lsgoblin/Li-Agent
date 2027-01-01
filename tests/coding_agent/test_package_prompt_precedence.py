@@ -156,7 +156,7 @@ def test_real_cli_process_expands_package_template_once(environment, tmp_path):
     })
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", "from coding_agent.cli.main import main; main()",
+            [sys.executable, "-c", "from coding_agent.host.main import main; main()",
              "run", "--json", "/prompt:review value"],
             cwd=str(workspace), env=environ, capture_output=True, text=True, encoding="utf-8", timeout=120,
         )

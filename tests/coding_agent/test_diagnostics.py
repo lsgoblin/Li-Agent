@@ -9,9 +9,9 @@ from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent, Usage
 from coding_agent.host import runtime as app
-from coding_agent.cli import render
-from coding_agent.cli.main import app as cli_app
-from coding_agent.cli.render import render_diagnostics
+from coding_agent.host.console import render
+from coding_agent.host.main import app as cli_app
+from coding_agent.host.console.render import render_diagnostics
 from coding_agent.host.config import Config
 from coding_agent.host.view import estimate_prompt_tokens
 from coding_agent.host.session.store import SessionStore

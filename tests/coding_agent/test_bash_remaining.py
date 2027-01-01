@@ -18,7 +18,7 @@ from coding_agent.host.tool_registry import build_default_registry
 from coding_agent.plugins.shell.bash import create_bash_tool
 from coding_agent.host.shell.bash_options import BashOptions
 from coding_agent.host.session.store import SessionStore
-from coding_agent.cli.render import bash_output
+from coding_agent.host.console.render import bash_output
 
 
 async def test_trailing_update_arrives_while_backend_is_silent(tmp_path):
@@ -191,7 +191,7 @@ def test_no_stream_keeps_log_and_complete_arguments(monkeypatch):
     from io import StringIO
     from rich.console import Console
     from agent_core.state import AgentState
-    from coding_agent.cli import render
+    from coding_agent.host.console import render
     output = StringIO()
     monkeypatch.setattr(render, "console", Console(file=output, width=40, force_terminal=False))
     args = '{"command":"HEAD' + 'x'*100 + 'MIDDLE' + 'x'*100 + 'TAIL"}'

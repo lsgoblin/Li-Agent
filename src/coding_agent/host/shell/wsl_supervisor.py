@@ -33,3 +33,11 @@ def run(encoded_command):
     except asyncio.CancelledError:
         code = 130
     raise SystemExit(code)
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    # The legacy launcher uses isolated Python, without site or workspace imports.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
+    run(sys.argv[1])

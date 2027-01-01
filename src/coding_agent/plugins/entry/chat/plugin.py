@@ -6,8 +6,10 @@ from prompt_toolkit.layout import ConditionalContainer, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.layout.dimension import Dimension
 
+from ..interactive import Interactive
 
-class Inline:
+
+class Inline(Interactive):
     route = "chat", ()
 
     def layout(self, prompt, control):
@@ -48,4 +50,5 @@ class Inline:
 
 
 def register(ctx):
-    ctx.services.register("entry", lambda _: Inline())
+    verify = ctx.verify
+    ctx.services.register("entry", lambda _: Inline(verify))

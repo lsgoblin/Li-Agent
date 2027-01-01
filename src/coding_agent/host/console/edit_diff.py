@@ -9,7 +9,7 @@ from rich.text import Text
 
 class EditDiff:
     def __init__(self, details):
-        from .render import terminal_text
+        from coding_agent.host.console.preview import terminal_text
 
         self.path = terminal_text(details["path"]).replace("\n", r"\n").replace("\t", r"\t")
         self.added = details["added"]

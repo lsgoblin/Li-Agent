@@ -17,8 +17,8 @@ from coding_agent.host.config import Config
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.metrics import usage_totals
-from coding_agent.cli.chat import check_open, new_prompt
-from coding_agent.cli.status import ChatStatus, metrics_text
+from coding_agent.plugins.entry.terminal import check_open, new_prompt
+from coding_agent.host.console.status import ChatStatus, metrics_text
 from prompt_toolkit.utils import get_cwidth
 
 

@@ -12,9 +12,9 @@ from prompt_toolkit.output import DummyOutput
 
 from agent_core.state import AgentState
 from agent_core.tools import ToolResult
-from coding_agent.cli import chat as cli
-from coding_agent.cli import clipboard_image, editor
-from coding_agent.cli.run_input import RunInput
+from coding_agent.plugins.entry import terminal as cli
+from coding_agent.plugins.entry import clipboard_image, editor
+from coding_agent.plugins.entry.run_input import RunInput
 from coding_agent.host.config import Config
 from coding_agent.host.file_references import attach_workspace_files
 from coding_agent.host.shell_shortcuts import (

@@ -258,3 +258,32 @@ async def test_host_secrets_never_transmitted(host, sites, monkeypatch):
             result = await run(url=url + "/ok?q=" + secret)
             assert not result.ok and "凭据" in result.content and not result.meta["requests"]
     assert not hits
+
+
+async def test_cancel_pdf_reaps_the_actual_worker(monkeypatch):
+    import asyncio
+
+    from coding_agent.plugins.web_fetch.fetch import pdf
+
+    pytest.importorskip("pypdf")
+    started = asyncio.get_running_loop().create_future()
+    launch = asyncio.create_subprocess_exec
+
+    async def track(*args, **options):
+        process = await launch(*args, **options)
+
+        async def hold_input(data):
+            # The real worker is blocked on stdin until cancellation.
+            started.set_result(process)
+            await asyncio.Future()
+
+        monkeypatch.setattr(process, "communicate", hold_input)
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", track)
+    task = asyncio.create_task(pdf(b""))
+    proc = await asyncio.wait_for(started, 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 10)
+    assert proc.returncode is not None

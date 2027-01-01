@@ -1,6 +1,6 @@
 """Compatibility imports for the installed RPC frontend."""
 
-from .entry import rpc_entry
+from coding_agent.host.entry import rpc_entry
 
 
 def __getattr__(name):

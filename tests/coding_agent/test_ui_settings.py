@@ -143,8 +143,8 @@ def test_fingerprint_stable_and_changes(tmp_path, monkeypatch):
 
 
 def test_apply_ui_updates_transcript_and_is_safe_without_one():
-    from coding_agent.cli.chat import apply_ui
-    from coding_agent.cli.transcript import Transcript
+    from coding_agent.plugins.entry.terminal import apply_ui
+    from coding_agent.host.console.transcript import Transcript
 
     view = Transcript(interactive=True)
     holder = type("Prompt", (), {})()
@@ -160,8 +160,8 @@ def test_apply_ui_updates_transcript_and_is_safe_without_one():
 
 
 def test_keybindings_override_and_invalid_fallback():
-    from coding_agent.cli.keys import build_keybindings
-    from coding_agent.cli.transcript import Transcript
+    from coding_agent.plugins.entry.keys import build_keybindings
+    from coding_agent.host.console.transcript import Transcript
 
     view = Transcript(interactive=True)
 
@@ -185,7 +185,7 @@ def test_keybindings_override_and_invalid_fallback():
 
 
 def test_skill_reload_rescans_but_reports_no_change(tmp_path, monkeypatch):
-    from coding_agent.cli import skill_view
+    from coding_agent.plugins.entry import skill_view
     from coding_agent.host.skills import Skill, SkillCatalog
 
     calls = {"n": 0}
@@ -208,7 +208,7 @@ def test_skill_reload_rescans_but_reports_no_change(tmp_path, monkeypatch):
 
 
 def test_run_input_rejects_reload_mid_run():
-    from coding_agent.cli.run_input import RunInput
+    from coding_agent.plugins.entry.run_input import RunInput
 
     inputs = RunInput()
     inputs.accept("/reload")
@@ -220,7 +220,7 @@ def test_run_input_rejects_reload_mid_run():
 
 
 async def test_chat_reload_applies_then_reports_no_change(tmp_path, monkeypatch, capsys):
-    from coding_agent.cli import chat as cli
+    from coding_agent.plugins.entry import terminal as cli
 
     home = tmp_path / "home"
     home.mkdir()
@@ -289,7 +289,7 @@ def test_resolve_ui_uses_given_workspace_scope(tmp_path, monkeypatch):
 
 def test_keybinding_conflict_reverts_deterministically():
     """跨动作同键（含别名）必须告警并回退，不允许后者静默覆盖。"""
-    from coding_agent.cli.keys import resolve_bindings
+    from coding_agent.plugins.entry.keys import resolve_bindings
     from coding_agent.host.ui_settings import DEFAULT_KEYBINDINGS
 
     diagnostics = []
@@ -326,7 +326,7 @@ async def test_real_prompt_key_dispatch_default_and_after_override(monkeypatch):
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
 
-    from coding_agent.cli.chat import apply_ui, new_prompt
+    from coding_agent.plugins.entry.terminal import apply_ui, new_prompt
 
     async def submit(prompt, data):
         pipe.send_text(data)
@@ -373,7 +373,7 @@ async def test_real_prompt_reload_is_idempotent_and_keeps_buffer():
     from prompt_toolkit.keys import Keys
     from prompt_toolkit.output import DummyOutput
 
-    from coding_agent.cli.chat import apply_ui, new_prompt
+    from coding_agent.plugins.entry.terminal import apply_ui, new_prompt
 
     ui = uis.UiSettings(keybindings=(("toggleTool", ("f2",)),))
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
@@ -391,7 +391,7 @@ async def test_real_prompt_reload_is_idempotent_and_keeps_buffer():
 
 async def test_chat_startup_uses_session_bound_workspace(tmp_path, monkeypatch, capsys):
     """带会话启动时按会话绑定工作区解析 UI（项目切换后的实际范围）。"""
-    from coding_agent.cli import chat as cli
+    from coding_agent.plugins.entry import terminal as cli
 
     home = tmp_path / "home"
     home.mkdir()

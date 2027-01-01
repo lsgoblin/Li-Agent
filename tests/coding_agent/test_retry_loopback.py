@@ -15,7 +15,7 @@ from agent_ai.types import StreamEvent
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent.host import runtime as app
-from coding_agent.cli.json_events import encode_line, event_record
+from coding_agent.host.console.json_events import encode_line, event_record
 from coding_agent.host.config import Config, ModelProfile
 from coding_agent.host.session.store import SessionStore
 

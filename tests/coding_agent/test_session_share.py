@@ -5,8 +5,8 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat as chat_cli
-from coding_agent.cli import clipboard_text
+from coding_agent.plugins.entry import terminal as chat_cli
+from coding_agent.plugins.entry import clipboard_text
 from coding_agent.host.config import Config
 from coding_agent.host.session.export import export_text
 from coding_agent.host.session.store import SessionStore

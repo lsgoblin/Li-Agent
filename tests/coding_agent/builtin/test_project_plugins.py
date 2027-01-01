@@ -7,7 +7,7 @@ import pytest
 
 from coding_agent.host import runtime as app
 from coding_agent.host.policy import selected
-from coding_agent.cli import chat, plugin_view
+from coding_agent.plugins.entry import terminal as chat, plugin_view
 from coding_agent.host.command_index import COMMAND_NAMES, visible_commands
 from coding_agent.host.extensions import WorkspaceExtensions
 from coding_agent.plugins.session.memory.store import MemorySessionStore

@@ -14,8 +14,8 @@ from agent_core.events import RunEvent
 from agent_core.tools import ToolRegistry
 from coding_agent.host import runtime as app
 from coding_agent.plugin_runtime.providers import ModelAdapter
-from coding_agent.cli import main
-from coding_agent.cli.rpc import RpcServer, _Writer
+from coding_agent.host import main
+from coding_agent.plugins.entry.rpc.rpc import RpcServer, _Writer
 from coding_agent.host.config import Config
 from coding_agent.plugins.context.budget.policy import CompactPolicy
 from coding_agent.plugins.session.memory.store import MemorySessionStore

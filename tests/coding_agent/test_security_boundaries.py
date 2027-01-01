@@ -178,8 +178,8 @@ def test_export_encodings_and_terminal():
     from base64 import b64encode
     from urllib.parse import quote
     from coding_agent.host.session.export import redact
-    from coding_agent.cli.render import terminal_text
-    from coding_agent.cli.transcript import safe_text
+    from coding_agent.host.console.render import terminal_text
+    from coding_agent.host.console.transcript import safe_text
 
     secret = "synthetic+A /B"
     for value in (secret, quote(secret, safe=""), b64encode(secret.encode()).decode()):
@@ -220,7 +220,7 @@ def test_wheel_replaced_between_inspection_and_extract(tmp_path, monkeypatch):
 async def test_stdio_frame_limits(tmp_path):
     import io
     import json
-    from coding_agent.cli.rpc import MAX_REQUEST, RpcServer
+    from coding_agent.plugins.entry.rpc.rpc import MAX_REQUEST, RpcServer
 
     payload = b"X" * (MAX_REQUEST + 5) + b'\n' + b'[' * 3000 + b'\n{"type":"status"}\n'
     out = io.BytesIO()

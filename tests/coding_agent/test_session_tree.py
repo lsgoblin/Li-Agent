@@ -1,9 +1,9 @@
 from rich.console import Console
 from typer.testing import CliRunner
 
-from coding_agent.cli import chat as chat_cli
-from coding_agent.cli import render
-from coding_agent.cli.main import app
+from coding_agent.plugins.entry import terminal as chat_cli
+from coding_agent.host.console import render
+from coding_agent.host.main import app
 from coding_agent.host.config import Config
 from coding_agent.host.session.store import SessionStore
 

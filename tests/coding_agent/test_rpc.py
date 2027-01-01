@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import os
 import socket
@@ -24,8 +25,8 @@ from queue import Empty, Queue
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent.host import runtime as runtime
-from coding_agent.cli.rpc import RpcServer, _Writer
+from coding_agent.host import runtime
+from coding_agent.plugins.entry.rpc.rpc import RpcServer, _Writer
 from coding_agent.plugins.entry.rpc import rpc_tcp
 from coding_agent.host.config import Config
 from coding_agent.host.session.store import SessionStore
@@ -50,7 +51,6 @@ def env(monkeypatch, tmp_path):
 
 
 def make_server(tmp_path) -> tuple[RpcServer, "io.BytesIO"]:
-    import io
 
     out = io.BytesIO()
     config = Config.from_env(workspace=str(tmp_path))
@@ -195,7 +195,6 @@ async def test_persistent_session_second_submit(env, monkeypatch):
 
 
 async def test_serve_eof_exits_zero(env):
-    import io
 
     out = io.BytesIO()
     config = Config.from_env(workspace=str(env))
@@ -209,7 +208,6 @@ async def test_serve_eof_exits_zero(env):
 
 async def test_serve_output_failure_returns_two(env):
     """写失败（模拟断管）时 serve() 返回约定退出码 2，而不是 0/1。"""
-    import io
 
     class BrokenOut(io.RawIOBase):
         def writable(self):
@@ -462,7 +460,7 @@ def _spawn(env_dir: Path, base_url: str, *options, rpc_token=""):
     })
     return subprocess.Popen(
         [sys.executable, "-c",
-         "from coding_agent.cli.main import main; main()",
+         "from coding_agent.host.main import main; main()",
          "rpc", "--workspace", str(env_dir), "--sessions-dir", str(env_dir / "sessions"), *options],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", cwd=str(env_dir), env=environ,

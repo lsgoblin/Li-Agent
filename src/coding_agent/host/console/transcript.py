@@ -12,7 +12,8 @@ from rich.theme import Theme
 from coding_agent.host.session.export import mcp_arguments, safe_text, redact
 from coding_agent.host.config import Config
 from coding_agent.host.ui_settings import DEFAULT_UI
-from .edit_diff import EditDiff
+from coding_agent.host.console.edit_diff import EditDiff
+from coding_agent.host.console.preview import bash_output, field_text, tool_preview
 
 
 TERMINAL_MARKDOWN_THEME = Theme({"markdown.code": "bold cyan"})
@@ -24,11 +25,6 @@ class SafeMarkdown(Markdown):
     def __rich_console__(self, console, options):
         for segment in super().__rich_console__(console, options):
             yield segment._replace(text=safe_text(segment.text))
-
-
-def field_text(text):
-    """动态字段不能在操作面板上自行起行或插入制表符。"""
-    return safe_text(text).replace("\n", "\\n").replace("\t", "\\t")
 
 
 def _display_args(name, raw):
@@ -295,7 +291,6 @@ class Transcript:
         return "--verbose-tools 完整返回"
 
     def _tool_details(self, block, width, interactive_cards, *, hint=False):
-        from .render import bash_output, tool_preview
 
         content = safe_text(block.get("text", "等待工具返回…"))
         inner = max(1, width - 6)

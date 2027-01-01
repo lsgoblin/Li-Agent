@@ -29,9 +29,9 @@ from coding_agent.host.runtime import run_task, submit_turn
 from coding_agent.host.config import Config
 from coding_agent.host.services import open_store
 from coding_agent.host.session.export import known_keys, redact
-from ....cli.delta_guard import DeltaGuard
+from coding_agent.host.console.delta_guard import DeltaGuard
 
-from ....cli.json_events import _FIXED_STOP_REASONS, encode_line, event_record, neutralize_broken_stdout
+from coding_agent.host.console.json_events import _FIXED_STOP_REASONS, encode_line, event_record, neutralize_broken_stdout
 
 # 可识别的命令；其余按未知命令返回错误。
 MAX_REQUEST = 1024 * 1024

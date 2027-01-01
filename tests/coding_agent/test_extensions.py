@@ -13,8 +13,8 @@ from typer.testing import CliRunner
 
 from agent_core.events import RunEvent
 from agent_core.state import AgentState
-from coding_agent.host import runtime as runtime
-from coding_agent.cli import main as cli
+from coding_agent.host import runtime
+from coding_agent.host import main as cli
 from coding_agent.host.config import Config
 from coding_agent.host.extensions import load_project_extensions
 from coding_agent.host.skill_settings import remember_project_trust

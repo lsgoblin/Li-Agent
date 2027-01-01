@@ -14,7 +14,7 @@ from rich.console import Console
 
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat as cli
+from coding_agent.plugins.entry import terminal as cli
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.subagent.api import list_children

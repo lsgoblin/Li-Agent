@@ -20,9 +20,9 @@ from prompt_toolkit.formatted_text import to_formatted_text
 from prompt_toolkit.formatted_text.utils import split_lines
 from prompt_toolkit.layout.controls import UIContent, UIControl
 from prompt_toolkit.mouse_events import MouseButton, MouseEventType
-from .transcript import Transcript
-from .plugin_ui import ChatPluginUI
-from . import plugin_view
+from coding_agent.host.console.transcript import Transcript
+from coding_agent.plugins.entry.plugin_ui import ChatPluginUI
+from coding_agent.plugins.entry import plugin_view
 
 from agent_core.state import AgentState
 from coding_agent.host.runtime import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
@@ -53,19 +53,19 @@ from coding_agent.host.shell.execution import execute as execute_bash
 from coding_agent.host.shell.local_bash import resolve_bash
 from coding_agent.host.ui_settings import DEFAULT_UI, resolve_ui_settings
 
-from .approval_choice import choose_approval
-from .clipboard_image import load_clipboard_image
-from .clipboard_text import copy_text
-from .render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, model_length_notice, terminal_text
-from .keys import build_keybindings
-from .run_input import RunInput, subagent_args
-from .subagents import manage as manage_children
-from .skill_view import SkillCache, catalog_diff, format_skill_list
-from .status import ChatStatus
-from .sidebar import viewport_mouse
-from .entry import terminal_entry
-from .welcome import chat_banner, choose_start
-from .model_catalog import ChatModels
+from coding_agent.host.console.approval_choice import choose_approval
+from coding_agent.plugins.entry.clipboard_image import load_clipboard_image
+from coding_agent.plugins.entry.clipboard_text import copy_text
+from coding_agent.host.console.render import StreamRenderer, console, render_error, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, approval_text, model_length_notice, terminal_text
+from coding_agent.plugins.entry.keys import build_keybindings
+from coding_agent.plugins.entry.run_input import RunInput, subagent_args
+from coding_agent.plugins.entry.subagents import manage as manage_children
+from coding_agent.plugins.entry.skill_view import SkillCache, catalog_diff, format_skill_list
+from coding_agent.host.console.status import ChatStatus
+from coding_agent.plugins.entry.sidebar import viewport_mouse
+from coding_agent.host.entry import terminal_entry
+from coding_agent.plugins.entry.welcome import chat_banner, choose_start
+from coding_agent.plugins.entry.model_catalog import ChatModels
 
 
 # 内建命令来自 core.builtin_commands，扩展保留名与运行入口共用同一来源。
@@ -292,7 +292,7 @@ def project_manager(command: str):
 
 
 async def chat(
-    config: Config, *, session_id: str | None = None, verbose_tools: bool = False,
+    config: Config, *, frontend=None, session_id: str | None = None, verbose_tools: bool = False,
     continue_recent: bool = False,
     temporary: bool = False,
     full_screen: bool = False,
@@ -300,19 +300,19 @@ async def chat(
     configure_workspace: Callable[[str], Config] | None = None,
 ) -> None:
     with ExitStack() as cleanup:
-        await _chat(config, session_id=session_id, verbose_tools=verbose_tools,
+        await _chat(config, frontend=frontend, session_id=session_id, verbose_tools=verbose_tools,
                     continue_recent=continue_recent, temporary=temporary, full_screen=full_screen, configure=configure,
                     configure_workspace=configure_workspace, cleanup=cleanup)
 
 
 async def _chat(
-    config: Config, *, session_id: str | None, verbose_tools: bool,
+    config: Config, *, frontend, session_id: str | None, verbose_tools: bool,
     continue_recent: bool, temporary: bool,
     full_screen: bool,
     configure: Callable[[str | None, SessionStore], Config] | None,
     configure_workspace: Callable[[str], Config] | None, cleanup: ExitStack,
 ) -> None:
-    frontend = terminal_entry(full_screen, config.harness, disabled=config.disabled_plugins)
+    frontend = frontend or terminal_entry(full_screen, config.harness, disabled=config.disabled_plugins)
     temporary = temporary or config.harness.temporary
     if temporary and (session_id is not None or continue_recent):
         raise ValueError("--temporary 需要新建临时会话。")
@@ -547,7 +547,7 @@ async def _chat(
         try:
             if args[:2] == ["group", "start"]:
                 from coding_agent.host.runtime import send_group
-                from .subagents import group_items, group_summary
+                from coding_agent.plugins.entry.subagents import group_items, group_summary
 
                 if running:
                     raise ValueError("请等待父任务结束后启动任务组。")

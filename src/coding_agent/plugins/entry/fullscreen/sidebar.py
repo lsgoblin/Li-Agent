@@ -8,8 +8,8 @@ from prompt_toolkit.mouse_events import MouseButton, MouseEventType
 from rich.console import Console
 from rich.text import Text
 
-from ....cli.transcript import safe_text
-from ....cli.sidebar import viewport_mouse
+from coding_agent.host.console.transcript import safe_text
+from coding_agent.plugins.entry.sidebar import viewport_mouse
 
 
 _CONTEXT_LABELS = {

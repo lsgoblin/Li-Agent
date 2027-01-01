@@ -55,3 +55,14 @@ Config 的关键字参数 max_model_requests、max_tool_calls、max_active_secon
 RPC 鉴权帧和普通请求均拒绝重复字段。普通请求只接受命令类型和可选短字符串或整数 id。submit 和 new 另接收 message，旧客户端附带的 permissions 和 approval_policy 被忽略。禁止通过消息指定其他会话、运行标识和审批凭证。未知命令不回显原文。
 
 JSONL、RPC 和终端流式展示按消息和通道过滤已知凭据的跨片前缀。异常终止丢弃不确定尾部，缓存溢出时保守遮盖。TCP 额外过滤本连接令牌。审批动态字段按单行呈现。过滤只作用于展示副本，SDK 原始事件、原始会话和图片仍需独立保护。
+
+## 第三阶段的 Python 导入迁移
+
+严格七项版本移除根初始化和旧内部模块，这是 Python 导入的不兼容变更。发布前替换下列调用，并重装配套控制台脚本。已有会话直接使用原目录。
+
+| 原调用 | 对应入口 |
+| --- | --- |
+| `from coding_agent import __version__` | `from importlib.metadata import version` 后读取 `version("Li-Agent")` |
+| `coding_agent.config.Config`、直接调用 `coding_agent.app` | 从 `coding_agent.sdk` 导入 `Config`、`AgentSession`。单独管理审批、压缩与历史时用现有 CLI 或 RPC 命令。仓内高级调用在 `coding_agent.host.runtime`，不属于 SDK 导出 |
+| `coding_agent.core.tools` | [工具注入](tools.md#应用注入bashoptions)改从 `coding_agent.host.tools` 导入。未安装 Shell 时不能取得 `create_bash_tool` |
+| `coding_agent.cli.rpc`、`coding_agent.cli.rpc_tcp` | 使用 `li-agent rpc`，TCP 只在显式传入监听参数时启用。受信嵌入方可按当前组合和禁用列表调用 `coding_agent.host.entry.rpc_entry(profile, disabled=disabled)`，分别读取 `.stdio` 和 `.tcp`，每次读取复核来源 |

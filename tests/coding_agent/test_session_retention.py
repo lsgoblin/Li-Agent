@@ -11,7 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_core.state import AgentState
-from coding_agent.cli.main import app
+from coding_agent.host.main import app
 from coding_agent.host.session import store as session
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore

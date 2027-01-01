@@ -17,7 +17,7 @@ from coding_agent.host.extensions import (
 )
 from coding_agent.host.builder import AgentBuilder
 from coding_agent.host.presets import BUILTIN_PRESETS, apply_preset, load_preset
-from ..plugin_runtime.discovery import configured, discover, package_id
+from coding_agent.plugin_runtime.discovery import configured, discover, package_id
 from coding_agent.host.permissions import authorized
 
 

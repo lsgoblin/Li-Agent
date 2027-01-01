@@ -396,8 +396,8 @@ async def test_approval_write_failure(host, monkeypatch, stage):
 
 
 def test_mcp_redaction(host):
-    from coding_agent.cli.render import approval_text
-    from coding_agent.cli.json_events import event_record
+    from coding_agent.host.console.render import approval_text
+    from coding_agent.host.console.json_events import event_record
     from agent_core.events import RunEvent
     args = {"nested": [{"accessToken": "hide-me", "password": "value"}],
             "query": "sk-synthetic", "number": 12}
@@ -414,7 +414,7 @@ def test_mcp_redaction(host):
 
 def test_cli_json_pause_offline_inspection_and_one_shot_approval(host, monkeypatch):
     from typer.testing import CliRunner
-    from coding_agent.cli.main import app as cli
+    from coding_agent.host.main import app as cli
 
     sdk()
     settings = {"enabled": True, "servers": {"demo": server()}}

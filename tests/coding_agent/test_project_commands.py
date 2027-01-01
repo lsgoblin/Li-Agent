@@ -19,8 +19,8 @@ from rich.console import Console
 
 from coding_agent.host import runtime as app
 from coding_agent.host import requests
-from coding_agent.cli import chat
-from coding_agent.cli.run_input import RunInput
+from coding_agent.plugins.entry import terminal as chat
+from coding_agent.plugins.entry.run_input import RunInput
 from coding_agent.host.config import Config
 from coding_agent.host.command_index import COMMAND_NAMES
 from coding_agent.host.session.store import SessionStore

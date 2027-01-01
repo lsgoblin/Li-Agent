@@ -5,7 +5,7 @@ from .plugin_runtime.installation import verify_installation
 
 def main():
     verify_installation()
-    from .cli.main import main as run
+    from coding_agent.host.main import main as run
     return run()
 
 

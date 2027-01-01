@@ -7,7 +7,7 @@ from rich.console import Console
 from agent_core.events import RunEvent
 from agent_core.state import AgentState
 from agent_core.tools import ToolResult
-from coding_agent.cli import render
+from coding_agent.host.console import render
 
 
 def setup_renderer(monkeypatch, *, verbose=False):

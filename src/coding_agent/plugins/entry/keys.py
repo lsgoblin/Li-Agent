@@ -8,7 +8,7 @@ from __future__ import annotations
 from prompt_toolkit.filters import Condition
 
 from coding_agent.host.ui_settings import DEFAULT_KEYBINDINGS
-from .editor import open_in_editor
+from coding_agent.plugins.entry.editor import open_in_editor
 
 
 FUNCTION_KEYS = tuple(f"f{i}" for i in range(1, 13))

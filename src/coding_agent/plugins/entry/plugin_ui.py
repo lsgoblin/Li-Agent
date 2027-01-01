@@ -8,8 +8,8 @@ from prompt_toolkit import PromptSession
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.application import in_terminal, set_app
 
-from .keys import FUNCTION_KEYS, resolve_bindings
-from .render import terminal_text
+from coding_agent.plugins.entry.keys import FUNCTION_KEYS, resolve_bindings
+from coding_agent.host.console.render import terminal_text
 
 
 class ChatPluginUI:

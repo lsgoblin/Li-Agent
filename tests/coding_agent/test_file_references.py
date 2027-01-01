@@ -15,8 +15,9 @@ from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat as cli, main as entrypoint
-from coding_agent.cli.run_input import RunInput
+from coding_agent.plugins.entry import terminal as cli
+from coding_agent.host import main as entrypoint
+from coding_agent.plugins.entry.run_input import RunInput
 from coding_agent.host.config import Config
 from coding_agent.host import file_references as refs
 from coding_agent.plugins.session.memory.store import MemorySessionStore

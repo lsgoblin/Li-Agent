@@ -7,7 +7,7 @@ from agent_ai.types import StreamEvent
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent.plugins.shell.bash import execute
-from coding_agent.cli.transcript import Transcript
+from coding_agent.host.console.transcript import Transcript
 
 
 async def test_process_updates_before_exit_and_retains_middle():

@@ -8,7 +8,7 @@ import pytest
 from coding_agent.host import commands
 from coding_agent.host.contributions import contribute
 from coding_agent.host.catalog import CommandAction, PLUGIN_COMMANDS
-from coding_agent.cli import chat
+from coding_agent.plugins.entry import terminal as chat
 from coding_agent.host.command_index import COMMAND_NAMES, visible_commands
 from coding_agent.host.presets import apply_preset, session_binding
 from coding_agent.host.tool_registry import build_default_registry

@@ -10,9 +10,9 @@ from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-from coding_agent.cli.transcript import Transcript
-from coding_agent.cli.render import StreamRenderer, console
-from coding_agent.cli.chat import new_prompt
+from coding_agent.host.console.transcript import Transcript
+from coding_agent.host.console.render import StreamRenderer, console
+from coding_agent.plugins.entry.terminal import new_prompt
 from agent_core.events import RunEvent
 from agent_core.tools import ToolResult
 

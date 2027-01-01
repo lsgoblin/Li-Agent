@@ -12,9 +12,10 @@ from pathlib import Path
 from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
-from .delta_guard import DeltaGuard
+from coding_agent.host.console.delta_guard import DeltaGuard
 from rich.live import Live
-from .transcript import TERMINAL_MARKDOWN_THEME, Transcript, safe_text, SafeMarkdown, field_text
+from coding_agent.host.console.transcript import TERMINAL_MARKDOWN_THEME, Transcript, safe_text, SafeMarkdown
+from coding_agent.host.console.preview import bash_output, field_text, status_console, terminal_text, tool_preview
 
 from agent_core.state import AgentState
 from agent_core.events import RunEvent
@@ -22,50 +23,9 @@ from coding_agent.host.config import PRICE_BUCKETS, ApprovalConfig, Config, Mode
 from coding_agent.host.session.export import known_keys, mcp_arguments, redact
 from coding_agent.host.images import IMAGE_TOKEN_ESTIMATE
 from coding_agent.host.metrics import estimate_model_cost
-from .status import metrics_text
+from coding_agent.host.console.status import metrics_text
 
 console = Console(theme=TERMINAL_MARKDOWN_THEME)
-status_console = Console(stderr=True)
-
-
-def terminal_text(text: str) -> str:
-    """将终端控制码变为可见文本，保留换行和制表符。"""
-    return safe_text(text)
-
-
-def tool_preview(text: str, width: int, *, lines: int = 12, hint: str = "--verbose-tools 查看完整返回") -> str:
-    wrapped = Text(terminal_text(text)).wrap(status_console, max(1, width), overflow="fold")
-    if len(wrapped) <= lines:
-        return "\n".join(line.plain for line in wrapped)
-    head = lines * 2 // 3
-    suffix = f"；{hint}" if hint else ""
-    return ("\n".join(line.plain for line in wrapped[:head])
-            + f"\n…（省略 {len(wrapped) - lines} 个显示行{suffix}）\n"
-            + "\n".join(line.plain for line in wrapped[-(lines - head):]))
-
-
-def bash_output(meta, width, *, expanded=False):
-    output = terminal_text(meta.get("output", "")) or "(无输出)"
-    wrapped = Text(output).wrap(status_console, max(1, width), overflow="fold")
-    if not expanded and len(wrapped) > 5:
-        output = f"…（此前省略 {len(wrapped) - 5} 个显示行）\n" + "\n".join(line.plain for line in wrapped[-5:])
-    warnings = []
-    truncation = meta.get("truncation", {})
-    if truncation.get("truncated"):
-        if truncation["last_line_partial"]:
-            warnings.append("输出截断：末行仅显示尾部")
-        else:
-            end = truncation["total_lines"]
-            warnings.append(f"输出截断：显示 {end - truncation['output_lines'] + 1}～{end} / {end} 行")
-    if meta.get("full_output_path"):
-        warnings.append("完整日志：" + field_text(meta["full_output_path"]))
-    if meta.get("timed_out"):
-        warnings.append("命令执行超时")
-    if meta.get("cancelled"):
-        warnings.append("命令已中止，结果未确认")
-    if meta.get("exit_code") is not None:
-        warnings.append(f"exit_code={meta['exit_code']}")
-    return output, "\n".join(warnings)
 
 
 def _step_limit_text(max_steps: int | None) -> str:

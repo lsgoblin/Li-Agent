@@ -12,7 +12,7 @@ import pytest
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
 from coding_agent.host.commands import dispatch
-from coding_agent.cli import chat
+from coding_agent.plugins.entry import terminal as chat
 from coding_agent.plugins.memory.commands import manage
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.builder import AgentBuilder

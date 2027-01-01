@@ -11,7 +11,7 @@ from PIL import Image
 
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
-from coding_agent.cli.plugin_view import inspect_turn
+from coding_agent.plugins.entry.plugin_view import inspect_turn
 from coding_agent.host.images import MAX_IMAGE_BYTES, image_token_estimate, to_wire_messages
 from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.filesystem import read_image

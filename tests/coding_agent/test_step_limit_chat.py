@@ -14,7 +14,7 @@ from rich.console import Console
 from agent_ai.types import StreamEvent
 from agent_core.tools import ToolRegistry
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat as cli
+from coding_agent.plugins.entry import terminal as cli
 from coding_agent.host.config import Config
 from coding_agent.host.session.store import SessionStore, UncertainSessionError
 

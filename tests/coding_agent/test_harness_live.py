@@ -11,8 +11,8 @@ import pytest
 from typer.testing import CliRunner
 
 from coding_agent.host import runtime as app
-from coding_agent.cli.main import app as cli
-from coding_agent.cli.rpc import RpcServer, _Writer
+from coding_agent.host.main import app as cli
+from coding_agent.plugins.entry.rpc.rpc import RpcServer, _Writer
 from coding_agent.host.session.store import SessionStore
 from coding_agent.plugin_runtime.profile import HarnessProfile
 from coding_agent.host.profiles import read_profile

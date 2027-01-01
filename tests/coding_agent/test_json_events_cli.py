@@ -12,8 +12,8 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent.host import runtime as runtime
-from coding_agent.cli.main import app
+from coding_agent.host import runtime
+from coding_agent.host.main import app
 from coding_agent.host.session.store import SessionStore
 
 
@@ -110,8 +110,8 @@ def test_json_output_failure_is_reported_after_state_is_saved(workspace):
     script = """
 import sys
 from agent_ai.types import StreamEvent
-from coding_agent.host import runtime as runtime
-from coding_agent.cli.main import main
+from coding_agent.host import runtime
+from coding_agent.host.main import main
 
 async def stream(*args, **kwargs):
     assert sys.stdin.read(1) == "x"

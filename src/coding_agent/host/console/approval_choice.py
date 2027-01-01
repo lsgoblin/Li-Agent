@@ -11,7 +11,7 @@ from prompt_toolkit.layout import ConditionalContainer, HSplit, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from rich.text import Text
 
-from .render import console
+from coding_agent.host.console.render import console
 
 
 async def choose_approval(details: str, status: Callable[[int], str], *, child: bool = False) -> str:

@@ -6,7 +6,7 @@ from unittest.mock import patch
 from rich.console import Console
 
 from agent_core.events import RunEvent
-from coding_agent.cli import render
+from coding_agent.host.console import render
 
 
 def replay(mode, count):

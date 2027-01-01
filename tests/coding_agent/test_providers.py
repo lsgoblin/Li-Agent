@@ -157,7 +157,7 @@ async def test_failures_and_cancel(protocol):
 
 
 async def test_chat_confirmation_and_image_guard(setup, monkeypatch, capsys):
-    from coding_agent.cli import chat as cli
+    from coding_agent.plugins.entry import terminal as cli
     from coding_agent.host.images import load_image, ImageCapabilityError
 
     async def offline(self, request):

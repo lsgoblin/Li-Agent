@@ -15,9 +15,9 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent.host import runtime as runtime
-from coding_agent.cli.main import app
-from coding_agent.cli.render import render_diagnostics, render_state
+from coding_agent.host import runtime
+from coding_agent.host.main import app
+from coding_agent.host.console.render import render_diagnostics, render_state
 from coding_agent.host.config import Config
 from coding_agent.plugins.context.budget.policy import CompactPolicy
 from coding_agent.plugins.context.summary.strategy import SummaryContext, summarize
@@ -248,7 +248,7 @@ def test_real_process_image_loopback(env):
     })
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", "from coding_agent.cli.main import main; main()",
+            [sys.executable, "-c", "from coding_agent.host.main import main; main()",
              "run", "--json", "--image", str(_png(env)), "describe"],
             cwd=str(env), env=environ, capture_output=True, text=True, encoding="utf-8", timeout=120,
         )
@@ -471,7 +471,7 @@ def _run_cli_loopback(env, image_args):
     })
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", "from coding_agent.cli.main import main; main()",
+            [sys.executable, "-c", "from coding_agent.host.main import main; main()",
              "run", "--json", *image_args, "describe"],
             cwd=str(env), env=environ, capture_output=True, text=True, encoding="utf-8", timeout=120,
         )

@@ -7,13 +7,12 @@ import sys
 
 import pytest
 
-import coding_agent
+from tests.coding_agent.harness.copy_install import copy_installation
 
 
 @pytest.fixture
 def installation(tmp_path, monkeypatch):
-    package = tmp_path / "coding_agent"
-    shutil.copytree(Path(coding_agent.__file__).parent, package, ignore=shutil.ignore_patterns("__pycache__"))
+    package = copy_installation(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     (tmp_path / "work").mkdir()
@@ -21,7 +20,7 @@ def installation(tmp_path, monkeypatch):
 
 
 def invoke(package, code):
-    subprocess.run([sys.executable, "-I", "-c", _SETUP + code, str(package.parent)],
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _SETUP + code, str(package.parent)],
                    cwd=package.parent / "work", check=True, timeout=30)
 
 
@@ -31,15 +30,15 @@ from dataclasses import replace
 from pathlib import Path
 import sys
 
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = [sys.argv[1], str(Path(sys.argv[1]) / "dependencies")]
 from coding_agent.plugin_runtime.inventory import PACKAGES
 from coding_agent.host.config import Config
 from coding_agent.host.command_index import visible_commands, COMMAND_NAMES
 from coding_agent.host.builder import AgentBuilder
 from coding_agent.plugin_runtime.profile import HarnessProfile
-import coding_agent
+from coding_agent.plugin_runtime.installation import INSTALL
 
-assert Path(coding_agent.__file__).resolve().parent.parent == Path(sys.argv[1]).resolve()
+assert INSTALL.parent == Path(sys.argv[1]).resolve()
 config = Config("unused", "unused", "unused", workspace=str(Path.cwd()))
 """
 
@@ -140,8 +139,8 @@ def test_unavailable_private_commands_never_enter_chat_or_queues(installation):
     for key in ("memory", "knowledge"):
         shutil.rmtree(installation / "plugins" / key)
     invoke(installation, r"""
-from coding_agent.cli import chat
-from coding_agent.cli.run_input import RunInput
+from coding_agent.plugins.entry import terminal as chat
+from coding_agent.plugins.entry.run_input import RunInput
 
 class Prompt:
     commands = iter(["/memory add\nprivate", "/knowledge ask\nprivate", "/mcp", "/mcp tools", "/exit"])

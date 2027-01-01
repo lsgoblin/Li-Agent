@@ -12,7 +12,7 @@ import httpx2
 import pytest
 
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat
+from coding_agent.plugins.entry import terminal as chat
 from coding_agent.host.config import Config
 from coding_agent.host.security import security_report
 from coding_agent.host.session.store import SessionStore

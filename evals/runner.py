@@ -14,7 +14,7 @@ import tempfile
 from typing import Any
 
 from coding_agent.host import runtime as app
-from coding_agent.host.config import Config
+from coding_agent.sdk import Config
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.shell.execution import execute as execute_command
 

@@ -212,7 +212,7 @@ def test_only_user_settings_can_set_budgets(config, tmp_path, monkeypatch):
 
 async def test_exhaustion_keeps_approval_pending_and_queryable(config, tmp_path):
     from typer.testing import CliRunner
-    from coding_agent.cli.main import app as cli
+    from coding_agent.host.main import app as cli
     from test_approval import paused
 
     store = SessionStore(config.session_dir)

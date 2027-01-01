@@ -10,8 +10,8 @@ from agent_ai.catalog import _allowed_efforts, list_models
 from agent_ai.native import ProviderError
 from agent_ai.responses import response_input, stream_responses
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat
-from coding_agent.cli.model_catalog import ChatModels
+from coding_agent.plugins.entry import terminal as chat
+from coding_agent.plugins.entry.model_catalog import ChatModels
 from coding_agent.host.config import Config
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.convergence import delivery_hint
@@ -382,7 +382,7 @@ async def test_invalid_url_and_disabled_provider_do_not_fetch(monkeypatch, confi
     async def forbidden(*args):
         pytest.fail("catalog request should not be sent")
 
-    monkeypatch.setattr("coding_agent.cli.model_catalog.list_models", forbidden)
+    monkeypatch.setattr("coding_agent.plugins.entry.model_catalog.list_models", forbidden)
     models = ChatModels()
     legacy = Config(api_key="fake", base_url="http://insecure.invalid/v1", model="primary")
     assert "没有可刷新" in await models.refresh(legacy)
@@ -394,6 +394,6 @@ async def test_invalid_url_and_disabled_provider_do_not_fetch(monkeypatch, confi
         called.append(url)
         return {}
 
-    monkeypatch.setattr("coding_agent.cli.model_catalog.list_models", fetch)
+    monkeypatch.setattr("coding_agent.plugins.entry.model_catalog.list_models", fetch)
     await models.refresh(mixed)
     assert called == [config.base_url]

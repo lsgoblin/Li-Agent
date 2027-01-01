@@ -13,10 +13,10 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent.host import runtime as runtime
-from coding_agent.cli.main import app
-from coding_agent.cli import chat as chat_cli
-from coding_agent.cli.skill_view import SkillCache
+from coding_agent.host import runtime
+from coding_agent.host.main import app
+from coding_agent.plugins.entry import terminal as chat_cli
+from coding_agent.plugins.entry.skill_view import SkillCache
 from coding_agent.host.config import Config
 from coding_agent.host.packages import (
     PackageError, install, list_packages, pin, remove, resource_dirs, update,
@@ -516,7 +516,7 @@ def test_cli_commands_and_real_process(environment, tmp_path):
 
     def run(*arguments):
         return subprocess.run(
-            [sys.executable, "-c", "from coding_agent.cli.main import main; main()", *arguments],
+            [sys.executable, "-c", "from coding_agent.host.main import main; main()", *arguments],
             cwd=str(workspace), env=env, capture_output=True, text=True, encoding="utf-8",
         )
 

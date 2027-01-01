@@ -6,9 +6,9 @@ import pytest
 from coding_agent.host import builder as harness_builder
 
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat as chat_module
-from coding_agent.cli.run_input import RunInput
-from coding_agent.cli.skill_view import SkillCache, catalog_diff, format_skill_list
+from coding_agent.plugins.entry import terminal as chat_module
+from coding_agent.plugins.entry.run_input import RunInput
+from coding_agent.plugins.entry.skill_view import SkillCache, catalog_diff, format_skill_list
 from coding_agent.plugins.skills import parser as skills_module
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.skills import SkillCatalog, discover_skills, expand_skill_input

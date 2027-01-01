@@ -8,7 +8,7 @@ import pytest
 
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
-from coding_agent.cli.main import _session_scope
+from coding_agent.host.main import _session_scope
 from coding_agent.host.config import Config
 from coding_agent.plugins.context.budget.policy import CompactPolicy
 from coding_agent.plugins.context.summary.strategy import SummaryContext

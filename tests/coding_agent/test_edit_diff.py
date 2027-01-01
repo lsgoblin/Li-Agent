@@ -8,8 +8,8 @@ from prompt_toolkit.output import DummyOutput
 from rich.text import Text
 
 from agent_core.events import RunEvent
-from coding_agent.cli.chat import new_prompt
-from coding_agent.cli.render import StreamRenderer
+from coding_agent.plugins.entry.terminal import new_prompt
+from coding_agent.host.console.render import StreamRenderer
 from coding_agent.plugins.filesystem.edit import execute
 
 

@@ -12,8 +12,9 @@ from prompt_toolkit.document import Document
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent.host import runtime as runtime
-from coding_agent.cli import chat as chat_cli, main as cli
+from coding_agent.host import runtime
+from coding_agent.plugins.entry import terminal as chat_cli
+from coding_agent.host import main as cli
 from coding_agent.host.config import Config
 from coding_agent.host.templates import discover_prompt_templates, expand_prompt_input
 from coding_agent.host.session.store import SessionStore

@@ -9,7 +9,7 @@ from prompt_toolkit.patch_stdout import patch_stdout
 from coding_agent.host.command_index import LOCAL_COMMANDS
 from coding_agent.host.templates import PROMPT_PREFIX
 
-from .render import console
+from coding_agent.host.console.render import console
 
 
 def subagent_args(message):

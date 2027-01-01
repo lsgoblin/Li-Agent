@@ -8,8 +8,8 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
-from coding_agent.cli.run_input import subagent_args
-from coding_agent.cli.subagents import manage
+from coding_agent.plugins.entry.run_input import subagent_args
+from coding_agent.plugins.entry.subagents import manage
 from coding_agent.host.config import Config, ModelProfile, Provider
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.security import Security, security_report

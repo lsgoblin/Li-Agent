@@ -137,7 +137,7 @@ async def test_summary_survives_later_fork_and_budget_overflow_is_visible(tmp_pa
 
 
 async def test_chat_summary_flag_and_retry_do_not_execute_draft(tmp_path, monkeypatch, capsys):
-    from coding_agent.cli import chat as cli
+    from coding_agent.plugins.entry import terminal as cli
     store = SessionStore(tmp_path / "sessions")
     sid, _, _ = history(store, tmp_path)
     commands = iter(["/fork --summary --message 4", "/branch-summary", "/exit"])
@@ -189,7 +189,7 @@ async def test_usage_record_is_not_duplicated_when_save_reports_error(tmp_path, 
 
 
 async def test_live_branch_summary_retains_abandoned_knowledge(api_config, tmp_path, monkeypatch):
-    from coding_agent.cli import chat as cli
+    from coding_agent.plugins.entry import terminal as cli
     config = replace(api_config, workspace=str(tmp_path), max_steps=5, use_summary=False)
     store = SessionStore(config.session_dir)
     async with asyncio.timeout(90):

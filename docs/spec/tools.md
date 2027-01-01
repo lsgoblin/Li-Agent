@@ -8,7 +8,7 @@
 
 ## Python 调用与注册
 
-工具定义放在 [对应的功能插件](../../src/coding_agent/plugins/)。直接调用时由调用方传入受信参数和服务，例如 `create_bash_tool(workspace_root, options=...)`。工具工厂不负责插件授权。向模型发布时，宿主通过 `coding_agent.harness.tool_registry.build_default_registry` 组装内置工具，核对归属和启用条件，限制模型可传字段。每轮再由 ToolScope 复核执行权限。独立分发插件时必须包含它引用的工具、共享模块与对应可选依赖。
+工具定义放在 [对应的功能插件](../../src/coding_agent/plugins/)。直接调用时由调用方传入受信参数和服务，例如 `create_bash_tool(workspace_root, options=...)`。工具工厂不负责插件授权。向模型发布时，宿主通过 `coding_agent.host.tools.build_default_registry` 组装内置工具，核对归属和启用条件，限制模型可传字段。每轮再由 ToolScope 复核执行权限。独立分发插件时必须包含它引用的工具、共享模块与对应可选依赖。
 
 `AgentRuntime.turn` 为预检和执行提供同一组工具声明。`AgentCapabilities.execution_tools` 在会话锁内绑定一次执行权限，保留工具名、顺序和参数。独立预览和已结束的轮次不能领取执行权限。只有声明、缺少执行入口的旧扩展工具仍可展示，调用时单独失败。
 
@@ -160,7 +160,7 @@ macOS 本地 Bash 通过 /usr/bin/sandbox-exec 约束自身及子进程的文件
 
 Linux 工作区受限模式可设置 sandbox_max_processes、sandbox_file_bytes 和 sandbox_tmp_bytes。分别通过系统 prlimit 限制实际用户的进程数量和单个文件字节数，并用 Bubblewrap 限制 /tmp 的容量。均为可选正整数，临时目录容量需按系统页对齐，变更会影响审批绑定。指定限制但无法应用时拒绝运行。进程计数可能受同 UID 的其他程序影响。单文件限制不能约束整个工作区的总写入量。
 
-`coding_agent.core.tools` 保留 `build_default_registry`、`BashOptions`、`create_bash_tool`、`create_local_bash_operations`；registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂。这不是新的模型参数或环境配置入口。
+将旧导入 `coding_agent.core.tools` 改成 `coding_agent.host.tools`，可继续使用 `build_default_registry`、`BashOptions`、`create_bash_tool`、`create_local_bash_operations`。registry 的 `bash_options` 或应用 Config 的 `bash_options` 接入同一工厂。这不是新的模型参数或环境配置入口。
 
 - `shell_path`：应用指定 Shell；优先于后端默认及普通配置，审批显示实际 Shell。
 - `operations`：可替换的异步执行函数，接收 command/cwd、on_data、timeout、env、shell_path，返回 exit_code/timed_out；必须 await 字节回调以保留有界背压，并遵守超时/取消及上下文契约。这里只提供接口，没有 SSH/容器实现。

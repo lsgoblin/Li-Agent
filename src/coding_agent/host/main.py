@@ -20,14 +20,14 @@ from coding_agent.host.services import open_store, profile_plan
 from coding_agent.host.profiles import read_profile, requested_profile
 from coding_agent.host.session.export import redact
 from coding_agent.host.session.approval import StaleApprovalError
-from .approval_choice import choose_approval
-from .render import approval_text, terminal_text
+from coding_agent.host.console.approval_choice import choose_approval
+from coding_agent.host.console.render import approval_text, terminal_text
 
-from .render import render_turn_diagnostics, StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
-from .entry import entry_plan as _entry_plan, invocation, rpc_entry
-from .json_events import JsonEvents
-from .completion import completion, completion_init
-from .setup import config_app, doctor, init
+from coding_agent.host.console.render import render_turn_diagnostics, StreamRenderer, console, status_console, render_error, render_not_implemented, render_state, render_sessions, render_history, render_tree, render_branch_info, render_diagnostics, render_approval, render_model_length, render_retention, render_usage
+from coding_agent.host.entry import entry_plan as _entry_plan, invocation, rpc_entry, terminal_entry
+from coding_agent.host.console.json_events import JsonEvents
+from coding_agent.host.completion import completion, completion_init
+from coding_agent.host.setup import config_app, doctor, init
 
 completion_init()
 app = typer.Typer(
@@ -95,8 +95,9 @@ def _cli_entry(profile):
 
 
 def chat(config, **options):
-    from .chat import chat as launch
-    return launch(config, **options)
+    frontend = terminal_entry(options.get("full_screen", False), config.harness,
+                              disabled=config.disabled_plugins)
+    return frontend.launch(config, **options)
 
 
 def run_rpc(config):

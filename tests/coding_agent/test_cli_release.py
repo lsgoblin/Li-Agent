@@ -8,8 +8,8 @@ import pytest
 from typer.testing import CliRunner
 
 from coding_agent.host.version import __version__
-from coding_agent.cli import main as cli
-from coding_agent.cli import setup
+from coding_agent.host import main as cli
+from coding_agent.host import setup
 
 
 @pytest.fixture(autouse=True)

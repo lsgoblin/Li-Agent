@@ -11,7 +11,8 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_core.state import AgentState
-from coding_agent.cli import chat as chat_cli, main as cli
+from coding_agent.plugins.entry import terminal as chat_cli
+from coding_agent.host import main as cli
 from coding_agent.host.config import Config, StartupEnv
 from coding_agent.host.disk import exclusive_file_lock
 from coding_agent.host.session.store import SessionStore

@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat
+from coding_agent.plugins.entry import terminal as chat
 from coding_agent.plugins.usage_monitor.plugin import report
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
@@ -166,7 +166,7 @@ async def test_prompt_privacy(host, monkeypatch, capsys):
 
 
 async def test_raw_requires_separate_local_confirmation(host, monkeypatch):
-    from coding_agent.cli import plugin_view
+    from coding_agent.plugins.entry import plugin_view
 
     (Path(host.workspace) / "AGENTS.md").write_text("local-rule-marker")
     args = ("/prompt show raw", host, None, None, None)

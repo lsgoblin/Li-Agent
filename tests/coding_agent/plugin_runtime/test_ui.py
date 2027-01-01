@@ -15,9 +15,9 @@ from rich.console import Console
 
 from agent_core.tools import ToolResult
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat
-from coding_agent.cli.plugin_ui import ChatPluginUI
-from coding_agent.cli.status import ChatStatus
+from coding_agent.plugins.entry import terminal as chat
+from coding_agent.plugins.entry.plugin_ui import ChatPluginUI
+from coding_agent.host.console.status import ChatStatus
 from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
 from coding_agent.host.ui_settings import DEFAULT_UI
 from coding_agent.sdk import AgentSession, Config
@@ -147,7 +147,7 @@ async def test_non_tty(plugin, monkeypatch):
 
 
 async def test_running_turn_asks_without_consuming_steering(plugin, monkeypatch):
-    from coding_agent.cli.run_input import RunInput
+    from coding_agent.plugins.entry.run_input import RunInput
     config, log = plugin
     group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=Path(config.workspace),
                                       reserved_commands=(), reload=True)

@@ -9,8 +9,8 @@ import pytest
 from agent_ai.types import StreamEvent
 from agent_core.tools import ToolPersistenceError
 from coding_agent.host import runtime as app
-from coding_agent.cli import chat
-from coding_agent.cli.subagents import manage
+from coding_agent.plugins.entry import terminal as chat
+from coding_agent.plugins.entry.subagents import manage
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent.api import list_children, stop_child
@@ -310,7 +310,7 @@ async def test_interrupted_child_needs_explicit_resume_before_delivery(host, mon
 
 @pytest.mark.parametrize("operation", ["stop", "deliver"])
 async def test_show_arguments_never_dispatch_an_action(host, operation, monkeypatch):
-    from coding_agent.cli import subagents
+    from coding_agent.plugins.entry import subagents
 
     cfg, store = host
     def unexpected(*args, **kwargs):

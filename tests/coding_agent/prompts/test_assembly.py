@@ -67,7 +67,7 @@ async def test_shared_guidance(host, names):
 
 async def test_child_binding(host, monkeypatch):
     from coding_agent.host import runtime as app
-    from coding_agent.cli.plugin_view import inspect_turn
+    from coding_agent.plugins.entry.plugin_view import inspect_turn
     from coding_agent.host.session.store import SessionStore
     from agent_ai.types import StreamEvent
 
@@ -141,11 +141,11 @@ def register(registry):
 async def test_entries_and_redaction(host, monkeypatch, capsys):
     from agent_ai.types import StreamEvent
     from coding_agent.host import runtime as app
-    from coding_agent.cli.plugin_view import inspect_turn
+    from coding_agent.plugins.entry.plugin_view import inspect_turn
     from coding_agent.sdk import AgentSession
     import asyncio
     import io
-    from coding_agent.cli.rpc import RpcServer, _Writer
+    from coding_agent.plugins.entry.rpc.rpc import RpcServer, _Writer
     from tests.coding_agent.test_plugin_commands import script
 
     config = replace(host, enabled_plugins=("builtin.memory", "builtin.filesystem", "builtin.coding"))

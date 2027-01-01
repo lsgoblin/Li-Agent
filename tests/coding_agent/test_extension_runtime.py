@@ -21,9 +21,9 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent
 from agent_core.events import RunEvent
 from agent_core.state import AgentState
-from coding_agent.host import runtime as runtime
-from coding_agent.cli import chat as chat_cli
-from coding_agent.cli import main as cli
+from coding_agent.host import runtime
+from coding_agent.plugins.entry import terminal as chat_cli
+from coding_agent.host import main as cli
 from coding_agent.host.config import Config
 from coding_agent.host.command_index import COMMANDS, COMMAND_NAMES
 from coding_agent.host.extensions import (
@@ -554,7 +554,7 @@ def test_chat_cli_reload_metadata_failure_preserves_only_authorized_same_root(mo
 
 async def test_chat_defers_hot_reload_during_a_running_turn(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    monkeypatch.setattr("coding_agent.cli.run_input.patch_stdout", lambda **kwargs: nullcontext())
+    monkeypatch.setattr("coding_agent.plugins.entry.run_input.patch_stdout", lambda **kwargs: nullcontext())
     workspace = tmp_path / "project"
     log = tmp_path / "extension.log"
     entry = write_extension(workspace, log)

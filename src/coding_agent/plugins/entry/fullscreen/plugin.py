@@ -7,8 +7,10 @@ from rich.text import Text
 
 from .sidebar import ChatSidebar
 
+from ..interactive import Interactive
 
-class Fullscreen:
+
+class Fullscreen(Interactive):
     route = "chat", ("--full-screen",)
 
     def layout(self, prompt, control):
@@ -37,4 +39,5 @@ class Fullscreen:
 
 
 def register(ctx):
-    ctx.services.register("entry", lambda _: Fullscreen())
+    verify = ctx.verify
+    ctx.services.register("entry", lambda _: Fullscreen(verify))

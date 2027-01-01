@@ -181,7 +181,7 @@ async def test_result_save_failure_never_reexecutes_command(tmp_path, monkeypatc
 
 async def test_standalone_cli_inspects_and_cancels_with_token(tmp_path, monkeypatch):
     from typer.testing import CliRunner
-    from coding_agent.cli.main import app as cli_app
+    from coding_agent.host.main import app as cli_app
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("AGENT_API_KEY", "unused")
     monkeypatch.setenv("AGENT_BASE_URL", "http://127.0.0.1:1")
@@ -268,7 +268,7 @@ async def test_approval_menu_only_uses_the_displayed_request(tmp_path_factory, m
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output.vt100 import Vt100_Output
     from rich.console import Console
-    from coding_agent.cli import chat as cli
+    from coding_agent.plugins.entry import terminal as cli
 
     # Keep the displayed working directory on one row of the 80-column test terminal.
     tmp_path = tmp_path_factory.mktemp("menu")
@@ -347,7 +347,7 @@ async def test_approval_menu_only_uses_the_displayed_request(tmp_path_factory, m
 
 def test_ctrl_o_expands_long_tool_arguments_fully():
     """FIX-007：Ctrl+O 展开后长参数中段可读（折叠仍保留头尾）。"""
-    from coding_agent.cli.transcript import Transcript
+    from coding_agent.host.console.transcript import Transcript
     from agent_core.tools import ToolResult
     command = "echo " + " ".join(f"arg{i:02d}" for i in range(40)) + " END_MARKER # rm"
     view = Transcript(interactive=True)

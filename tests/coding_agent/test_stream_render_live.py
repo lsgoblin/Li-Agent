@@ -7,7 +7,7 @@ from io import StringIO
 from rich.console import Console
 
 from coding_agent.host.runtime import run_task
-from coding_agent.cli import render
+from coding_agent.host.console import render
 
 
 async def test_live_renderer_displays_before_complete_response(api_config, tmp_path, monkeypatch):

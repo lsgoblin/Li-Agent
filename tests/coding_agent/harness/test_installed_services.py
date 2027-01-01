@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-import coding_agent
+from tests.coding_agent.harness.copy_install import copy_installation
 from coding_agent.plugin_runtime.inventory import PACKAGES
 from coding_agent.plugin_runtime.providers import ModelTarget
 from coding_agent.host.services import profile_plan
@@ -71,9 +71,7 @@ def test_batch_registration_checks_all_outputs_and_revokes_context(monkeypatch):
 
 def test_fresh_install_without_model_and_with_alternative_loop(tmp_path):
     """Exercise actual on-disk removal and installation with an isolated import path."""
-    source = Path(coding_agent.__file__).resolve().parent
-    copy = tmp_path / "coding_agent"
-    shutil.copytree(source, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy = copy_installation(tmp_path)
     plugins = copy / "plugins"
     shutil.rmtree(plugins / "model/openai")
     other = plugins / "loop/alternate"
@@ -88,12 +86,12 @@ def test_fresh_install_without_model_and_with_alternative_loop(tmp_path):
     code = """
 from pathlib import Path
 import sys
-sys.path.insert(0, sys.argv[1])
-import coding_agent
+sys.path[:0] = [sys.argv[1], str(Path(sys.argv[1]) / "dependencies")]
+from coding_agent.plugin_runtime.installation import INSTALL
 from coding_agent.host.services import profile_plan
 from coding_agent.plugin_runtime.profile import HarnessProfile
 
-assert Path(coding_agent.__file__).parent.parent == Path(sys.argv[1])
+assert INSTALL.parent == Path(sys.argv[1])
 profile = HarnessProfile(bindings=(("loop", "builtin.loop.alternate"),))
 plan = profile_plan(profile, "loop", "session_store")
 prefix = "coding_agent.plugins."
@@ -113,4 +111,4 @@ assert {k for k in sys.modules if k.startswith(prefix) and k.endswith(".plugin")
     prefix + "loop.alternate.plugin", prefix + "session.disk.plugin",
 }
 """
-    subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path)], cwd=tmp_path, check=True, timeout=20)
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code, str(tmp_path)], cwd=tmp_path, check=True, timeout=20)

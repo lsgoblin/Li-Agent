@@ -10,7 +10,7 @@ import pytest
 from agent_ai.types import StreamEvent, Usage
 from coding_agent.host import runtime as app
 from coding_agent.plugins.context.summary.strategy import SummaryContext
-from coding_agent.cli import chat as cli
+from coding_agent.plugins.entry import terminal as cli
 from coding_agent.host.config import Config
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore

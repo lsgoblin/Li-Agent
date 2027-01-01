@@ -113,7 +113,7 @@ async def test_sdk_rpc_fork(tmp_path, monkeypatch):
     import json
     from agent_ai.types import StreamEvent
     from coding_agent.host import runtime as app
-    from coding_agent.cli.rpc import RpcServer, _Writer
+    from coding_agent.plugins.entry.rpc.rpc import RpcServer, _Writer
     from coding_agent.host.session.store import SessionStore
     from coding_agent.sdk import AgentSession
 
@@ -143,7 +143,7 @@ async def test_sdk_rpc_fork(tmp_path, monkeypatch):
 
 
 async def test_chat_switch(tmp_path, monkeypatch, capsys):
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
     from test_chat import script_input
     script_input(monkeypatch, "/permissions read-only", "/permissions full-access", "/permissions", "/exit")
     await chat.chat(host(tmp_path))
@@ -154,7 +154,7 @@ async def test_chat_switch(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("answer", ["YES", "no"])
 async def test_chat_confirmation(tmp_path, monkeypatch, capsys, answer):
-    from coding_agent.cli import chat
+    from coding_agent.plugins.entry import terminal as chat
     from test_chat import script_input
 
     monkeypatch.setattr(chat.console, "_force_terminal", True)
@@ -170,7 +170,7 @@ def test_cli_json_project_cannot_elevate(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from agent_ai.types import StreamEvent
     from coding_agent.host import runtime as app
-    from coding_agent.cli.main import app as cli
+    from coding_agent.host.main import app as cli
     from test_session_cli import environment
 
     environment(monkeypatch, tmp_path)
@@ -214,7 +214,7 @@ def test_resume_does_not_restore_full_access(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from agent_ai.types import StreamEvent
     from coding_agent.host import runtime as app
-    from coding_agent.cli.main import app as cli
+    from coding_agent.host.main import app as cli
     from coding_agent.host.session.store import SessionStore
     from test_session_cli import environment
 

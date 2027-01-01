@@ -12,7 +12,7 @@ import typer
 from coding_agent.host.config import Config, MissingConnectionError, StartupEnv, read_settings
 from coding_agent.host.disk import exclusive_file_lock, staged_write
 from coding_agent.host.session.export import redact
-from .render import terminal_text
+from coding_agent.host.console.render import terminal_text
 
 config_app = typer.Typer(add_completion=False, help="查看生效配置或管理用户默认模型。")
 

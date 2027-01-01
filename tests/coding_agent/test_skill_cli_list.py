@@ -5,9 +5,9 @@ import pytest
 from prompt_toolkit.document import Document
 from rich.cells import cell_len
 
-from coding_agent.cli import chat as chat_module
-from coding_agent.cli.chat import COMMANDS, CommandCompleter
-from coding_agent.cli.skill_view import SkillCache, format_skill_list
+from coding_agent.plugins.entry import terminal as chat_module
+from coding_agent.plugins.entry.terminal import COMMANDS, CommandCompleter
+from coding_agent.plugins.entry.skill_view import SkillCache, format_skill_list
 from coding_agent.host.config import Config
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.skills import Skill, SkillCatalog, SkillDiagnostic, discover_skills

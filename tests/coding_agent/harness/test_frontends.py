@@ -8,8 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import coding_agent
-from coding_agent.cli.entry import invocation, rpc_entry, terminal_entry
+from tests.coding_agent.harness.copy_install import copy_installation
+from coding_agent.host.entry import invocation, rpc_entry, terminal_entry
 from coding_agent.plugin_runtime.official import Installed
 from coding_agent.plugin_runtime.profile import HarnessProfile, Service
 
@@ -46,11 +46,9 @@ def test_frontend_cannot_inject_command_or_listener(route):
 
 @pytest.mark.parametrize("missing", ["chat", "fullscreen", "rpc"])
 def test_optional_frontend_removed(tmp_path, missing):
-    source = Path(coding_agent.__file__).resolve().parent.parent
-    for package in ("coding_agent", "agent_core", "agent_ai"):
-        shutil.copytree(source / package, tmp_path / package, ignore=shutil.ignore_patterns("__pycache__"))
+    copy_installation(tmp_path)
     shutil.rmtree(tmp_path / "coding_agent/plugins/entry" / missing)
-    subprocess.run([sys.executable, "-I", "-c", _PROBE, str(tmp_path), missing],
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _PROBE, str(tmp_path), missing],
                    cwd=tmp_path, check=True, timeout=30)
 
 
@@ -62,7 +60,7 @@ import sys
 
 source, missing = sys.argv[1:]
 if source:
-    sys.path.insert(0, source)
+    sys.path[:0] = [source, str(Path(source) / "dependencies")]
 for key in tuple(os.environ):
     if key.startswith("AGENT_"):
         del os.environ[key]
@@ -75,13 +73,13 @@ os.environ.update(HOME=str(home), USERPROFILE=str(home), TERM="xterm-256color")
     '[profile.worker]\nentry="builtin.entry.rpc"\n')
 (user / "settings.json").write_text('{"harnessProfile":"worker"}')
 from typer.testing import CliRunner
-import coding_agent
-from coding_agent.cli import main
+from coding_agent.plugin_runtime.installation import INSTALL
+from coding_agent.host import main
 from coding_agent.host.session.store import SessionStore
 from coding_agent.sdk import AgentSession
 
 if source:
-    assert Path(coding_agent.__file__).parent.parent == Path(source)
+    assert INSTALL.parent == Path(source)
 prefix = "coding_agent.plugins.entry."
 runner = CliRunner()
 sid = SessionStore("sessions").new_session("history", workspace=str(Path.cwd()))
@@ -94,7 +92,7 @@ for command in (["--profile", "unavailable"], ["--profile", "unavailable", "serv
     result = runner.invoke(main.app, command)
     assert result.exit_code == 2 and "builtin.entry." + missing in result.output, result.output
 assert not any(key.startswith(prefix) for key in sys.modules)
-assert not {"coding_agent.cli.chat", "coding_agent.cli.rpc", "coding_agent.cli.rpc_tcp"} & sys.modules.keys()
+assert not {"coding_agent.plugins.entry.terminal", "coding_agent.plugins.entry.rpc.rpc", "coding_agent.plugins.entry.rpc.rpc_tcp"} & sys.modules.keys()
 
 # Only an explicit profile or subcommand can select RPC. A settings default never opens it.
 assert runner.invoke(main.app, []).exit_code == 2
@@ -106,14 +104,14 @@ if missing == "rpc":
     assert result.exit_code == 2 and "builtin.entry.rpc" in result.output, result.output
 else:
     assert result.exit_code == 0 and json.loads(result.stdout)["success"], result.output
-    from coding_agent.cli.rpc import RpcServer
+    from coding_agent.plugins.entry.rpc.rpc import RpcServer
     assert RpcServer.__module__ == prefix + "rpc.rpc"
 assert prefix + "rpc.rpc_tcp" not in sys.modules
 
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
-from coding_agent.cli.chat import new_prompt
+from coding_agent.plugins.entry.terminal import new_prompt
 
 for full_screen, key in ((False, "chat"), (True, "fullscreen")):
     if key == missing:
@@ -137,14 +135,12 @@ def test_disabled_entry_rejected_even_inside_an_active_invocation():
 
 @pytest.mark.parametrize("transport", ["stdio", "tcp"])
 def test_cached_entry_and_borrowed_rpc_recheck_installation(tmp_path, transport):
-    source = Path(coding_agent.__file__).resolve().parent
-    copy = tmp_path / "coding_agent"
-    shutil.copytree(source, copy, ignore=shutil.ignore_patterns("__pycache__"))
+    copy_installation(tmp_path)
     code = """
 from pathlib import Path
 import sys
-sys.path.insert(0, sys.argv[1])
-from coding_agent.cli.entry import invocation, rpc_entry
+sys.path[:0] = [sys.argv[1], str(Path(sys.argv[1]) / "dependencies")]
+from coding_agent.host.entry import invocation, rpc_entry
 from coding_agent.plugin_runtime.profile import HarnessProfile
 
 profile = HarnessProfile(bindings=(("entry", "builtin.entry.rpc"),))
@@ -163,4 +159,4 @@ with invocation(profile):
             raise AssertionError("stale frontend")
     assert "coding_agent.plugins.entry.rpc." + path.stem not in sys.modules
 """
-    subprocess.run([sys.executable, "-I", "-c", code, str(tmp_path), transport], check=True, timeout=30)
+    subprocess.run([sys.executable, "-I", "-S", "-B", "-c", code, str(tmp_path), transport], check=True, timeout=30)

@@ -12,9 +12,9 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
-from coding_agent.host import runtime as runtime
-from coding_agent.cli import main as cli
-from coding_agent.cli.main import app
+from coding_agent.host import runtime
+from coding_agent.host import main as cli
+from coding_agent.host.main import app
 from coding_agent.host.config import Config
 from coding_agent.plugins.context.summary.strategy import SummaryResult
 from coding_agent.host.session.store import SessionStore

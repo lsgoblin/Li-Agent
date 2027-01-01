@@ -123,6 +123,9 @@ def test_private_plugin_modules_have_one_owner(graph):
                 continue
             owner = next((o for o in owners if target == o or target.startswith(o + ".")), None)
             if owner is None:
+                if target == "coding_agent.plugins.entry" or target.startswith("coding_agent.plugins.entry."):
+                    assert name.startswith("coding_agent.plugins.entry."), (name, target)
+                    continue
                 if target == "coding_agent.plugins.web_tools":
                     assert name in {"coding_agent.plugins." + key + ".plugin"
                                     for key in ("browser", "web_fetch", "web_search")}

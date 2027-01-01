@@ -13,7 +13,7 @@ from secrets import compare_digest
 from coding_agent.host.config import Config
 from coding_agent.host.session.export import redact
 
-from ....cli.json_events import _redact_data, encode_line
+from coding_agent.host.console.json_events import _redact_data, encode_line
 from .rpc import MAX_REQUEST, RpcServer, _OutputClosed, _unique_fields
 
 HOST = "127.0.0.1"
