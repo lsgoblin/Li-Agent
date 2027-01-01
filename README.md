@@ -170,6 +170,7 @@ uv run python -m evals.runner --list
 - **扩展** · [项目扩展加载条件](docs/spec/context.md#可执行项目扩展) · [现有模块与接入约定](docs/design/architecture.md#接入约定) · [设计决策](docs/design/decisions.md)
 - **启动组合** · [配置示例](docs/product/manual.md#harness-profile) · [三层架构与插件组合](docs/design/harness-refactor.md) · [服务接口](docs/spec/harness-services.md) · [验收记录](docs/history/log-20270101-harness-refactor.md)
 - **功能插件与组合包** · [独立功能插件](docs/design/plugin-packages.md) · [Todo 迁移试点](docs/design/plugin-todo-pilot.md) · [分阶段实施与验收](docs/product/roadmap.md#plugin-migration) · [安装与回退实测](docs/reports/20270101-plugin-acceptance.md)
+- **第三阶段重构规划** · [最小宿主与七项顶层](docs/design/minimal-host.md) · [迁移顺序和验收](docs/product/roadmap.md#minimal-host)
 
 ## 许可证
 

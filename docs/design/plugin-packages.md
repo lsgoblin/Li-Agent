@@ -6,6 +6,8 @@
 
 **判断拆分是否成功，先看一次删除。** 在隔离副本中移除 Todo 目录及其装配引用，构建并安装 wheel。新会话仍能启动、读文件和追问。帮助、模型工具表、事件订阅和可调用入口中均找不到 Todo。再把插件装回去，不改宿主代码就能恢复待办功能。旧会话按原绑定判断能否继续。
 
+第三阶段拟进一步精简 `coding_agent/` 顶层，见[最小宿主提案](minimal-host.md)。下文保留第二阶段的目录和职责说明。
+
 ## 1. 迁移解决的问题
 
 [第一阶段](harness-refactor.md)已让宿主选择循环、模型适配器、存储、上下文与工具表。在该基线中开发一个功能仍需同时了解[内置清单](../../src/coding_agent/builtin/registry.py)、[贡献注册](../../src/coding_agent/builtin/contributions.py)、[命令分发](../../src/coding_agent/builtin/commands.py)和[轮次过滤](../../src/coding_agent/harness/runtime.py)。基线中仅移走 `builtin/todo/` 就可能使集中导入失败。

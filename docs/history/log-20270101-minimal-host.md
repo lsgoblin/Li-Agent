@@ -1,0 +1,50 @@
+# 第三阶段最小宿主规划核验
+
+2027-01-01 · `codex/refactor-harness` · 规划基线 `d75862f` · Python 3.12.16
+
+[设计提案](../design/minimal-host.md) · [路线图 4.14](../product/roadmap.md#minimal-host) · [决策 D40](../design/decisions.md#d40) · [第二阶段验收](../reports/20270101-plugin-acceptance.md)
+
+用户指定 `coding_agent/` 顶层只留五个目录与两个入口文件。本次交付为文档和基线核验。现有程序、依赖、打包和配置均未变更。HAR-R16～R23 的实施验收另记。
+
+## 实际结构
+
+`git ls-tree --name-only d75862f:src/coding_agent` 返回 9 个目录和 7 个文件。其中保留 6 项，新增 `host/`，拆分或迁出 10 项。工作树中额外可见的 `features/`、`tools/`、`__pycache__/` 不在该 Git 树内。插件目录中的 `plugins/tools/` 属于工具注册表服务，需要保留。
+
+按 Git 跟踪的 Python 文件解析绝对和相对导入，含函数内部语句。以导入方与目标模块配对去重，仅统计能对应到 `src` 文件的直接引用。`plugin_runtime` 到 `builtin`、`core` 分别有 8、18 对。`plugins` 到 `app`、`cli`、`harness`、`core` 分别有 2、5、5、63 对。静态结果不含子进程命令和运行时加载，不能当作完整依赖清单。
+
+| 实际依赖 | 迁移时要复验的行为 |
+| --- | --- |
+| `plugins/knowledge/commands.py` 读取应用私有函数，`plugins/entry/rpc/rpc.py` 导入应用和显示模块 | 私有发送复核、启动事件、提交流程和展示脱敏 |
+| `composition.py` 从自身父目录找组合，`plugin_runtime/manifest.py` 从其上一级找安装根 | 跨目录移动后仍只使用同一安装下的官方清单和组合 |
+| `test_package_removal.py`、`test_frontends.py`、`test_installed_services.py` 通过 `coding_agent.__file__` 定位安装 | 实删后从指定环境加载，不能回落到开发机的另一份副本 |
+| `core/shell/local_bash.py` 的 WSL 启动字符串引用旧监督模块，插件隔离进程和 PDF 提取进程按相邻脚本定位 | 实际启动路径、取消和清理按平台分别记录 |
+
+## 包发现探针
+
+使用标准库 `PathFinder.find_spec`，显式指定搜索路径。在临时目录创建两个没有根初始化文件的空 `coding_agent` 目录，再与现有 `src` 做对照。仅解析模块位置，未运行新包或插件代码。
+
+| 搜索位置 | 实测结果 |
+| --- | --- |
+| 一个空目录根 | `spec.origin` 为空，创建的命名空间模块没有可用的 `__file__` |
+| 两个空目录根 | `submodule_search_locations` 包含两个位置 |
+| 空目录根在前，当前 `src` 在后 | 解析至当前 `src/coding_agent/__init__.py` |
+
+上述结果说明严格七项需要单独验证混合安装。未证明打包、同源校验或安全升级已可用。
+
+## 现有程序离线检查
+
+使用重构工作树的虚拟环境，隔离 HOME、USERPROFILE、TMPDIR 与 pytest 临时目录，清空继承的连接配置，设置 `COLUMNS=200`。以下 8 个文件合计 **82 通过，0 失败，0 跳过**。未发出模型请求。
+
+```bash
+.venv/bin/python -B -m pytest -q -p no:cacheprovider -k 'not live' --tb=short \
+  tests/architecture/test_dependencies.py \
+  tests/coding_agent/test_cli_release.py \
+  tests/coding_agent/test_sdk.py \
+  tests/coding_agent/harness/test_package_removal.py \
+  tests/coding_agent/harness/test_installed_services.py \
+  tests/coding_agent/harness/test_frontends.py \
+  tests/coding_agent/harness/test_bundles.py \
+  tests/coding_agent/plugin_runtime/test_official_integrity.py
+```
+
+未迁移源码，未切换包格式，未清除开发工作树的缓存，未构建新发行包。第三阶段的完整回归、平台检查、真实请求、性能与回退均未执行。
