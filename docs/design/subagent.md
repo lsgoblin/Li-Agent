@@ -50,9 +50,9 @@
 ### 第一步　让同一个子会话完成两轮任务
 
 - [x] **确定目标**　保留 `delegate_task(task)` 新建行为，用可选的 `child_session_id` 明确指定续聊对象。父模型能从委派结果中取得 ID。目标不明确时让用户选择，指定 ID 无效时明确报错，禁止静默新建。
-- [x] **按轮关联调用**　[委派日志](../../src/coding_agent/core/delegation_log.py)按子会话 ID 保存多轮记录，绑定父步数、调用 ID 和子轮次。历史结果不覆盖，同一调用重试不重复追加。旧日志仍可读，缺少可核对归属时禁止复用。
+- [x] **按轮关联调用**　[委派日志](../../src/coding_agent/host/session/delegation_log.py)按子会话 ID 保存多轮记录，绑定父步数、调用 ID 和子轮次。历史结果不覆盖，同一调用重试不重复追加。旧日志仍可读，缺少可核对归属时禁止复用。
 - [x] **复核资格与权限**　持锁核对原父子关系、工作区、模型端点、预设、工具、预算和撤权状态。只允许上一轮正常完成、已交付且结果可见的子会话开始新轮。独立打开后另起对话的子会话不再接受原父级追问。跨父会话、分叉、导入、并发占用或绑定不符时拒绝，子会话不追加消息、不启动工具。
-- [x] **追加要求并执行**　沿用[应用层](../../src/coding_agent/app.py) 和 [next_turn](../../src/agent_core/state.py) 的多轮逻辑，接入既有委派审批及执行循环。验证同一 ID 下有两条用户要求、两份结果，步数和用量累计，历史不重复计入。新建的 B 看不到 A 的会话历史。
+- [x] **追加要求并执行**　沿用[应用层](../../src/coding_agent/host/runtime.py) 和 [next_turn](../../src/agent_core/state.py) 的多轮逻辑，接入既有委派审批及执行循环。验证同一 ID 下有两条用户要求、两份结果，步数和用量累计，历史不重复计入。新建的 B 看不到 A 的会话历史。
 
 ### 第二步　重开、停止与交付
 
@@ -90,9 +90,9 @@
 | 变更 | 负责位置 |
 | --- | --- |
 | 业务流程与状态转换 | [plugins/subagent](../../src/coding_agent/plugins/subagent/) |
-| 角色、模型和推理强度 | [subagent_roles.py](../../src/coding_agent/harness/subagent_roles.py) |
-| 工作区、父子会话、锁与审批回调 | [app.py](../../src/coding_agent/app.py) |
-| 父级上限、执行权限与审计 | [delegation.py](../../src/coding_agent/harness/delegation.py)、[security.py](../../src/coding_agent/core/security.py) |
+| 角色、模型和推理强度 | [subagent_roles.py](../../src/coding_agent/host/subagent_roles.py) |
+| 工作区、父子会话、锁与审批回调 | [app.py](../../src/coding_agent/host/runtime.py) |
+| 父级上限、执行权限与审计 | [delegation.py](../../src/coding_agent/host/delegation.py)、[security.py](../../src/coding_agent/host/security.py) |
 | 参数、模型可见结果与工具注册 | [工具](../../src/coding_agent/plugins/subagent/tools.py)、[入口](../../src/coding_agent/plugins/subagent/plugin.py) |
 
 沿用[模块接入约定](architecture.md#接入约定)，复用现有 Agent 循环。每项验收记录前置条件、操作、预期和实测结果，注明平台、测试与未覆盖项。修改公开行为时同步契约、使用说明和对应回归。

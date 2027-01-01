@@ -150,7 +150,7 @@ Chat 的 `delegate_task` 在主会话发出工具事件。结果元数据使用 
 
 ## 会话日志与恢复边界
 
-[磁盘会话](../../src/coding_agent/core/session.py)与[内存会话](../../src/coding_agent/core/memory_session.py)共用[日志编解码和回放规则](../../src/coding_agent/core/session_log.py)。新建前先校验头记录及初始模型选择。只读回放无需加载或激活项目插件。恢复执行还要核对当前工作区、权限和会话绑定。
+[磁盘会话](../../src/coding_agent/host/session/store.py)与[内存会话](../../src/coding_agent/plugins/session/memory/store.py)共用[日志编解码和回放规则](../../src/coding_agent/host/session/session_log.py)。新建前先校验头记录及初始模型选择。只读回放无需加载或激活项目插件。恢复执行还要核对当前工作区、权限和会话绑定。
 
 - 会话日志是 UTF-8 JSONL。v2 日志的增量 checkpoint 包含 `base` 和 `state`。`base` 的两项依次是回放到此条之前的消息数、保留的动作签名前缀长度。`state.messages` 和 `state.recent_actions` 保存后缀，其余状态字段仅记录变化。完整消息、工具结果、累计步数和用量都可按顺序回放。新动作保存固定长度的 SHA-256 签名，无进展检测可继续比较旧的原文签名。
 - 读取器识别 v1/v2 原有全量 `state` 记录。旧 v2 日志可直接追加增量 checkpoint，原有记录保留。历史查询、分叉、HTML 和 JSONL 导出沿用原始记录顺序及消息编号。含增量记录的 JSONL 需要支持该格式的 Li-Agent 读取或导入。
@@ -164,7 +164,7 @@ Chat 的 `delegate_task` 在主会话发出工具事件。结果元数据使用 
 
 持锁期间，宿主把会话存储位置和会话 ID 绑定到当前执行上下文。插件访问会话状态时仍须通过授权检查。嵌套持锁结束后恢复外层绑定，已退出的内层绑定对继承它的异步任务同样失效。临时会话的日志、会话级插件状态和安全记录保留在该内存存储实例内。
 
-父子会话用同一份[安全记录](../../src/coding_agent/core/security.py)预留模型、工具和并发额度。存储通过 `security_transaction` 串行读取、更新和提交，策略在更新前后检查字段与计数。更新失败不提交部分结果。读取返回独立副本。磁盘后端还在同一文件锁内核验已有记录和可选的认证标记，再原子替换文件。见[存储一致性测试](../../tests/coding_agent/test_session_storage.py)。
+父子会话用同一份[安全记录](../../src/coding_agent/host/security.py)预留模型、工具和并发额度。存储通过 `security_transaction` 串行读取、更新和提交，策略在更新前后检查字段与计数。更新失败不提交部分结果。读取返回独立副本。磁盘后端还在同一文件锁内核验已有记录和可选的认证标记，再原子替换文件。见[存储一致性测试](../../tests/coding_agent/test_session_storage.py)。
 
 ### 会话保留期与归档
 

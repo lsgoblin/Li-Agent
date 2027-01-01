@@ -11,15 +11,15 @@
 <a id="starting-point"></a>
 ## 1. 先看一次真实调用
 
-[AgentBuilder](../../src/coding_agent/harness/builder.py) 在工作区和预设确定后解析依赖。[AgentRuntime.turn](../../src/coding_agent/harness/runtime.py) 在每轮打开所选服务。[app._execute](../../src/coding_agent/app.py) 将本轮循环、模型流和已绑定的工具交给 [run_turn](../../src/coding_agent/harness/runner.py)。以下比较重构前后的调用位置。
+[AgentBuilder](../../src/coding_agent/host/builder.py) 在工作区和预设确定后解析依赖。[AgentRuntime.turn](../../src/coding_agent/host/lifecycle.py) 在每轮打开所选服务。[app._execute](../../src/coding_agent/host/runtime.py) 将本轮循环、模型流和已绑定的工具交给 [run_turn](../../src/coding_agent/host/runner.py)。以下比较重构前后的调用位置。
 
 | 基线中的职责 | 重构后的分工 | 保留的行为 |
 | --- | --- | --- |
 | `app._configured_stream` 选择协议，`switch_model` 另外检查历史 | 同一个模型适配器提供流和目标协议的历史检查 | 端点确认、图片校验、摘要计量、失败时维持原选择 |
 | `app._execute` 直接传入 `agent_core.loop.run` | 宿主注入唯一选中的循环，并只交给它受控的模型与工具操作 | 受保护暂停、执行前日志、按请求顺序配对、取消收尾 |
-| [内置命令](../../src/coding_agent/builtin/commands.py)接收完整配置和存储，[Review](../../src/coding_agent/plugins/review/plugin.py) 导入预设实现 | 命令提交切换意图与草稿，应用校验并执行 | 已绑定的会话不被覆盖，草稿由用户发送 |
+| [内置命令](../../src/coding_agent/host/commands.py)接收完整配置和存储，[Review](../../src/coding_agent/plugins/review/plugin.py) 导入预设实现 | 命令提交切换意图与草稿，应用校验并执行 | 已绑定的会话不被覆盖，草稿由用户发送 |
 | 应用与入口分别构造磁盘或内存存储 | 先解析存储工厂，再打开会话。显式传入的存储保持原所有权 | 离线查看、锁、日志回放和临时会话隔离 |
-| [轮次构建](../../src/coding_agent/harness/runtime.py)和[执行绑定](../../src/coding_agent/harness/capabilities.py)都识别具体工具 | 插件提供声明与绑定方法，宿主集中维护可信来源和限制 | 预检、提示、模型工具表和实际分发共用同一份能力 |
+| [轮次构建](../../src/coding_agent/host/lifecycle.py)和[执行绑定](../../src/coding_agent/host/capabilities.py)都识别具体工具 | 插件提供声明与绑定方法，宿主集中维护可信来源和限制 | 预检、提示、模型工具表和实际分发共用同一份能力 |
 
 沿用 [DeepSeek Harness 的组合思路](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.zh.md#cordis)，让默认模型、循环、工具注册表、会话后端和交互入口也有可替换的提供者。Li-Agent 继续使用 Python 和已有异步执行路径。底层包无需引入 Cordis 或读取插件配置。
 
@@ -69,7 +69,7 @@ coding_agent/
 <a id="composition"></a>
 ## 3. 配置如何产生一个 Agent
 
-启动组合（profile）由可信宿主选择，决定入口和可用的服务实现。现有 [AgentPreset](../../src/coding_agent/core/preset.py) 决定某个会话使用哪些能力。项目可选的预设只在宿主授权内生效，不能指定任意 Python 入口或替换审批与存储实现。
+启动组合（profile）由可信宿主选择，决定入口和可用的服务实现。现有 [AgentPreset](../../src/coding_agent/host/preset_binding.py) 决定某个会话使用哪些能力。项目可选的预设只在宿主授权内生效，不能指定任意 Python 入口或替换审批与存储实现。
 
 | 例子 | 服务与入口 | 预设和最终效果 |
 | --- | --- | --- |
@@ -98,7 +98,7 @@ async def execute(request, profile, trusted_providers, supplied_store=None):
 4. **执行。** 由宿主提供计量后的流和受控工具入口。先确认执行前记录，再运行工具，按请求顺序写入稳定结果。通知监听器无法代替持久化。
 5. **退出。** 先撤销新增调用的执行权，等待在途写入并清理资源，然后解除会话绑定和释放锁。借用的实例由原所有者释放。下一轮才使用成功发布的新组合。
 
-入口仍有不同的会话生命周期。[SDK](../../src/coding_agent/sdk.py) 需要保留会话创建成功后的 ID，即使后续模型请求失败。[RPC](../../src/coding_agent/cli/rpc.py) 以 `run_start` 更新连接绑定，预检失败保留原会话。两者共用应用操作，不能用统一的“整轮成功才绑定”规则替代这些行为。
+入口仍有不同的会话生命周期。[SDK](../../src/coding_agent/sdk.py) 需要保留会话创建成功后的 ID，即使后续模型请求失败。[RPC](../../src/coding_agent/plugins/entry/rpc/rpc.py) 以 `run_start` 更新连接绑定，预检失败保留原会话。两者共用应用操作，不能用统一的“整轮成功才绑定”规则替代这些行为。
 
 <a id="review"></a>
 ## 4. 用两个改动检验设计

@@ -7,21 +7,21 @@
 <a id="baseline"></a>
 ## 1. 基线中需要拆开的依赖
 
-基线检查已在隔离进程中分别模拟两个旧包缺失。`cli.main` 和 `sdk` 仍能导入，但 `minimal` 预览都会在 [register_tools](../../src/coding_agent/builtin/contributions.py) 第 37 行集中导入时抛出 `ModuleNotFoundError`。正常对照只发布 `read`。因此移除测试必须实际进入轮次，另建 wheel 验证物理删除。
+基线检查已在隔离进程中分别模拟两个旧包缺失。`cli.main` 和 `sdk` 仍能导入，但 `minimal` 预览都会在 [register_tools](../../src/coding_agent/host/contributions.py) 第 37 行集中导入时抛出 `ModuleNotFoundError`。正常对照只发布 `read`。因此移除测试必须实际进入轮次，另建 wheel 验证物理删除。
 
 | 当前位置 | Todo 依赖与迁移去向 |
 | --- | --- |
-| [内置清单](../../src/coding_agent/builtin/registry.py) | `BUILTINS` 固定 ID、版本、能力和顺序，`TOOL_GROUPS` 固定工具归属与位置，`PLUGIN_COMMANDS` 固定命令和帮助，`CommandAction.TODO` 指定专用动作。迁走声明和帮助，撤去专用动作 |
-| [启用策略](../../src/coding_agent/builtin/policy.py)与[轮次过滤](../../src/coding_agent/harness/runtime.py) | `selected` 对 Todo 默认关闭，轮次按名称剔除子会话和工作区受限的工具。改用通用的显式选择、作用域和权限约束 |
-| [贡献装配](../../src/coding_agent/builtin/contributions.py)与旧 `builtin/todo` | 集中导入 Todo，`task_storage` 绑定固定键，入口发布工具说明、使用指导和命令解析。由插件申请受限操作并注册 |
+| [内置清单](../../src/coding_agent/host/catalog.py) | `BUILTINS` 固定 ID、版本、能力和顺序，`TOOL_GROUPS` 固定工具归属与位置，`PLUGIN_COMMANDS` 固定命令和帮助，`CommandAction.TODO` 指定专用动作。迁走声明和帮助，撤去专用动作 |
+| [启用策略](../../src/coding_agent/host/policy.py)与[轮次过滤](../../src/coding_agent/host/lifecycle.py) | `selected` 对 Todo 默认关闭，轮次按名称剔除子会话和工作区受限的工具。改用通用的显式选择、作用域和权限约束 |
+| [贡献装配](../../src/coding_agent/host/contributions.py)与旧 `builtin/todo` | 集中导入 Todo，`task_storage` 绑定固定键，入口发布工具说明、使用指导和命令解析。由插件申请受限操作并注册 |
 | 旧 `tools/todo` | 工厂、参数声明、校验、读写和进度格式移入插件。每次创建独立参数副本，沿用异步磁盘调用 |
-| [命令分发](../../src/coding_agent/builtin/commands.py) | 直接导入工具和解析函数，按名称传入会话存在性，再匹配来源与动作、持锁读取。迁走解析和格式化，宿主统一核对来源与会话、执行受限读取 |
+| [命令分发](../../src/coding_agent/host/commands.py) | 直接导入工具和解析函数，按名称传入会话存在性，再匹配来源与动作、持锁读取。迁走解析和格式化，宿主统一核对来源与会话、执行受限读取 |
 
 集中表的消费者也须迁移。按下列用途区分可用能力和历史名称，不能只删表项。
 
-- [工具注册](../../src/coding_agent/harness/tool_registry.py)、[执行授权](../../src/coding_agent/plugin_runtime/permissions.py)、[角色筛选](../../src/coding_agent/harness/subagent_roles.py)、[轮次能力](../../src/coding_agent/harness/capabilities.py)及[提示生成](../../src/coding_agent/prompts/builder.py)读取已核准的声明和本轮工具表。
-- [Chat](../../src/coding_agent/cli/chat.py)、[帮助与保留名](../../src/coding_agent/core/builtin_commands.py)、[插件诊断](../../src/coding_agent/cli/plugin_view.py)和[隔离工具](../../src/coding_agent/plugin_runtime/isolated.py)分别核对可见项与名称冲突。[安全记录](../../src/coding_agent/core/security.py)还要能识别旧工具来源。
-- [预设摘要](../../src/coding_agent/core/preset.py)按顺序纳入已选插件的 ID 和版本。[摘要输入](../../src/coding_agent/core/summary_input.py)里的 `todo` 是普通文本匹配词，保留原语义。
+- [工具注册](../../src/coding_agent/host/tool_registry.py)、[执行授权](../../src/coding_agent/host/permissions.py)、[角色筛选](../../src/coding_agent/host/subagent_roles.py)、[轮次能力](../../src/coding_agent/host/capabilities.py)及[提示生成](../../src/coding_agent/host/prompt.py)读取已核准的声明和本轮工具表。
+- [Chat](../../src/coding_agent/plugins/entry/terminal.py)、[帮助与保留名](../../src/coding_agent/host/command_index.py)、[插件诊断](../../src/coding_agent/plugins/entry/plugin_view.py)和[隔离工具](../../src/coding_agent/host/isolated.py)分别核对可见项与名称冲突。[安全记录](../../src/coding_agent/host/security.py)还要能识别旧工具来源。
+- [预设摘要](../../src/coding_agent/host/preset_binding.py)按顺序纳入已选插件的 ID 和版本。[摘要输入](../../src/coding_agent/plugins/context/summary/summary_input.py)里的 `todo` 是普通文本匹配词，保留原语义。
 
 <a id="migration"></a>
 ## 2. 按阶段迁移
@@ -30,7 +30,7 @@
 
 1. 在独立工作区固定默认关闭、显式开启、显式停用三套输入。记录预设摘要、工具顺序及参数、提示段、帮助、审计来源和任务数据。分别留存可重开的磁盘会话与临时会话的行为结果。
 2. 保留 `builtin.todo`、`/todo`、`todo` 和 `tools`、`commands`、`storage` 三项能力。基线版本为 `0.1.0b1`。插件排序在 Search 与 Plan 之间，工具排序在 `find` 与 `memory` 之间。目录名、扫描顺序和停用项不得改变同一有效组合的摘要。
-3. 冻结[会话键](../../src/coding_agent/plugin_runtime/storage.py)的原编码与输入顺序。依次为插件 ID、来源 `builtin`、作用域 `session`、已绑定项目根、会话存储根、会话 ID 和键 `tasks`。保留原数据格式和磁盘位置。临时数据仅使用持锁的内存实例。
+3. 冻结[会话键](../../src/coding_agent/host/storage.py)的原编码与输入顺序。依次为插件 ID、来源 `builtin`、作用域 `session`、已绑定项目根、会话存储根、会话 ID 和键 `tasks`。保留原数据格式和磁盘位置。临时数据仅使用持锁的内存实例。
 4. 在独立副本复现上述缺包场景，分别检查加载命令和构建工具表。用清单样本对比源码包与 wheel 的静态描述，覆盖字段缺失、版本不兼容、入口越界和项目冒用官方来源。此阶段不切换生产入口。
 
 ### R8　统一发现与撤销

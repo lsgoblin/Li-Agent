@@ -4,7 +4,7 @@
 
 [总体设计](harness-refactor.md) · [选择规则](#selection) · [作用域](#scopes) · [执行约束](#execution) · [验收用例](#verification)
 
-当前 [PluginContext](../../src/coding_agent/plugin_runtime/context.py) 支持工具、命令、提示、事件、钩子、生命周期、配置、存储和 UI 等能力。[register_plugins](../../src/coding_agent/plugin_runtime/api.py) 校验后同步调用 `register(ctx)`。可信宿主通过 [Service](../../src/coding_agent/profile.py) 另行描述服务和依赖，用户可用 [profiles.toml](../product/manual.md#harness-profile) 选择内置实现。
+当前 [PluginContext](../../src/coding_agent/plugin_runtime/context.py) 支持工具、命令、提示、事件、钩子、生命周期、配置、存储和 UI 等能力。[register_plugins](../../src/coding_agent/plugin_runtime/api.py) 校验后同步调用 `register(ctx)`。可信宿主通过 [Service](../../src/coding_agent/plugin_runtime/profile.py) 另行描述服务和依赖，用户可用 [profiles.toml](../product/manual.md#harness-profile) 选择内置实现。
 
 ## 1. 如何选择扩展方式
 
@@ -70,7 +70,7 @@ responses = "builtin.model.responses"
 
 启动组合先确定允许使用的服务。会话预设再从业务插件和工具中取子集。例如 `minimal` 的 `enabled_plugins` 只列 `builtin.filesystem`，仍然需要模型和循环服务。不能用这一名单过滤宿主的必需服务，也不能通过增加服务恢复被禁用的工具。未提供启动组合时，默认实现与原有选择一致。
 
-[预设摘要](../../src/coding_agent/harness/preset.py)已包含启用的内置插件和来源。服务目录与业务贡献分开登记，避免新增默认服务后所有旧摘要一起改变。用真实旧记录核对摘要与审批标识。涉及权限、端点或执行语义的替换若无法证明兼容，保留只读打开并拒绝继续执行。需要持久化新字段时先定义版本迁移，不能静默重算或清空旧绑定。
+[预设摘要](../../src/coding_agent/host/presets.py)已包含启用的内置插件和来源。服务目录与业务贡献分开登记，避免新增默认服务后所有旧摘要一起改变。用真实旧记录核对摘要与审批标识。涉及权限、端点或执行语义的替换若无法证明兼容，保留只读打开并拒绝继续执行。需要持久化新字段时先定义版本迁移，不能静默重算或清空旧绑定。
 
 <a id="scopes"></a>
 ## 3. 作用域与所有权
@@ -83,26 +83,26 @@ responses = "builtin.model.responses"
 | 一次用户操作 | 选定的循环、模型适配器、工具声明、执行绑定与本轮资源 | 完成、暂停、异常或取消。先撤销调用权，等待在途清理，再释放资源 |
 | 一次模型步骤 | 插件临时存储、该步请求和工具调用标识 | `turn_end` 观察结束后撤销旧绑定，异步遗留任务不能读到下一步状态 |
 
-长生命周期实例不得保存短生命周期实例或其回调。需要跨作用域时，由宿主在较短作用域内创建并注入操作。借用的扩展、显式传入的存储由提供方释放。会话存储上下文先取锁再绑定，结束时先撤销绑定再解锁。不要把 [turn_state](../../src/coding_agent/plugin_runtime/storage.py) 的清理时机扩大到整次用户输入。
+长生命周期实例不得保存短生命周期实例或其回调。需要跨作用域时，由宿主在较短作用域内创建并注入操作。借用的扩展、显式传入的存储由提供方释放。会话存储上下文先取锁再绑定，结束时先撤销绑定再解锁。不要把 [turn_state](../../src/coding_agent/host/storage.py) 的清理时机扩大到整次用户输入。
 
 <a id="execution"></a>
 ## 4. 各项服务可替换到什么程度
 
 ### 模型请求
 
-- **选择与校验。** [配置](../../src/coding_agent/config.py)保留模型别名、请求模型名、服务商、协议、端点和图片支持判断。[switch_model](../../src/coding_agent/app.py) 持锁检查目标历史兼容性和跨端点确认，再写入选择。拒绝时原选择与历史不变。子角色及未决会话继续受原绑定限制。
+- **选择与校验。** [配置](../../src/coding_agent/host/config.py)保留模型别名、请求模型名、服务商、协议、端点和图片支持判断。[switch_model](../../src/coding_agent/host/runtime.py) 持锁检查目标历史兼容性和跨端点确认，再写入选择。拒绝时原选择与历史不变。子角色及未决会话继续受原绑定限制。
 - **主请求与摘要。** 主任务、子任务、自动摘要、手动压缩、分叉和切换分支摘要按目标解析同一套协议。宿主区别记录 `main`、`summary`、`branch_summary`，保留授权、预算、审计和流关闭。切换分支摘要只读取同工作区、同端点的合格消息组。摘要不能覆盖完整历史或重复计量。
-- **目录与探测。** [模型目录](../../src/coding_agent/cli/model_catalog.py)与 `refresh_efforts` 单独声明可选能力。档位探测遵守授权、额度和审计，不附带会话正文。适配器没有探测能力时给出明确诊断。
+- **目录与探测。** [模型目录](../../src/coding_agent/plugins/entry/model_catalog.py)与 `refresh_efforts` 单独声明可选能力。档位探测遵守授权、额度和审计，不附带会话正文。适配器没有探测能力时给出明确诊断。
 
 ### 循环、工具与上下文
 
-默认循环仍按完整响应调度工具。只有已授权的执行入口可以产生副作用。宿主在执行入口校验调用所属批次、执行前记录与当前权限，执行前记录失败时工具调用次数必须为零。保留 [runner](../../src/coding_agent/harness/runner.py) 的日志和检查点回调，并验证遗漏回调的替代循环不能越过执行入口。满足这项验证前只启用内置默认循环。
+默认循环仍按完整响应调度工具。只有已授权的执行入口可以产生副作用。宿主在执行入口校验调用所属批次、执行前记录与当前权限，执行前记录失败时工具调用次数必须为零。保留 [runner](../../src/coding_agent/host/runner.py) 的日志和检查点回调，并验证遗漏回调的替代循环不能越过执行入口。满足这项验证前只启用内置默认循环。
 
 工具可并行完成，写入按原调用顺序配对。`tool_end` 用于展示。审批只接受[已验证的决定](../spec/approval.md)，批准后仍须核对来源、参数、工作区和待批标识。上下文服务只变换发送视图，宿主检查消息分组、预算、来源与授权是否仍有效。
 
 ### 存储与恢复
 
-[磁盘存储](../../src/coding_agent/core/session.py)与[内存存储](../../src/coding_agent/core/memory_session.py)共用历史规则。替代后端需支持锁、执行前记录、检查点、审批绑定、累计计量、只读回放及未决状态检查。[安全账本](../../src/coding_agent/core/security_log.py) 通过后端的 `security_transaction` 原子更新父子预算与审计记录。
+[磁盘存储](../../src/coding_agent/host/session/store.py)与[内存存储](../../src/coding_agent/plugins/session/memory/store.py)共用历史规则。替代后端需支持锁、执行前记录、检查点、审批绑定、累计计量、只读回放及未决状态检查。[安全账本](../../src/coding_agent/host/session/security_log.py) 通过后端的 `security_transaction` 原子更新父子预算与审计记录。
 
 恢复沿用原后端与日志格式。不可用时明确报告原因，禁止自动创建同名空会话。检查旧 v1 快照与 v2 增量记录的读取、损坏记录拒绝和原有写入限制。存在 `requires_approval`、`no_progress` 或 `interrupted_tools` 时，普通恢复保持拒绝。未知副作用禁止重放。只读历史不调用模型或业务插件。
 

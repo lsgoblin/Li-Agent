@@ -249,7 +249,7 @@ Todo 实删、重建安装、装回旧会话及八组对照见 [R9 记录](../hi
 <a id="minimal-host"></a>
 ### 4.14 第三阶段重构 · 精简 coding_agent
 
-**规划，尚未实施。** 接续 HAR-R15，关联 HAR-01、HAR-11、EXT-03、API-01～03、LOCAL-01。目标目录、职责和示例见[最小宿主设计](../design/minimal-host.md)。以下编号专指架构重构，与第 5 节的产品阶段独立。基线与核验范围见[规划记录](../history/log-20270101-minimal-host.md)。
+**已实施。** [验收与未覆盖项](../reports/20270101-minimal-host-acceptance.md) · [D41](../design/decisions.md#d41)。接续 HAR-R15，关联 HAR-01、HAR-11、EXT-03、API-01～03、LOCAL-01。目标目录、职责和示例见[最小宿主设计](../design/minimal-host.md)。以下编号专指架构重构，与第 5 节的产品阶段独立。基线与核验范围见[规划记录](../history/log-20270101-minimal-host.md)。
 
 | 编号 | 本步交付 | 允许继续的条件 |
 | --- | --- | --- |

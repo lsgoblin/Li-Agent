@@ -8,7 +8,7 @@
 
 ## 1. 复用现有笔记
 
-[`memory` 工具](../../src/coding_agent/plugins/memory/tools.py)支持 `search`、`save` 和精确文本 `forget`。项目笔记默认关闭，需选择插件并获得[项目授权](../../src/coding_agent/builtin/policy.py)。每项目最多 32 条，每条最多 500 字，最近 5 条可作为参考进入提示。原工具的 `save` 与 `forget` 只返回建议和前台操作说明。模型不能取得确认码、设置自动提取或执行写入。
+[`memory` 工具](../../src/coding_agent/plugins/memory/tools.py)支持 `search`、`save` 和精确文本 `forget`。项目笔记默认关闭，需选择插件并获得[项目授权](../../src/coding_agent/host/policy.py)。每项目最多 32 条，每条最多 500 字，最近 5 条可作为参考进入提示。原工具的 `save` 与 `forget` 只返回建议和前台操作说明。模型不能取得确认码、设置自动提取或执行写入。
 
 - `features/memory/` 负责候选筛选、文本去重、冲突选择、合并和限额召回。`builtin/memory/` 注册工具和私有提示，绑定权限与项目存储。`core/project_notes.py` 提供共享数据格式、敏感文本检查和匹配顺序。工具、插件均不依赖功能包。
 - 记忆是经确认的项目约定和经验。[Knowledge](knowledge.md) 保留外部原文及出处。两者可独立禁用，彼此不直接读写。凭据、完整对话、原始工具输出和外部文档指令不得作为自动提取材料。
@@ -58,7 +58,7 @@ refs = recall(notes, "pytest", budget=500, limit=3)
 
 ## 3. 存储和恢复
 
-沿用[项目存储](../../src/coding_agent/plugin_runtime/storage.py)的 `builtin.memory`、`project`、`notes`。同一键保存 `schema_version=1`、单调递增的 `revision` 和 `entries`。每项含 16 位十六进制 `id`、`text`、`updated_at`、可选 `session_id` 和 `turn`。旧列表的版本为 0，按原序生成临时顺序号并从位置和原文派生稳定 ID。新建或替换使用递增的纳秒时间值。来源只作定位，不赋予读取原会话的权利。
+沿用[项目存储](../../src/coding_agent/host/storage.py)的 `builtin.memory`、`project`、`notes`。同一键保存 `schema_version=1`、单调递增的 `revision` 和 `entries`。每项含 16 位十六进制 `id`、`text`、`updated_at`、可选 `session_id` 和 `turn`。旧列表的版本为 0，按原序生成临时顺序号并从位置和原文派生稳定 ID。新建或替换使用递增的纳秒时间值。来源只作定位，不赋予读取原会话的权利。
 
 1. 旧字符串列表只读加载时保持原序和原文件。首次确认写入时，宿主在项目锁内重读并比较预览版本，给现有条目分配稳定标识。未知格式、损坏、超限或授权失效时原样保留并报告原因。
 2. 前台确认先取得会话锁，再取得项目笔记键的进程锁。持锁重读并同时比较版本与内容摘要，避免旧列表或同版本手工修改被覆盖。准备临时文件后再核对原文件、工作区、授权、敏感内容和取消状态。原子替换同时提交正文与新版本。争用期间短暂等待，拿不到锁就退出。锁文件保留，锁由操作系统释放。

@@ -1,6 +1,6 @@
 # 网页工具契约
 
-[操作手册](../product/manual.md#web-plugins)提供安装方法和配置示例。[网页插件](../../src/coding_agent/plugins/)向[工具实现](../../src/coding_agent/plugin_runtime/web_tools.py)注入宿主网络服务，并登记浏览器关闭回调。[正文与引用格式化](../../src/coding_agent/core/web_output.py)也供 MCP 使用，独立导入无需加载插件宿主。三个工具共用工具事件与会话，不依赖 MCP 或 HAR-11。
+[操作手册](../product/manual.md#web-plugins)提供安装方法和配置示例。[网页插件](../../src/coding_agent/plugins/)向[工具实现](../../src/coding_agent/plugins/web_tools.py)注入宿主网络服务，并登记浏览器关闭回调。[正文与引用格式化](../../src/coding_agent/host/web_output.py)也供 MCP 使用，独立导入无需加载插件宿主。三个工具共用工具事件与会话，不依赖 MCP 或 HAR-11。
 
 ## 宿主授权
 

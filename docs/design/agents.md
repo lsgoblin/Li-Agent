@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | 单项委派、审批等待、超时、按轮复用与补交 | 已有 [`plugins/subagent/`](../../src/coding_agent/plugins/subagent/) | 原 `delegate_task`、手动命令及旧日志继续可用，不把旧单项记录推断为任务组 |
 | 组的成员顺序、并发名额、部分失败与取消 | [`plugins/agents/`](../../src/coding_agent/plugins/agents/) | 给宿主返回应启动和停止的成员，不能直接导入 `subagent`、创建会话或写父历史 |
-| 角色、模型、权限与额度 | [角色解析](../../src/coding_agent/harness/subagent_roles.py)、[安全计数](../../src/coding_agent/core/security.py) | 复用角色定义、端点授权与父子额度。组内成员仍为单层，不继承记忆、知识库或再次委派能力 |
+| 角色、模型、权限与额度 | [角色解析](../../src/coding_agent/host/subagent_roles.py)、[安全计数](../../src/coding_agent/host/security.py) | 复用角色定义、端点授权与父子额度。组内成员仍为单层，不继承记忆、知识库或再次委派能力 |
 | 节点先后、定时触发 | [工作流](workflow.md)、[调度](scheduler.md) | 宿主只把当前已就绪的一组独立任务交给 Agents |
 
 普通与全屏 Chat 共用以下命令，示例中的任务文件需要在工作区内。每项指定 `item_id`、`task`、`role`，可选 `model`。成员名允许 1～64 个字母、数字、下划线或连字符，同组不得重复。组内不表达依赖。
@@ -38,7 +38,7 @@
 4. **按成员收集。** 每项独立完成、超时或取消。保留原始状态、停止原因、耗时和证据引用。重复的同一份结果只认一次，轮次或证据冲突转入待核对。对已屏蔽的结果只显示状态，不能从子会话重新拼出正文。
 5. **单处写回。** 子任务并发，宿主串行保存各项证据，收尾时按声明顺序一次提交父历史。父会话增加一步，下一轮模型可读取该批结果。启动和汇总本身不会请求父模型或重复累计子模型 token。沿用原安全计数开关，启用审计或限额时每个实际委派计一次工具分发，模型及子工具按原调用预留并记录成员计数。
 
-[回放器](../../src/coding_agent/core/delegation_log.py)保留 `direct_delegation`。新增的 `delegation_group` 版本 1 在父锁内一次记录组 ID、父步数和有序成员清单。每个新子会话保留 `group_member`、原始调用和只读上限。每条组结果附带 `member`，核对组、成员、父步数、调用、子轮次及证据。整停或撤权追加 `delegation_group_stop`，撤权时屏蔽正文。父批次完整快照必须与已记录的请求和结果逐项一致，遇到未知版本拒绝接续。
+[回放器](../../src/coding_agent/host/session/delegation_log.py)保留 `direct_delegation`。新增的 `delegation_group` 版本 1 在父锁内一次记录组 ID、父步数和有序成员清单。每个新子会话保留 `group_member`、原始调用和只读上限。每条组结果附带 `member`，核对组、成员、父步数、调用、子轮次及证据。整停或撤权追加 `delegation_group_stop`，撤权时屏蔽正文。父批次完整快照必须与已记录的请求和结果逐项一致，遇到未知版本拒绝接续。
 
 ### 宿主调用
 

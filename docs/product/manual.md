@@ -25,10 +25,13 @@ coding-agent 是 Python 实现的终端编程 Agent，定位为可日常使用�
 ```powershell
 Set-Location D:\test\coding-agent
 uv sync
+uv run python scripts/check_installation.py
 if (-not (Test-Path -LiteralPath .env)) {
     Copy-Item -LiteralPath .env.example -Destination .env
 }
 ```
+
+安装检查应输出唯一的 `coding_agent` 目录。若提示来源冲突或旧版普通包优先，使用独立虚拟环境，清除指向其他检出的 `PYTHONPATH` 设置，再安装目标包和配套命令。相同版本号之间切换 wheel 时使用 `uv pip install --reinstall <目标 wheel 路径>`。保留原会话目录。[Python 导入迁移](../spec/sdk.md#第三阶段的-python-导入迁移)列出旧版工具注入和版本读取的替换方式。
 
 用文本编辑器打开 `.env`，填写自己的 API key、服务端点和模型 ID。模型 ID 必须是所用服务实际提供的名称；示例文件中的默认值不保证适用于你的账号。不要把真实凭据复制到聊天、截图或提交记录中。
 

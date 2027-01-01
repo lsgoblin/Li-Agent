@@ -12,7 +12,7 @@
 
 运行时仅在真实 `ToolResult` 带 `requires_approval` 时，在持久化 tool 消息中加入 `approval_required` 标记；发送视图移除该内部标记。视图与原历史按位置对应，避免复制消息后用对象身份计算错误的自动摘要边界。
 
-[审批模块](../../src/coding_agent/core/approval.py)从暂停快照提取唯一一条带结构化标记的请求，按 Bash 或 MCP 契约校验。生成标识时只使用既有的会话状态字段和对应执行绑定。新增的运行时属性不参与计算。Bash 旧快照没有 `prompt_sample` 时，计算标识仍省略该字段。批准后到结果写入前，普通快照无法清除未决状态。
+[审批模块](../../src/coding_agent/host/session/approval.py)从暂停快照提取唯一一条带结构化标记的请求，按 Bash 或 MCP 契约校验。生成标识时只使用既有的会话状态字段和对应执行绑定。新增的运行时属性不参与计算。Bash 旧快照没有 `prompt_sample` 时，计算标识仍省略该字段。批准后到结果写入前，普通快照无法清除未决状态。
 
 [历史样本回归](../../tests/coding_agent/test_session_log.py)用已保存的 Bash 和 MCP 请求标识校验两种存储的回放结果。日志中的绑定字段发生变化时，回放拒绝原决定，不能改用重新计算的标识继续执行。
 

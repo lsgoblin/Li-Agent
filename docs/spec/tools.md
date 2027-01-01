@@ -14,9 +14,9 @@
 
 ### 内置插件与命令
 
-[静态清单](../../src/coding_agent/builtin/registry.py)声明插件 ID、能力和名称归属。[注册入口](../../src/coding_agent/builtin/contributions.py)按当前配置筛选工具、命令、提示段及资源，核对插件声明的能力，由宿主绑定来源。工具按宿主规定的顺序发布，过滤后的工具表、说明和模型参数声明一致。停用资源插件会跳过对应扫描。
+[静态清单](../../src/coding_agent/host/catalog.py)声明插件 ID、能力和名称归属。[注册入口](../../src/coding_agent/host/contributions.py)按当前配置筛选工具、命令、提示段及资源，核对插件声明的能力，由宿主绑定来源。工具按宿主规定的顺序发布，过滤后的工具表、说明和模型参数声明一致。停用资源插件会跳过对应扫描。
 
-[命令宿主](../../src/coding_agent/builtin/commands.py)把参数元组和下表中的必要信息交给解析函数。解析函数返回操作意图、反馈和可选草稿。宿主核对命令名、来源、操作和会话限制后才更改状态或读取记录。
+[命令宿主](../../src/coding_agent/host/commands.py)把参数元组和下表中的必要信息交给解析函数。解析函数返回操作意图、反馈和可选草稿。宿主核对命令名、来源、操作和会话限制后才更改状态或读取记录。
 
 | 命令 | 来源 | 解析时可见的额外信息 | 宿主操作 |
 | --- | --- | --- | --- |
@@ -33,7 +33,7 @@
 
 Chat 使用宿主审批回调。自动委派关闭时不向模型注册工具。手动新建、发送和补交可在宿主授权下使用同一工具。两条路径均受 `builtin.subagent`、预设和当前权限约束。子会话沿用工作区，独立记账，不继承父会话消息或项目扩展，不能继续委派。会话头用 `delegated_from` 关联父会话，用 `delegation_scope` 保存工具、权限和预算上限。
 
-[单项委派](../../src/coding_agent/harness/children.py)复用宿主提供的执行和审批入口。Chat 在创建空闲父会话前检查 `builtin.subagent`。实际执行时还须在父会话锁内核对绑定及本轮工具权限。关闭自动委派只影响模型发起的新请求，不能替代停用委派插件。
+[单项委派](../../src/coding_agent/host/children.py)复用宿主提供的执行和审批入口。Chat 在创建空闲父会话前检查 `builtin.subagent`。实际执行时还须在父会话锁内核对绑定及本轮工具权限。关闭自动委派只影响模型发起的新请求，不能替代停用委派插件。
 
 有角色或指定模型时，子会话头的 `child_profile` 与父级首轮关联的 `profile` 对应。记录角色名、角色摘要、模型、选择来源（`explicit`、`role` 或 `parent`）、推理强度、父子端点摘要。后续轮次沿用原绑定。角色提示与凭据不写入绑定。`ToolResult.meta` 增加 `role`、`model`、`model_source`、`reasoning_effort`。工具和模型限额在父级安全记录的同一事务中检查和预留，子级额度按 ID 跨轮累计。详见[配置与操作](../product/manual.md#43-子-agent-委派)。
 
@@ -64,7 +64,7 @@ Chat 使用宿主审批回调。自动委派关闭时不向模型注册工具。
 
 ### 前台只读组
 
-[任务组](../../src/coding_agent/harness/groups.py)要求 `builtin.agents` 和 `builtin.subagent` 同时可用。新建与补交都核对这两个开关。停用 `builtin.agents` 不影响单项委派。保留查看已有组和停止当前前台任务的入口。停止只作用于原存储实例中仍在运行的组。
+[任务组](../../src/coding_agent/host/groups.py)要求 `builtin.agents` 和 `builtin.subagent` 同时可用。新建与补交都核对这两个开关。停用 `builtin.agents` 不影响单项委派。保留查看已有组和停止当前前台任务的入口。停止只作用于原存储实例中仍在运行的组。
 
 用户通过 [Chat 任务组命令](../product/manual.md#并行运行只读任务)提交有序的 `item_id`、`role`、`task` 和可选 `model`。该入口不扩展模型的 `delegate_task` 参数。整组校验通过后，父级用 `delegation_group` 版本 1 登记组、父步数和有序成员，各子会话以 `group_member` 标记组与成员。每项复用单层委派的只读工具、审批禁用、额度和结果过滤。并发上限为两项。
 
@@ -90,7 +90,7 @@ coding 默认注册 read、edit、write、bash，当前模型已声明图片能�
 
 [模式表与操作示例](../product/manual.md#permissions)。SDK 使用 `Config(…, permissions="workspace-write", approval_policy="ask")`。宿主可另设 `permission_limit`，从低到高为 read-only、workspace-write、default、full-access，取较低值。上限默认 full-access，自身不授予完全访问。Plan 和只读预设继续限制工具。未声明参数不能覆盖宿主绑定。工具只在所属轮次内有效，子任务沿用父配置且不得再次委派。
 
-read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。工作区绑定同时检查设备号与 inode。常见敏感名称由 core/safety.py 的 PROTECTED_NAMES 定义，含 .git、.env 及其变体、凭据目录、部分私钥后缀与应用授权文件，full-access 也适用。ls 可显示 .git 目录名。grep 拒绝直接读取多硬链接文件，递归时在返回匹配行前复查敏感路径、常规文件类型、链接数和路径稳定性。grep 与 find 的递归过滤涵盖 .coding-agent/stop-*。此复查无法阻止外部搜索进程在检查前读取文件。Linux 文本读写、文件引用和图片读取通过目录描述符逐级打开父目录，拒绝末级符号链接替换和多硬链接文件。写回先准备同目录临时文件，创建时不覆盖并发新增文件。无法覆盖所有并发重命名、挂载、递归搜索和导出竞态。只读工具表不限制受信 Python 插件自身的文件访问。
+read、read_image、edit、write、grep、find、ls 按真实目标路径检查。仅有效 full-access 可解除一般工作区路径限制。明确的项目限定优先，与 workspace-write 共用下方写入限制。工作区绑定同时检查设备号与 inode。常见敏感名称由 `host/safety.py` 的 PROTECTED_NAMES 定义，含 .git、.env 及其变体、凭据目录、部分私钥后缀与应用授权文件，full-access 也适用。ls 可显示 .git 目录名。grep 拒绝直接读取多硬链接文件，递归时在返回匹配行前复查敏感路径、常规文件类型、链接数和路径稳定性。grep 与 find 的递归过滤涵盖 .coding-agent/stop-*。此复查无法阻止外部搜索进程在检查前读取文件。Linux 文本读写、文件引用和图片读取通过目录描述符逐级打开父目录，拒绝末级符号链接替换和多硬链接文件。写回先准备同目录临时文件，创建时不覆盖并发新增文件。无法覆盖所有并发重命名、挂载、递归搜索和导出竞态。只读工具表不限制受信 Python 插件自身的文件访问。
 
 ## read
 

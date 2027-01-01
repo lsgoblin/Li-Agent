@@ -6,7 +6,7 @@
 
 **独立功能插件**　[独立功能插件与组合](design/plugin-packages.md) → [Todo 试点](design/plugin-todo-pilot.md) → [HAR-R7～R15](product/roadmap.md#plugin-migration)。随包清单与组合示例见[服务接口](spec/harness-services.md)。
 
-**第三阶段重构规划**　[最小宿主与七项顶层](design/minimal-host.md) → [HAR-R16～R23](product/roadmap.md#minimal-host) · [规划核验](history/log-20270101-minimal-host.md)。尚未迁移源码。
+**第三阶段重构**　[最小宿主与七项顶层](design/minimal-host.md) → [HAR-R16～R23](product/roadmap.md#minimal-host) · [实施记录](history/log-20270101-minimal-host.md) · [验收与限制](reports/20270101-minimal-host-acceptance.md)。
 
 各版本的安装包、主要变化和使用限制见[更新日志](../CHANGELOG.md)。
 
@@ -92,7 +92,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [第三阶段最小宿主规划核验](history/log-20270101-minimal-host.md) | 现有依赖、包发现探针和离线对照，设计见 [D40](design/decisions.md#d40) |
+| [第三阶段最小宿主规划与实施](history/log-20270101-minimal-host.md) | [七项发布与回退验收](reports/20270101-minimal-host-acceptance.md) · [D41](design/decisions.md#d41) |
 | [独立插件设计与实施](history/log-20270101-plugin-packages.md) | [安装与真实验收](reports/20270101-plugin-acceptance.md) · 原设计交接 `history/handoff-20270101-plugin-packages.md` · 当前本地接续 `history/handoff-20270101-plugin-packages-2.md` |
 | [三层架构与插件化重构验收](history/log-20270101-harness-refactor.md) | 服务装配、旧会话双向兼容、真实请求及平台边界，原本地接续 `history/handoff-20270101-harness-refactor.md` |
 | [三层架构与插件化重构基线](history/log-20270101-harness-baseline.md) | 分支范围、隔离环境、回归结果与复现步骤 |
@@ -208,7 +208,7 @@ docs/
 │   ├── plugin-services.md  服务声明、依赖与作用域
 │   ├── plugin-packages.md  独立功能插件与组合设计
 │   ├── plugin-todo-pilot.md Todo 首个迁移试点
-│   ├── minimal-host.md     第三阶段最小宿主与目录迁移提案
+│   ├── minimal-host.md     第三阶段最小宿主与目录迁移
 │   ├── plugin-harness.md   原 HAR 与 BPL 实施清单
 │   ├── features-integration.md 五模块的业务接口与集成顺序
 │   ├── prompt-assembly.md  提示词组装专项设计

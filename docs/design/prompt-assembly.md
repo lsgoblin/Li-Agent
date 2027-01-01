@@ -20,11 +20,11 @@
 
 ## 2. 一轮请求如何形成
 
-1. [预设](../../src/coding_agent/harness/preset.py)收紧权限，宿主完成工具绑定、审批限制、插件授权及技能筛选。工具是否可用以最终注册表为准。委派子任务从宿主执行上下文取得子任务标志，不能靠用户文本判断。delegation 表示是否允许继续委派，禁用委派的主会话也可能为假。以 delegated_from 绑定判定子任务，并覆盖恢复和审批续跑。
-2. [能力快照](../../src/coding_agent/harness/capabilities.py)把本轮事实传入 [builder](../../src/coding_agent/prompts/builder.py)。增加只读的内部输入，描述是否子任务、是否只读、是否规划及工作区约束。不向插件暴露可变配置、会话正文或密钥。
-3. 各来源按下表贡献片段。[registry](../../src/coding_agent/prompts/registry.py)沿用 (source, name) 唯一键，重复报错，按 order 升序，同值保持登记顺序，正文以两个换行分隔。数字只决定位置，不能授予权限。外部插件保留现有自定义 order。
+1. [预设](../../src/coding_agent/host/presets.py)收紧权限，宿主完成工具绑定、审批限制、插件授权及技能筛选。工具是否可用以最终注册表为准。委派子任务从宿主执行上下文取得子任务标志，不能靠用户文本判断。delegation 表示是否允许继续委派，禁用委派的主会话也可能为假。以 delegated_from 绑定判定子任务，并覆盖恢复和审批续跑。
+2. [能力快照](../../src/coding_agent/host/capabilities.py)把本轮事实传入 [builder](../../src/coding_agent/host/prompt.py)。增加只读的内部输入，描述是否子任务、是否只读、是否规划及工作区约束。不向插件暴露可变配置、会话正文或密钥。
+3. 各来源按下表贡献片段。[registry](../../src/coding_agent/plugin_runtime/prompts.py)沿用 (source, name) 唯一键，重复报错，按 order 升序，同值保持登记顺序，正文以两个换行分隔。数字只决定位置，不能授予权限。外部插件保留现有自定义 order。
 4. 生成一次 PromptPreview。正文、来源索引和计量输入同源，轮内多次工具往返复用。下一轮重新构建，切模式、撤权或恢复会话时先执行现有校验。撤权发生在发送前应中止不再合法的请求，不能依赖缓存继续发送。
-5. [应用层](../../src/coding_agent/app.py)把 system 放在历史消息前，工具参数单独走 schemas。上下文压缩、扩展变换和最终预算复核仍由宿主执行。预览代表变换前的组装结果，变换后的实际发送视图另计。若首条 system 与快照正文不再相同，仅报告实际总量，逐段归因标记为不可用。同一快照内查看多个字段只渲染一次。当前 [CLI 检查入口](../../src/coding_agent/cli/plugin_view.py)会另建未激活的检查轮次，展示的是按当前配置重新生成的预览，不能据此复原上一次请求。
+5. [应用层](../../src/coding_agent/host/runtime.py)把 system 放在历史消息前，工具参数单独走 schemas。上下文压缩、扩展变换和最终预算复核仍由宿主执行。预览代表变换前的组装结果，变换后的实际发送视图另计。若首条 system 与快照正文不再相同，仅报告实际总量，逐段归因标记为不可用。同一快照内查看多个字段只渲染一次。当前 [CLI 检查入口](../../src/coding_agent/plugins/entry/plugin_view.py)会另建未激活的检查轮次，展示的是按当前配置重新生成的预览，不能据此复原上一次请求。
 
 ### 片段与加载条件
 

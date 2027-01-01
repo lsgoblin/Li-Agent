@@ -10,7 +10,7 @@
 
 ## 1. 迁移解决的问题
 
-[第一阶段](harness-refactor.md)已让宿主选择循环、模型适配器、存储、上下文与工具表。在该基线中开发一个功能仍需同时了解[内置清单](../../src/coding_agent/builtin/registry.py)、[贡献注册](../../src/coding_agent/builtin/contributions.py)、[命令分发](../../src/coding_agent/builtin/commands.py)和[轮次过滤](../../src/coding_agent/harness/runtime.py)。基线中仅移走 `builtin/todo/` 就可能使集中导入失败。
+[第一阶段](harness-refactor.md)已让宿主选择循环、模型适配器、存储、上下文与工具表。在该基线中开发一个功能仍需同时了解[内置清单](../../src/coding_agent/host/catalog.py)、[贡献注册](../../src/coding_agent/host/contributions.py)、[命令分发](../../src/coding_agent/host/commands.py)和[轮次过滤](../../src/coding_agent/host/lifecycle.py)。基线中仅移走 `builtin/todo/` 就可能使集中导入失败。
 
 借鉴 [DeepSeek Harness 的插件组合](https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/architecture.zh.md#cordis)，由配置决定挂载哪些插件，插件声明依赖并登记可撤销的贡献。Li-Agent 保留三包、原有 Python 运行时和同一条执行链。**目录自治的单位是功能，最终授权的单位仍是宿主操作。** 能读取本插件会话数据，不等于能取得整份会话存储或批准命令。
 
@@ -77,12 +77,12 @@ restricted = ["child", "workspace"]
 
 - `id` 与 `version` 标识实现，`api_version` 对应[插件注册协议](../../src/coding_agent/plugin_runtime/types.py)。来源由宿主按安装边界赋值。目录名、清单自报和文件内容均不能把项目插件提升为官方插件。沿用现有版本和兼容策略，不能因文件搬家改写会话绑定。
 - `capabilities` 是申请的能力。`tools` 和 `commands` 预告静态名称，注册结果须与清单及本轮允许的子集一致。MCP 的动态名称只能由已授权的宿主发现流程发布，保留名称前缀，不为展示帮助启动外部进程。
-- `requires`、`optional`、`provides` 是服务依赖和输出，写法为 `服务名@接口主版本`。例如 `context.policy@1` 在解析时拆成名字和版本，对接已有 [Service](../../src/coding_agent/profile.py)。Todo 仅申请本插件的会话任务读写操作，不依赖整个存储服务。普通业务插件不能通过声明接管核心服务。
+- `requires`、`optional`、`provides` 是服务依赖和输出，写法为 `服务名@接口主版本`。例如 `context.policy@1` 在解析时拆成名字和版本，对接已有 [Service](../../src/coding_agent/plugin_runtime/profile.py)。Todo 仅申请本插件的会话任务读写操作，不依赖整个存储服务。普通业务插件不能通过声明接管核心服务。
 - 现有用户和项目的 `plugin.json` 加 `plugin.py`、单文件旁的 JSON 描述、历史扩展和已安装包各自保留解析与授权规则。[现有发现器](../../src/coding_agent/plugin_runtime/discovery.py)和新官方清单适配器输出同一类候选描述。统一冲突检查与生命周期，保留各来源的信任边界。现有 `PluginContext` 不要求新增接口。
 
 **发现与启用分开。** 目录只决定哪些实现可供选择。省略 bundles 时使用历史顺序与原有默认开关。指定组合包则按展开顺序提供候选。单纯增加目录不能激活工具。旧名称和归属保留在只读兼容数据中，和可执行注册表分开。插件移除后还能解释旧审计记录，第三方也不能接管保留名。兼容数据不包含可调用入口，不能靠它重新启用插件。
 
-**安装边界。** 只扫描受信安装根及约定的插件子目录。限制清单体积、层级和字段，拒绝越界、重定向、重复 ID 和冒用保留来源。验证入口、清单和资源在装配前后仍属原来源。按[当前打包配置](../../pyproject.toml)，`namespaces = false`，各级 Python 包都要有无副作用的 `__init__.py`。显式打包 TOML 与提示资源。逐批在源码路径之外用干净环境安装 wheel，清除 `PYTHONPATH` 后复核。额外检查 [PDF 工作进程](../../src/coding_agent/plugins/web_fetch/fetch.py)、[隔离工作进程](../../src/coding_agent/plugin_runtime/isolated.py)和 [Bash 启动路径](../../src/coding_agent/core/shell/local_bash.py)，文件移位可能使相对定位失效。
+**安装边界。** 只扫描受信安装根及约定的插件子目录。限制清单体积、层级和字段，拒绝越界、重定向、重复 ID 和冒用保留来源。验证入口、清单和资源在装配前后仍属原来源。按[当前打包配置](../../pyproject.toml)，`namespaces = false`，各级 Python 包都要有无副作用的 `__init__.py`。显式打包 TOML 与提示资源。逐批在源码路径之外用干净环境安装 wheel，清除 `PYTHONPATH` 后复核。额外检查 [PDF 工作进程](../../src/coding_agent/plugins/web_fetch/fetch.py)、[隔离工作进程](../../src/coding_agent/host/isolated.py)和 [Bash 启动路径](../../src/coding_agent/host/shell/local_bash.py)，文件移位可能使相对定位失效。
 
 <a id="mount"></a>
 ## 4. 注册、停用与卸载
@@ -102,11 +102,11 @@ restricted = ["child", "workspace"]
 
 | 批次 | 需要保留的行为 | 现有对照 |
 | --- | --- | --- |
-| R10 · 外部资源 | Web Fetch、Web Search、Browser 继续使用三个 ID，逐个停用。MCP 审批接续重新核对原来源、参数和权限，撤权只允许必要清理 | [审批接续](../../src/coding_agent/app.py) · [MCP](../../tests/coding_agent/test_mcp.py) |
+| R10 · 外部资源 | Web Fetch、Web Search、Browser 继续使用三个 ID，逐个停用。MCP 审批接续重新核对原来源、参数和权限，撤权只允许必要清理 | [审批接续](../../src/coding_agent/host/runtime.py) · [MCP](../../tests/coding_agent/test_mcp.py) |
 | R11 · 数据与委派 | 主请求在实际发送前复核记忆。知识问答不带会话历史或工具，流返回后再核对授权。禁用任务组后允许查看和停止已有任务，禁止新建空父会话和补交 | [知识问答](../../tests/coding_agent/features/knowledge/test_commands.py) · [任务恢复](../../tests/coding_agent/features/agents/test_recovery.py) |
-| R12 · 必需服务 | [服务解析](../../src/coding_agent/harness/services.py)保留按操作取依赖的能力。换模型前验证目标历史与端点。临时会话不回退到磁盘，调用方提供的句柄保持原所有权 | [组合与替换](../../tests/coding_agent/harness/test_profiles.py) |
+| R12 · 必需服务 | [服务解析](../../src/coding_agent/host/services.py)保留按操作取依赖的能力。换模型前验证目标历史与端点。临时会话不回退到磁盘，调用方提供的句柄保持原所有权 | [组合与替换](../../tests/coding_agent/harness/test_profiles.py) |
 | R13 · 资源和预设 | 消除技能和模板对旧集中注册的反向依赖。未指定启用名单必须保持原语义，不能展开为全部插件显式启用，否则可能改变 Todo 和 Memory 的默认状态 | [资源贡献](../../tests/coding_agent/builtin/test_resources.py) · [预设](../../tests/coding_agent/harness/test_presets.py) |
-| R14 · 前端 | 保留 `li-agent` 和 `python -m coding_agent` 引导点。把[前端集中导入](../../src/coding_agent/cli/main.py)改为按需加载。移走任一可选前端，其他入口、帮助和离线历史仍可用 | [SDK](../../tests/coding_agent/test_sdk.py) · [RPC](../../tests/coding_agent/test_rpc.py) |
+| R14 · 前端 | 保留 `li-agent` 和 `python -m coding_agent` 引导点。把[前端集中导入](../../src/coding_agent/host/main.py)改为按需加载。移走任一可选前端，其他入口、帮助和离线历史仍可用 | [SDK](../../tests/coding_agent/test_sdk.py) · [RPC](../../tests/coding_agent/test_rpc.py) |
 
 <a id="bundles"></a>
 ## 5. Bundle、Profile 和会话预设
@@ -119,7 +119,7 @@ restricted = ["child", "workspace"]
 plugins = ["builtin.filesystem"]
 ```
 
-再在启动组合中引用它。[read_profile](../../src/coding_agent/profile.py) 支持以下写法。省略 `bundles` 时无需改写旧配置。
+再在启动组合中引用它。[read_profile](../../src/coding_agent/plugin_runtime/profile.py) 支持以下写法。省略 `bundles` 时无需改写旧配置。
 
 ```toml
 [profile.reader]
@@ -140,7 +140,7 @@ preset = "minimal"
 
 **一次只切换一个来源。** R8 先让旧内置描述和新目录通过同一候选接口。R9 切换 Todo 时同时撤去旧的集中注册。迁移一个插件，先比较静态声明与提示，再切换运行路径。禁止新旧两套执行器双写会话，禁止用重复 API 调用掩盖结果差异。
 
-- **历史可用性。** 固定[预设摘要](../../src/coding_agent/core/preset.py)涉及的旧插件 ID、版本与顺序。`BUILTINS` 按原顺序参与计算，不能把 `PROJECT_PLUGINS` 直接追加到旧摘要。核心提供者和自定义宿主绑定按原语义处理。布局变化不能改变摘要。组合确实改变执行语义时拒绝不兼容的续跑，保留只读历史。若旧格式无法表达差异，先交付版本化兼容方案。
+- **历史可用性。** 固定[预设摘要](../../src/coding_agent/host/preset_binding.py)涉及的旧插件 ID、版本与顺序。`BUILTINS` 按原顺序参与计算，不能把 `PROJECT_PLUGINS` 直接追加到旧摘要。核心提供者和自定义宿主绑定按原语义处理。布局变化不能改变摘要。组合确实改变执行语义时拒绝不兼容的续跑，保留只读历史。若旧格式无法表达差异，先交付版本化兼容方案。
 - **故障与回退。** 对同一组脱敏日志做旧版读写、新版读写、旧版重开。若出现权限扩大、遗失未决请求、审批绑定变化或重复计量，停止迁移该插件。停新请求、释放持有资源，在独立副本恢复上一版匹配的代码和组合。同一日志只由一个版本持锁写入。`requires_approval`、`no_progress`、`interrupted_tools` 不能靠切换版本解除。
 - **架构检查。** 扩展[依赖测试](../../tests/architecture/test_dependencies.py)，同时检查旧路径和新插件包。宿主不能静态导入业务实现，插件不能导入其他插件的私有模块，发现阶段不能加载实现。迁走最后一个旧包时同步替换旧测试的存在性断言，保留依赖方向约束。对动态加载另做移除目录、伪造来源、清理计数和旧回调失效测试。
 - **发布证据。** 对每步保存源码与 wheel 清单、默认配置差异、失败与回退结果。真实任务使用独立项目，分别记录请求数、工具调用、停止原因、最终文件、历史和用量。只把实际执行过的场景计入验收，沿用[第一阶段记录](../history/log-20270101-harness-refactor.md)的去重和未覆盖项口径。

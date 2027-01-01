@@ -1,6 +1,6 @@
-# 第三阶段重构提案 · 精简 coding_agent
+# 第三阶段重构 · 精简 coding_agent
 
-**目标**　从 `d75862f` 的 16 个顶层条目收敛到 **5 个目录、2 个文件**。只调整应用层的职责和导入路径。第一阶段已实现[服务选择](harness-refactor.md)，第二阶段已实现[独立插件](plugin-packages.md)。本提案尚未实施，当前布局见[项目架构](architecture.md)，执行顺序见[路线图 4.14](../product/roadmap.md#minimal-host)，取舍见 [D40](decisions.md#d40)。
+**目标**　从 `d75862f` 的 16 个顶层条目收敛到 **5 个目录、2 个文件**。只调整应用层的职责和导入路径。第一阶段已实现[服务选择](harness-refactor.md)，第二阶段已实现[独立插件](plugin-packages.md)。已按 [D41](decisions.md#d41) 实施，验证范围见[验收报告](../reports/20270101-minimal-host-acceptance.md)。下文迁移表、“当前”与“旧版”均以实施前的 `d75862f` 为起点。现行布局见[项目架构](architecture.md)，执行顺序见[路线图 4.14](../product/roadmap.md#minimal-host)，取舍见 [D40](decisions.md#d40)。
 
 ```text
 src/coding_agent/
