@@ -15,7 +15,6 @@ def application(tmp_path):
     copy = tmp_path / "app" / "coding_agent"
     for source in (INSTALL, INSTALL.parent / "agent_core", INSTALL.parent / "agent_ai"):
         shutil.copytree(source, copy.parent / source.name, ignore=shutil.ignore_patterns("__pycache__"))
-    (copy / "__init__.py").unlink(missing_ok=True)
     return copy
 
 
@@ -147,4 +146,22 @@ except SystemExit as exc:
 else:
     assert {case!r} == "single"
 assert "coding_agent" not in sys.modules
+""")
+
+
+@pytest.mark.parametrize("entry", ["sdk", "__main__"])
+def test_reject_mixed_roots_before_loading_another_framework(application, entry):
+    for name in ("host", "plugin_runtime"):
+        other = application.parent.parent / "other/coding_agent" / name
+        other.mkdir(parents=True)
+        (other / "__init__.py").write_text(MARKER)
+    probe(application, f"""
+from importlib import import_module
+sys.path.insert(0, str(Path.cwd() / "other"))
+try:
+    import_module("coding_agent.{entry}")
+except ValueError as exc:
+    assert "来源冲突" in str(exc)
+else:
+    raise AssertionError("entry accepted a different installation")
 """)

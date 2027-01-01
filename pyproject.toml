@@ -48,8 +48,13 @@ version = {attr = "coding_agent.host.version.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["agent_ai*", "agent_core*", "coding_agent*"]
-namespaces = false
+include = [
+    "agent_ai", "agent_ai.*", "agent_core", "agent_core.*", "coding_agent",
+    "coding_agent.host", "coding_agent.host.*", "coding_agent.plugin_runtime", "coding_agent.plugin_runtime.*",
+    "coding_agent.plugins", "coding_agent.plugins.*", "coding_agent.bundles", "coding_agent.profiles",
+]
+exclude = ["*.__pycache__*", "*.resources", "*.resources.*"]
+namespaces = true
 
 [tool.setuptools.package-data]
 "coding_agent" = ["plugins/**/*.toml", "plugins/**/resources/**/*", "bundles/*.toml", "profiles/*.toml"]

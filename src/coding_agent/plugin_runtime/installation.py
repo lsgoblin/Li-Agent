@@ -12,9 +12,8 @@ def verify_installation():
     """Check again on use. Namespace locations change when sys.path changes."""
     root = sys.modules["coding_agent"]
     check_loaded(_CORE)
-    initializer = INSTALL / "__init__.py"
-    expected = str(initializer) if initializer.is_file() else None
-    if root.__spec__.origin != expected or set(map(Path, root.__path__)) != {INSTALL}:
+    if (root.__spec__.origin is not None or set(map(Path, root.__path__)) != {INSTALL}
+            or (INSTALL / "__init__.py").exists()):
         raise ValueError("coding_agent 安装来源冲突，请在独立环境安装单一版本")
 
 

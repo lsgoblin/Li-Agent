@@ -18,6 +18,9 @@ def graph():
             "coding_agent.plugin_runtime.official", "coding_agent.plugins.entry.rpc.plugin"} <= files.keys()
     assert {"coding_agent.host.requests", "coding_agent.host.permissions", "coding_agent.plugin_runtime.batch"} <= files.keys()
     assert {"coding_agent.host.runtime", "coding_agent.host.lifecycle", "coding_agent.host.runner"} <= files.keys()
+    assert {"coding_agent.host.main", "coding_agent.host.entry", "coding_agent.plugins.entry.terminal",
+            "coding_agent.host.tools", "coding_agent.host.session.store", "coding_agent.plugin_runtime.installation",
+            "coding_agent.host.prompt", "coding_agent.plugins.context.summary.strategy"} <= files.keys()
     imports = {}
     for name, path in files.items():
         package = name if path.name == "__init__.py" else name.rpartition(".")[0]
@@ -53,10 +56,10 @@ def reachable(graph, name):
 @pytest.mark.parametrize("package,forbidden", [
     ("agent_ai", ("agent_core", "coding_agent")),
     ("agent_core", ("coding_agent",)),
-    ("coding_agent.plugins.knowledge", ("coding_agent.host.runtime", "coding_agent.cli")),
-    ("coding_agent.host", ("coding_agent.cli", "coding_agent.sdk", "coding_agent.plugins")),
-    ("coding_agent.plugin_runtime", ("coding_agent.host.runtime", "coding_agent.cli", "coding_agent.plugins",
-                                     "coding_agent.host", "coding_agent.core", "coding_agent.harness")),
+    ("coding_agent.plugins.knowledge", ("coding_agent.host.runtime", "coding_agent.host.main")),
+    ("coding_agent.host", ("coding_agent.sdk", "coding_agent.plugins")),
+    ("coding_agent.plugin_runtime", ("coding_agent.host.runtime", "coding_agent.host.main", "coding_agent.plugins",
+                                     "coding_agent.host")),
 ])
 def test_dependency_direction(graph, package, forbidden):
     modules = [name for name in graph if name == package or name.startswith(package + ".")]
@@ -75,7 +78,7 @@ def test_no_cycle_through_composition_or_plugin_loading(graph):
 
 def test_session_storage_and_replay_do_not_load_plugins(graph):
     forbidden = ("coding_agent.host.lifecycle", "coding_agent.plugin_runtime", "coding_agent.host.builder",
-                 "coding_agent.plugins", "coding_agent.host.runtime", "coding_agent.cli")
+                 "coding_agent.plugins", "coding_agent.host.runtime", "coding_agent.host.main")
     for source in ("coding_agent.host.session.store", "coding_agent.plugins.session.memory.store",
                    "coding_agent.host.session.session_log", "coding_agent.host.session.security_log",
                    "coding_agent.host.session.session_scope"):
@@ -95,8 +98,11 @@ def test_static_discovery_and_registration_do_not_load_implementations(graph):
 
 def test_retired_implementation_paths_have_no_importers():
     root = Path(__file__).resolve().parents[2] / "src"
-    for name in ("tools", "features", "builtin"):
-        assert not list((root / "coding_agent" / name).rglob("*.py"))
+    retired = {"tools", "features", "builtin", "harness", "cli", "core", "prompts",
+               "config", "app", "composition", "profile"}
+    app = root / "coding_agent"
+    entries = {"host", "plugin_runtime", "plugins", "profiles", "bundles", "sdk.py", "__main__.py"}
+    assert {p.name for p in app.iterdir() if p.name != "__pycache__"} == entries
     for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom):
@@ -107,7 +113,9 @@ def test_retired_implementation_paths_have_no_importers():
                 names = [alias.name for alias in node.names]
             else:
                 continue
-            assert not any(k.startswith(("coding_agent.tools", "coding_agent.features", "coding_agent.builtin")) for k in names), path
+            for target in names:
+                if target.startswith("coding_agent."):
+                    assert target.split(".")[1] not in retired, (path, target)
 
 
 def test_private_plugin_modules_have_one_owner(graph):

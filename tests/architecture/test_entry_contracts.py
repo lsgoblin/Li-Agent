@@ -16,7 +16,6 @@ def test_script_and_module_agree(tmp_path):
 def test_tools_and_rpc_are_lazy():
     subprocess.run([sys.executable, "-c", """
 import sys
-from coding_agent.core import tools as previous
 from coding_agent.host import tools
 from coding_agent.host.entry import rpc_entry
 
@@ -25,13 +24,11 @@ assert callable(tools.BashOptions) and callable(tools.create_local_bash_operatio
 assert callable(tools.build_default_registry)
 assert "coding_agent.plugins.shell.plugin" not in sys.modules
 assert callable(tools.create_bash_tool)
-for name in ("BashOptions","create_local_bash_operations","build_default_registry","create_bash_tool"):
-    assert getattr(tools, name) is getattr(previous, name)
-from coding_agent.cli.rpc import RpcServer
-assert RpcServer is rpc_entry().stdio.RpcServer
+rpc = rpc_entry()
+assert "coding_agent.plugins.entry.rpc.rpc" not in sys.modules
+assert rpc.stdio.RpcServer.__module__ == "coding_agent.plugins.entry.rpc.rpc"
 assert "coding_agent.plugins.entry.rpc.rpc_tcp" not in sys.modules
-from coding_agent.cli import rpc_tcp
-assert rpc_tcp.listen_rpc is rpc_entry().tcp.listen_rpc
+assert rpc.tcp.listen_rpc.__module__ == "coding_agent.plugins.entry.rpc.rpc_tcp"
 """], check=True)
 
 
