@@ -4,4 +4,4 @@
 脚手架只提供结构与约束，不提供实现。
 """
 
-__version__ = "0.1.0b1"
+from .host.version import __version__ as __version__

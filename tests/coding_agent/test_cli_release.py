@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from coding_agent import __version__
+from coding_agent.host.version import __version__
 from coding_agent.cli import main as cli
 from coding_agent.cli import setup
 

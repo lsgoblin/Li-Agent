@@ -12,7 +12,7 @@ import re
 from typing import Any, NamedTuple
 
 from agent_core.state import AgentState, PROTECTED_STOPS
-from coding_agent.config import BUDGET_FIELDS
+from coding_agent.host.budgets import BUDGET_FIELDS
 
 from .approval import approval_request, approved_messages
 from .context import PROMPT_CATEGORIES, group_messages

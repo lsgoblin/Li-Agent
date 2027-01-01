@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,9 @@ from coding_agent.plugin_runtime import manifest, official
 
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
+    # The in-memory parent packages from another installation correctly conflict with a fixture.
+    for name in ("coding_agent.plugins", "coding_agent.plugins.model", "coding_agent.plugins.model.adapters"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     key = "builtin.model.sample"
     root = tmp_path.resolve() / "plugins"
     package = root / "model" / "sample"

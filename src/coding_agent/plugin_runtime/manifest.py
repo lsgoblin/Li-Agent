@@ -1,13 +1,12 @@
 """Read installed declarations without importing any implementation or searching sys.path."""
 
 from dataclasses import dataclass
-from pathlib import Path
 import re
 import tomllib
 
+from .installation import INSTALL
 from .types import PluginDescriptor, PluginSource, _names
 
-INSTALL = Path(__file__).resolve().parents[1]
 ROOT = INSTALL / "plugins"
 _REQUIRED = {"id", "version", "api_version", "entry", "capabilities", "tools", "commands",
              "requires", "optional", "provides"}

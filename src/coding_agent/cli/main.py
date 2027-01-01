@@ -11,7 +11,7 @@ from pathlib import Path
 
 import typer
 
-from coding_agent import __version__
+from coding_agent.host.version import __version__
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
 from coding_agent.config import Config, StartupEnv, load_model_prices, project_root, startup_profile
 from coding_agent.core.images import load_images

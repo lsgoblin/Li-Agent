@@ -16,6 +16,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from agent_ai.types import REASONING_EFFORTS
+from .host.budgets import BUDGET_FIELDS, DEFAULT_OUTPUT_RESERVE
 from .profile import HarnessProfile, read_profile, requested_profile
 
 
@@ -26,10 +27,6 @@ def startup_profile(user_settings=None):
             user_settings = read_settings(Path.home() / ".coding-agent/settings.json")
         name = user_settings.get("harnessProfile")
     return read_profile(name)
-
-
-BUDGET_FIELDS = ("context_token_budget", "max_output_tokens", "context_safety_margin")
-DEFAULT_OUTPUT_RESERVE = 32_000
 
 
 def _dotenv_entries(path: str | Path):

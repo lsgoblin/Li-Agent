@@ -1,12 +1,11 @@
 """Bounded expansion of trusted, data-only plugin bundles."""
 
 from dataclasses import dataclass
-from pathlib import Path
 import re
 import tomllib
 
+from .plugin_runtime.installation import INSTALL as BASE
 
-BASE = Path(__file__).resolve().parent
 _NAME = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*")
 
 

@@ -8,6 +8,7 @@ from pathlib import Path
 import stat
 import tomllib
 
+from .installation import check_loaded, source_module, verify_import, verify_installation
 from .manifest import ROOT, Manifest, directory, installed_bytes, parse_manifest
 
 
@@ -59,8 +60,11 @@ class _Source:
     directories: tuple[tuple[str, tuple[int, int]], ...]
     modules: tuple[tuple[str, tuple[str, ...]], ...]
     files: tuple[_File, ...]
+    imports: tuple[tuple[str, str, str | None], ...]
 
     def matches(self):
+        verify_installation()
+        check_loaded(self.imports)
         return (all(_identity(path, stat.S_ISDIR) == identity for path, identity in self.directories)
                 and all(_modules(path) == names for path, names in self.modules)
                 and all(file.matches() for file in self.files))
@@ -87,7 +91,8 @@ def _snapshot(key, *, service):
         for name in names:
             if name != "__init__.py" and parent / name != path / "plugin.py":
                 files.append(_File.read(parent / name, 1048576))
-    return _Source(manifest, sha256(entry.data).digest(), directories, tuple(modules), tuple(files))
+    imports = tuple(source_module(f.path, ROOT.parent) for f in files if f.path.endswith(".py"))
+    return _Source(manifest, sha256(entry.data).digest(), directories, tuple(modules), tuple(files), imports)
 
 
 @dataclass(frozen=True)
@@ -114,6 +119,7 @@ class Installed:
         key = self.descriptor.id
         self.check()
         name = "coding_agent.plugins." + key.removeprefix("builtin.") + ".plugin"
+        verify_import(self._source.imports)
         module = import_module(name)
         if Path(getattr(module, "__file__", "") or "") != directory(key) / "plugin.py":
             raise ValueError(f"{key} 入口来源无效")
@@ -125,6 +131,7 @@ class Installed:
 
 
 def assembly():
+    verify_installation()
     table = tomllib.loads(installed_bytes(ROOT / "catalog.toml").decode("utf-8"))
     if table.keys() - {"operations"} != {"plugins", "services"}:
         raise ValueError("发行包插件目录字段无效")
