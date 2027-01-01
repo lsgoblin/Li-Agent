@@ -52,22 +52,24 @@ class AgentRuntime:
             config.workspace, bash_path=shell_path(config), bash_options=config.bash_options,
             bash_fallback_encoding=config.bash_fallback_encoding, discovery_tools=config.discovery_tools,
             skill_catalog=self.catalog, config=config, scoped=scoped, delegation=delegate)
-        builtin_names = set(tools.names())
-        extensions = self.borrowed
-        if delegated:
-            # A child never borrows or loads project/user code, even on resume.
-            extensions = ExtensionRuntime(root=config._bound_root)
-        owned = not delegated and (extensions is None or not await run_disk(can_borrow_extensions, extensions, config))
-        if owned:
-            extensions, diagnostics = load_workspace_extensions(
-                tools, config, reserved_commands=COMMAND_NAMES, activate=activate, retain=True)
-        else:
-            diagnostics = extensions.add_tools(tools)
-        scope = ToolScope(config, extensions, activate=activate)
+        # Register cleanup before the first await, including the borrow check.
+        scope = owned_extensions = None
         resources = AsyncExitStack()
         if cleanup := getattr(tools, "aclose", None):
             resources.push_async_callback(cleanup)
         try:
+            builtin_names = set(tools.names())
+            extensions = self.borrowed
+            if delegated:
+                # A child never borrows or loads project/user code, even on resume.
+                extensions = ExtensionRuntime(root=config._bound_root)
+            if not delegated and (extensions is None or not await run_disk(can_borrow_extensions, extensions, config)):
+                extensions, diagnostics = load_workspace_extensions(
+                    tools, config, reserved_commands=COMMAND_NAMES, activate=activate, retain=True)
+                owned_extensions = extensions
+            else:
+                diagnostics = extensions.add_tools(tools)
+            scope = ToolScope(config, extensions, activate=activate)
             check_required(config, extensions)
             # 扩展可能跨轮复用工具对象，仅复制声明，保留原回调及其资源。
             registry = bound_services["tools"]()
@@ -114,9 +116,10 @@ class AgentRuntime:
                 yield AgentCapabilities(config, registry, self.catalog, extensions, diagnostics, scoped, scope,
                                         records, delegated, bound_services)
         finally:
-            scope.close()
+            if scope is not None:
+                scope.close()
             try:
                 await resources.aclose()
             finally:
-                if owned:
-                    extensions.cleanup()
+                if owned_extensions is not None:
+                    owned_extensions.cleanup()

@@ -324,3 +324,29 @@ async def test_expired_turn_denies_saved_write(workspace, cancel, borrow):
     if borrow:
         assert borrowed.active
         borrowed.cleanup()
+
+
+async def test_cancel_before_borrow_check_closes_only_owned_tools(workspace, monkeypatch):
+    from coding_agent.host import lifecycle
+    from coding_agent.host.tool_registry import BuiltinTools
+
+    closed = []
+    tools = BuiltinTools()
+
+    async def release():
+        closed.append("tools")
+
+    tools.close_callbacks.append(release)
+    borrowed = ExtensionRuntime(root=workspace, active=True)
+    agent = await AgentBuilder.build(Config.from_env(workspace=str(workspace)), borrowed)
+    monkeypatch.setattr(lifecycle, "build_default_registry", lambda *args, **kwargs: tools)
+
+    def cancel(*args):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(lifecycle, "can_borrow_extensions", cancel)
+    with pytest.raises(asyncio.CancelledError):
+        async with agent.turn([]):
+            pytest.fail("turn should not open")
+    assert closed == ["tools"]
+    assert borrowed.active
