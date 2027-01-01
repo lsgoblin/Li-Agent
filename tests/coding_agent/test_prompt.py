@@ -2,12 +2,12 @@
 
 import pytest
 
-from coding_agent.core.prompt import build_system_prompt
+from coding_agent.host.prompt import build_system_prompt
 
 
 def test_project_rules_are_ordered_and_stop_at_repo_root(tmp_path, monkeypatch):
     home = tmp_path / "home"
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: home)
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: home)
     repo = tmp_path / "repo"
     workspace = repo / "sub"
     for directory in (home / ".coding-agent", repo / ".git", workspace):
@@ -30,7 +30,7 @@ def test_project_rules_are_ordered_and_stop_at_repo_root(tmp_path, monkeypatch):
 
 
 def test_project_rules_report_oversized_file(tmp_path, monkeypatch):
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     (tmp_path / "AGENTS.md").write_bytes(b"x" * 100)
     with pytest.raises(ValueError, match="项目规则超过输入预算.*AGENTS.md"):
         build_system_prompt(tmp_path, ["read"], None, 99)

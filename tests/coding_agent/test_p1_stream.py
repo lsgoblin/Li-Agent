@@ -12,7 +12,7 @@ from coding_agent.host.session.store import SessionStore
 @pytest.mark.parametrize("phase", ["before", "text", "tool", "cancel", "zero"])
 async def test_disconnect_at_chunk_boundaries(phase, tmp_path, monkeypatch):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     started = asyncio.Event()
     closed = asyncio.Event()
     requests = []

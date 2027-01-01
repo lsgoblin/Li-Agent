@@ -8,7 +8,8 @@ from prompt_toolkit.output import DummyOutput
 
 from agent_core.tools import ToolResult
 from coding_agent.cli.chat import new_prompt
-from coding_agent.core.context import CompactPolicy, PROMPT_CATEGORIES, prompt_breakdown
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.host.view import PROMPT_CATEGORIES, prompt_breakdown
 from coding_agent.host.session.store import SessionStore
 
 

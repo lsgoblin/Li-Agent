@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.skills import discover_skills
+from coding_agent.host.skills import discover_skills
 from tests.coding_agent.test_skills import skill_file
 
 
@@ -90,7 +90,7 @@ def test_permission_error_is_diagnosed(environment, monkeypatch):
 
 
 def test_source_replacement_during_discovery_is_rejected(environment, monkeypatch):
-    from coding_agent.core import skills
+    from coding_agent.plugins.skills import parser as skills
     home, _, config = environment
     path = write(home / "extra")
     original = skills.parse_skill

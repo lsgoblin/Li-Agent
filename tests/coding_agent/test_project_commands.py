@@ -22,7 +22,7 @@ from coding_agent.host import requests
 from coding_agent.cli import chat
 from coding_agent.cli.run_input import RunInput
 from coding_agent.host.config import Config
-from coding_agent.core.builtin_commands import COMMAND_NAMES
+from coding_agent.host.command_index import COMMAND_NAMES
 from coding_agent.host.session.store import SessionStore
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.test_chat import script_input

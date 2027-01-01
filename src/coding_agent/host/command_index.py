@@ -5,11 +5,11 @@
 """
 
 from coding_agent.host.compatibility import LOCAL_ONLY
-from coding_agent.host.policy import AGENTS_ID, selected
-from coding_agent.host.catalog import PLUGIN_COMMANDS, PROJECT_COMMANDS, RESERVED_COMMANDS
-from ..plugin_runtime.discovery import configured
+from coding_agent.host.policy import selected
+from coding_agent.host.catalog import PLUGIN_COMMANDS, PROJECT_COMMANDS, RESERVED_COMMANDS, TERMINAL_COMMANDS
+from coding_agent.plugin_runtime.discovery import configured
 
-from coding_agent.host.terminal_commands import HOST_COMMANDS, _GROUP_HELP
+from coding_agent.host.terminal_commands import HOST_COMMANDS
 
 
 LOCAL_COMMANDS = LOCAL_ONLY.union(PROJECT_COMMANDS)
@@ -18,6 +18,9 @@ for name, description in HOST_COMMANDS.items():
     if name == "/model":
         for group in (PROJECT_COMMANDS, PLUGIN_COMMANDS):
             COMMANDS.update({key: text for key, (_, text) in group.items()})
+    for key, (_, entry) in TERMINAL_COMMANDS.items():
+        if entry.before == name:
+            COMMANDS[key] = entry.help.replace("{detail}", entry.detail)
     COMMANDS[name] = description
 
 # 扩展命令名不带 `/`，与 register_command 的校验规则一致。
@@ -31,15 +34,13 @@ def visible_commands(config):
                if (key not in PLUGIN_COMMANDS or selected(config, PLUGIN_COMMANDS[key][0]))
                and (key not in PROJECT_COMMANDS or configured(config, PROJECT_COMMANDS[key][0]))}
     from coding_agent.plugin_runtime.inventory import PACKAGES
-    for command, owner in (("/skills", "builtin.skills"), ("/prompts", "builtin.templates")):
-        if not selected(config, owner):
+    for command, (owner, entry) in TERMINAL_COMMANDS.items():
+        enabled = configured if entry.visibility == "configured" else selected
+        if owner not in PACKAGES or not enabled(config, owner):
             visible.pop(command, None)
-    if "builtin.mcp" not in PACKAGES or not configured(config, "builtin.mcp"):
-        visible.pop("/mcp", None)
-    if not selected(config, "builtin.subagent"):
-        visible.pop("/subagents", None)
-    elif AGENTS_ID not in PACKAGES:
-        visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP + "、", "")
-    elif not selected(config, AGENTS_ID):
-        visible["/subagents"] = visible["/subagents"].replace(_GROUP_HELP, "group [show 组ID | stop 组ID [成员]]")
+        elif entry.detail_plugin:
+            detail = ""
+            if entry.detail_plugin in PACKAGES:
+                detail = entry.detail if selected(config, entry.detail_plugin) else entry.inactive_detail
+            visible[command] = entry.help.replace("{detail}", detail)
     return visible

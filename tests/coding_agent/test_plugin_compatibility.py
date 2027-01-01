@@ -9,7 +9,7 @@ import pytest
 
 from coding_agent.host.commands import dispatch
 from coding_agent.host.config import Config
-from coding_agent.core.builtin_commands import visible_commands
+from coding_agent.host.command_index import visible_commands
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.security import Security, security_report
 from coding_agent.host.session.store import SessionStore

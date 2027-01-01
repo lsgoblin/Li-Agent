@@ -15,7 +15,7 @@ from agent_core.state import AgentState, PROTECTED_STOPS
 from coding_agent.host.budgets import BUDGET_FIELDS
 
 from coding_agent.host.session.approval import approval_request, approved_messages
-from coding_agent.core.context import PROMPT_CATEGORIES, group_messages
+from coding_agent.host.view import PROMPT_CATEGORIES, group_messages
 from coding_agent.host.session.delegation_log import (
     apply_delegation, check_turn_binding, direct_request, group_delivery, group_request, group_stop, validate_profile,
 )

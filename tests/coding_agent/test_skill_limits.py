@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.skills import MAX_SKILL_BYTES, MAX_SCAN_DEPTH, discover_skills
+from coding_agent.host.skills import MAX_SKILL_BYTES, MAX_SCAN_DEPTH, discover_skills
 from tests.coding_agent.test_skills import skill_file
 
 

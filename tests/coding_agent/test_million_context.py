@@ -10,7 +10,9 @@ from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent.cli.main import _session_scope
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy, SummaryContext, estimate_prompt_tokens
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
+from coding_agent.host.view import estimate_prompt_tokens
 from coding_agent.host.session.store import SessionStore
 
 

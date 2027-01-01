@@ -9,7 +9,9 @@ from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
 from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy, SummaryContext, compact, estimate_prompt_tokens
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext, compact
+from coding_agent.host.view import estimate_prompt_tokens
 from coding_agent.host.extensions import ExtensionRuntime
 from coding_agent.host.images import IMAGE_TOKEN_ESTIMATE
 from coding_agent.host.session.store import SessionStore

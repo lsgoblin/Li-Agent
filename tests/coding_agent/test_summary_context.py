@@ -9,7 +9,9 @@ import pytest
 from agent_ai.openai_compatible import stream_chat
 from agent_ai.types import Usage
 from agent_core.state import AgentState
-from coding_agent.core import context
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext, compact
+from coding_agent.host import view as context
 
 
 def history():
@@ -24,19 +26,19 @@ def history():
 
 async def test_disabled_summary_uses_plain_compaction():
     messages = history()
-    policy = context.CompactPolicy(input_token_budget=12000)
-    manager = context.SummaryContext(
+    policy = CompactPolicy(input_token_budget=12000)
+    manager = SummaryContext(
         policy, partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
         enabled=False,
     )
-    assert await manager(messages, []) == context.compact(messages, policy)
+    assert await manager(messages, []) == compact(messages, policy)
     assert manager.summary == ""
 
 
 async def test_prompt_usage_applies_only_to_the_same_sent_prefix_and_tools():
     messages = history()
     schemas = [{"type": "function", "function": {"name": "read"}}]
-    manager = context.SummaryContext(context.CompactPolicy(20000), None, enabled=False)
+    manager = SummaryContext(CompactPolicy(20000), None, enabled=False)
     manager.system_prompt = "workspace rules"
     prefix = await manager(messages[:2], schemas)
     current = await manager(messages, schemas)
@@ -67,8 +69,8 @@ async def test_prompt_usage_applies_only_to_the_same_sent_prefix_and_tools():
 
 async def test_calibrated_budget_equality_and_overflow_use_compaction():
     messages = history()
-    policy = context.CompactPolicy(input_token_budget=12000)
-    manager = context.SummaryContext(policy, None, enabled=False)
+    policy = CompactPolicy(input_token_budget=12000)
+    manager = SummaryContext(policy, None, enabled=False)
     rough = context.estimate_prompt_tokens(messages)
     delta = rough - context.estimate_prompt_tokens(messages[:2])
     assert rough > policy.input_token_budget
@@ -81,7 +83,7 @@ async def test_calibrated_budget_equality_and_overflow_use_compaction():
 
 async def test_auto_summary_uses_its_own_budget_after_calibrated_overflow():
     messages = history()
-    policy = context.CompactPolicy(input_token_budget=12000)
+    policy = CompactPolicy(input_token_budget=12000)
     summary_attempts = []
 
     async def incomplete_summary(request, tools):
@@ -91,7 +93,7 @@ async def test_auto_summary_uses_its_own_budget_after_calibrated_overflow():
         for event in ():
             yield event
 
-    manager = context.SummaryContext(policy, incomplete_summary)
+    manager = SummaryContext(policy, incomplete_summary)
     delta = context.estimate_prompt_tokens(messages) - context.estimate_prompt_tokens(messages[:2])
     manager.observe_request(messages[:2], [], policy.input_token_budget - delta)
     assert await manager(messages, []) == messages
@@ -104,8 +106,8 @@ async def test_auto_summary_uses_its_own_budget_after_calibrated_overflow():
 
 
 async def test_fixed_content_overflow_stops_before_any_summary_request():
-    manager = context.SummaryContext(
-        context.CompactPolicy(input_token_budget=1),
+    manager = SummaryContext(
+        CompactPolicy(input_token_budget=1),
         partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
     )
     with pytest.raises(OverflowError):
@@ -114,11 +116,11 @@ async def test_fixed_content_overflow_stops_before_any_summary_request():
 
 async def test_summary_reserve_does_not_displace_the_latest_group():
     messages = history()
-    policy = context.CompactPolicy(input_token_budget=7000)
-    manager = context.SummaryContext(
+    policy = CompactPolicy(input_token_budget=7000)
+    manager = SummaryContext(
         policy, partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
     )
-    assert await manager(messages, []) == context.compact(messages, policy)
+    assert await manager(messages, []) == compact(messages, policy)
     assert manager.error == "summary_no_room"
 
 
@@ -129,19 +131,19 @@ async def test_oversized_summary_source_falls_back_without_api_request():
     messages[1]["tool_calls"] = [{"id": "a", "function": {"name": "read", "arguments": '{"path":"' + "x" * 40000 + '"}'}}]
     messages.insert(2, {"role": "tool", "tool_call_id": "a", "content": "error"})
     original = deepcopy(messages)
-    policy = context.CompactPolicy(input_token_budget=12000)
-    manager = context.SummaryContext(
+    policy = CompactPolicy(input_token_budget=12000)
+    manager = SummaryContext(
         policy, partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
     )
-    assert await manager(messages, []) == context.compact(messages, policy)
+    assert await manager(messages, []) == compact(messages, policy)
     assert manager.error == "summary_group_overflow"
-    assert await manager(messages, []) == context.compact(messages, policy)
+    assert await manager(messages, []) == compact(messages, policy)
     assert messages == original
 
 
 def test_summary_usage_flush_does_not_double_count():
-    manager = context.SummaryContext(
-        context.CompactPolicy(), partial(stream_chat, api_key="unused"),
+    manager = SummaryContext(
+        CompactPolicy(), partial(stream_chat, api_key="unused"),
     )
     manager.summary = "已确认的事实"
     manager.summary_until = 2
@@ -159,7 +161,7 @@ async def test_live_summary_cache_and_incremental_source(api_config):
     messages = history()
     original = deepcopy(messages)
     archives = []
-    policy = context.CompactPolicy(input_token_budget=12000)
+    policy = CompactPolicy(input_token_budget=12000)
 
     def stream(request, schemas):
         archives.append(request[1]["content"])
@@ -168,7 +170,7 @@ async def test_live_summary_cache_and_incremental_source(api_config):
             base_url=api_config.base_url, model=api_config.model, max_tokens=4000,
         )
 
-    manager = context.SummaryContext(policy, stream)
+    manager = SummaryContext(policy, stream)
     async with asyncio.timeout(120):
         first = await manager(messages, [])
         assert manager.summary and manager.summary_until == 2
@@ -203,12 +205,12 @@ async def test_live_failed_summary_is_cached_and_its_usage_is_counted(api_config
             base_url=api_config.base_url, model=api_config.model, max_tokens=1,
         )
 
-    policy = context.CompactPolicy(input_token_budget=12000)
-    manager = context.SummaryContext(policy, stream)
+    policy = CompactPolicy(input_token_budget=12000)
+    manager = SummaryContext(policy, stream)
     async with asyncio.timeout(90):
-        assert await manager(messages, []) == context.compact(messages, policy)
+        assert await manager(messages, []) == compact(messages, policy)
         assert manager.error == "model_length"
-        assert await manager(messages, []) == context.compact(messages, policy)
+        assert await manager(messages, []) == compact(messages, policy)
     assert len(calls) == 1
     state = AgentState(messages=messages)
     manager.flush(state)

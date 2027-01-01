@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.core.skills import discover_skills, SkillCatalog
+from coding_agent.host.skills import discover_skills, SkillCatalog
 from coding_agent.host.tool_registry import build_default_registry
 from coding_agent.plugins.filesystem.read import execute
 from coding_agent.plugins.filesystem.write import execute as write

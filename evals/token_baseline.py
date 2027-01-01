@@ -8,7 +8,9 @@ from math import ceil
 from pathlib import Path
 from statistics import median
 
-from coding_agent.core.context import CompactPolicy, SummaryContext, compact, group_messages
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext, compact
+from coding_agent.host.view import group_messages
 
 ROOT = Path(__file__).resolve().parents[1]
 REPORT = ROOT / "docs/reports/20261214-token-baseline"

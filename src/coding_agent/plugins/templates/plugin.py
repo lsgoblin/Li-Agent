@@ -10,7 +10,7 @@ import yaml
 from coding_agent.host.config import Config, project_resource_trust, project_root, read_settings
 
 from coding_agent.host.packages import resource_dirs
-from ...core.skills import split_skill
+from coding_agent.host.skills import split_skill
 
 PROMPT_PREFIX = "/prompt:"
 _NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]*")

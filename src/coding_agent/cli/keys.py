@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from prompt_toolkit.filters import Condition
 
-from coding_agent.core.ui_settings import DEFAULT_KEYBINDINGS
+from coding_agent.host.ui_settings import DEFAULT_KEYBINDINGS
 from .editor import open_in_editor
 
 

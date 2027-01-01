@@ -121,7 +121,7 @@ async def ping() -> None:
 
 
 async def usage() -> None:
-    from coding_agent.core.context import estimate_prompt_tokens
+    from coding_agent.host.view import estimate_prompt_tokens
 
     config = load_config(max_steps=1)
     print(json.dumps(summary_line(config, "usage"), ensure_ascii=False))
@@ -152,7 +152,7 @@ async def usage() -> None:
 
 
 async def long() -> None:
-    from coding_agent.core.context import group_messages, estimate_prompt_tokens
+    from coding_agent.host.view import group_messages, estimate_prompt_tokens
 
     # 缩小预算以在低成本下强制触发摘要；这是配置总预算，不是模型窗口。
     config = load_config(budget=60_000, max_output=4_000, margin=4_000, max_steps=10)

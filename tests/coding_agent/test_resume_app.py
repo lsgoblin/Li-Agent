@@ -16,14 +16,14 @@ from coding_agent.host import runtime as app
 from coding_agent.host.runtime import resume_task, run_task
 from coding_agent.cli.main import app as cli
 from coding_agent.host.config import Config
-from coding_agent.core.context import estimate_prompt_tokens, group_messages
+from coding_agent.host.view import estimate_prompt_tokens, group_messages
 from coding_agent.host.session.store import SessionStore
 
 
 @pytest.fixture
 def recovery_session(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     for key, value in {
         "AGENT_API_KEY": "test-key", "AGENT_MODEL": "test-model", "AGENT_BASE_URL": "http://127.0.0.1:1",
         "AGENT_CONTEXT_TOKEN_BUDGET": "44000", "AGENT_MAX_OUTPUT_TOKENS": "4000",

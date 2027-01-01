@@ -12,7 +12,8 @@ from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
 from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy, SummaryContext
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
 from coding_agent.host.session.store import SessionStore
 
 
@@ -88,7 +89,7 @@ async def test_second_batch_restart_preserves_coverage_and_usage(tmp_path, monke
     store, sid, config = saved_history(tmp_path)
     original = store.load(sid)
     calls = []
-    monkeypatch.setattr("coding_agent.core.context.retry_delay", lambda exc, attempt: 0)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.retry_delay", lambda exc, attempt: 0)
     monkeypatch.setattr(ToolRegistry, "get", lambda *args: pytest.fail("history tool replayed"))
     if failure == "local":
         # 同一组在原窗口内无法容纳目标路径，扩大窗口后从失败位置继续。

@@ -173,7 +173,7 @@ async def test_entries_and_redaction(host, monkeypatch, capsys):
 
 
 def test_estimate_unknown_and_zero():
-    from coding_agent.core.context import preview_tokens
+    from coding_agent.host.view import preview_tokens
 
     assert preview_tokens([], "local") == 0
     assert preview_tokens("\ud800", "local") is None
@@ -181,7 +181,7 @@ def test_estimate_unknown_and_zero():
 
 def test_no_role_leak_or_external_dedup(host):
     from coding_agent.host.catalog import ToolInfo
-    from coding_agent.prompts.builder import build_preview
+    from coding_agent.host.prompt import build_preview
 
     guidance = "Keep this."
     records = {n: ToolInfo(n, "", source, "tools", n, text) for n, source, text in (

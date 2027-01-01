@@ -8,3 +8,8 @@ commands = []
 requires = []
 optional = []
 provides = []
+
+[terminal]
+name = "/prompts"
+before = "/image"
+help = "列出提示模板；使用 /prompt:名称 [参数] 调用"

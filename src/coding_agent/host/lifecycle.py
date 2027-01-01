@@ -11,11 +11,11 @@ from coding_agent.host.policy import selected
 from coding_agent.host.catalog import PACKAGES, TOOL_GROUPS, ToolInfo
 
 from coding_agent.host.config import Config
-from coding_agent.core.builtin_commands import COMMAND_NAMES
+from coding_agent.host.command_index import COMMAND_NAMES
 from coding_agent.host.disk import run_disk
 from coding_agent.host.extensions import ExtensionRuntime, WorkspaceExtensions, can_borrow_extensions, load_workspace_extensions
 from coding_agent.host.safety import project_only
-from coding_agent.core.skills import SkillCatalog
+from coding_agent.host.skills import SkillCatalog
 from coding_agent.host.tool_registry import build_default_registry
 from coding_agent.host.permissions import ToolScope, permits
 from coding_agent.host.storage import turn_state

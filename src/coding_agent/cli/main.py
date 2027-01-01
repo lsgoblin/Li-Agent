@@ -452,7 +452,7 @@ def _offline_store(sessions_dir: str | None):
 
 
 def _remember_trust(workspace, allow, label, **scope):
-    from coding_agent.core.skill_settings import remember_project_trust
+    from coding_agent.host.skill_settings import remember_project_trust
     with _command_errors():
         root = remember_project_trust(Path(workspace), allow, **scope)
         console.print(f"项目{label}信任已记录：{root} = {allow}", markup=False)

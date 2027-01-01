@@ -19,9 +19,9 @@ from coding_agent.host import runtime as runtime
 from coding_agent.cli.main import app
 from coding_agent.cli.render import render_diagnostics, render_state
 from coding_agent.host.config import Config
-from coding_agent.core.context import (
-    CompactPolicy, SummaryContext, estimate_prompt_tokens, should_compact, summarize,
-)
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext, summarize
+from coding_agent.host.view import estimate_prompt_tokens, should_compact
 from coding_agent.host.images import (
     IMAGE_TOKEN_ESTIMATE, ImageAttachment, ImageCapabilityError, image_token_estimate,
     load_image, load_images, require_image_support, sniff_mime, strip_image_payloads,

@@ -4,7 +4,7 @@ from copy import deepcopy
 
 import pytest
 
-from coding_agent.core import context
+from coding_agent.host import view as context
 
 
 def request(*ids):

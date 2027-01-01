@@ -4,7 +4,7 @@ from pathlib import Path
 
 from agent_ai.tokenization import FLASH, FlashCounter
 
-from ....core.context import CompactPolicy
+from .policy import CompactPolicy
 
 
 def policy(config):

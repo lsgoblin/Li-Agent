@@ -17,7 +17,7 @@ from coding_agent.host import runtime as runtime
 from coding_agent.cli import main as cli
 from coding_agent.host.config import Config
 from coding_agent.host.extensions import load_project_extensions
-from coding_agent.core.skill_settings import remember_project_trust
+from coding_agent.host.skill_settings import remember_project_trust
 from coding_agent.host.tool_registry import build_default_registry
 
 SOURCE = '''

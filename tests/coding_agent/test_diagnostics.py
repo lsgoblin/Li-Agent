@@ -13,7 +13,7 @@ from coding_agent.cli import render
 from coding_agent.cli.main import app as cli_app
 from coding_agent.cli.render import render_diagnostics
 from coding_agent.host.config import Config
-from coding_agent.core.context import estimate_prompt_tokens
+from coding_agent.host.view import estimate_prompt_tokens
 from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 
@@ -206,7 +206,7 @@ async def test_main_budget_records_prefix_usage_and_reverts_after_missing_usage(
     config = Config(api_key="unused", base_url="http://127.0.0.1:1", model="first",
                     workspace=str(tmp_path), use_summary=False, no_skills=True, max_steps=3)
     store = SessionStore(tmp_path / "sessions")
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "empty-home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "empty-home")
     (tmp_path / "note.txt").write_text("synthetic text", encoding="utf-8")
     records, requests = [], []
     record_request = store.record_request
@@ -273,7 +273,8 @@ async def test_live_diagnostics_match_real_model_and_saved_context(api_config, t
 
 
 async def test_redacted_replay_links_trim_check_and_unverified_edit(tmp_path, capsys):
-    from coding_agent.core.context import CompactPolicy, SummaryContext
+    from coding_agent.plugins.context.budget.policy import CompactPolicy
+    from coding_agent.plugins.context.summary.strategy import SummaryContext
 
     store = SessionStore(tmp_path / "sessions")
     sid = store.new_session("task", workspace=tmp_path)

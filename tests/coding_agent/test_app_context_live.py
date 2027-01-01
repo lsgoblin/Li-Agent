@@ -7,13 +7,13 @@ from dataclasses import replace
 import pytest
 
 from coding_agent.host import runtime as app
-from coding_agent.core.context import group_messages
+from coding_agent.host.view import group_messages
 from coding_agent.host.session.store import SessionStore
 
 
 @pytest.fixture
 def context_config(api_config, tmp_path, monkeypatch):
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     return replace(
         api_config, workspace=str(tmp_path), no_skills=True, skill_paths=(), discovery_tools=False,
         use_summary=True, max_steps=3, max_output_tokens=4000, context_safety_margin=4000,
@@ -95,7 +95,7 @@ async def test_live_app_preserves_a_large_tool_result_and_continues(context_conf
 
 
 async def test_live_project_rules_reload_between_turns(api_config, tmp_path, monkeypatch):
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     config = replace(api_config, workspace=str(tmp_path), use_summary=False)
     rules = tmp_path / ".AGENTS.md"
     rules.write_text("When asked for the project code, reply with exactly PINE-591.", encoding="utf-8")

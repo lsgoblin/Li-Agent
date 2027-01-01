@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rich.cells import cell_len
 
-from coding_agent.core.skills import SkillCatalog, discover_skills, format_diagnostic
+from coding_agent.host.skills import SkillCatalog, discover_skills, format_diagnostic
 
 
 def clip(text: str, width: int) -> str:

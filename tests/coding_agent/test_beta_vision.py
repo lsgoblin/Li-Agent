@@ -136,7 +136,8 @@ async def test_feedback_and_text_followup(vision, monkeypatch):
 
 
 async def test_budget_and_batch(vision):
-    from coding_agent.core.context import compact, CompactPolicy
+    from coding_agent.plugins.context.summary.strategy import compact
+    from coding_agent.plugins.context.budget.policy import CompactPolicy
 
     screenshot = await read_image.execute("shot.png", workspace_root=vision.workspace)
     calls = [{"id": key, "function": {"name": name, "arguments": "{}"}}

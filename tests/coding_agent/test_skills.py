@@ -2,7 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.core.skills import MAX_METADATA_BYTES, MAX_SKILL_BYTES, parse_skill, split_skill
+from coding_agent.host.skills import MAX_METADATA_BYTES, MAX_SKILL_BYTES, split_skill
+from coding_agent.plugins.skills.parser import parse_skill
 
 
 def skill_file(root: Path, text: str, name="sample") -> Path:

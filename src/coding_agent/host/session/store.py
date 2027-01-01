@@ -20,7 +20,7 @@ from agent_core.state import AgentState, PROTECTED_STOPS
 from coding_agent.host.session import security_log, session_log
 from coding_agent.host.session.session_log import SessionSnapshot, UncertainSessionError
 from coding_agent.host.session.session_scope import session_state
-from coding_agent.core.context import group_messages, shorten_latest_tool_results
+from coding_agent.host.view import group_messages, shorten_latest_tool_results
 from coding_agent.host.session.diagnostics import tool_evidence
 from coding_agent.host.session.delegation_log import (
     apply_delegation, direct_request, group_request, group_stop, validate_profile,

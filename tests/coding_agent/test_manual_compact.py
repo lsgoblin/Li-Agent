@@ -6,7 +6,8 @@ import pytest
 from agent_ai.types import Usage
 from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.context import SummaryResult, SummaryContext, CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryResult, SummaryContext
+from coding_agent.plugins.context.budget.policy import CompactPolicy
 from coding_agent.host.session.store import SessionStore
 
 
@@ -36,7 +37,7 @@ async def test_manual_compaction_saves_only_summary_and_reported_usage(tmp_path,
         assert messages[0] == before.messages[0]
         return SummaryResult(text="已修复功能，正在完善。", usage=Usage(prompt_tokens=10, completion_tokens=3))
 
-    monkeypatch.setattr("coding_agent.core.context.summarize", summarize)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize)
     result = await app.compact_session(sid, config, focus="保留接口名称", store=store)
     assert result.messages == before.messages
     assert result.step == before.step and result.stop_reason == before.stop_reason
@@ -62,7 +63,7 @@ async def test_failed_summary_keeps_previous_history_and_usage(tmp_path, monkeyp
     async def summarize(*args, **kwargs):
         return SummaryResult(error="model_length", usage=Usage(prompt_tokens=10, completion_tokens=3))
 
-    monkeypatch.setattr("coding_agent.core.context.summarize", summarize)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize)
     result = await app.compact_session(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert result.summary == before.summary
     assert result.summary_until == before.summary_until
@@ -81,7 +82,7 @@ async def test_cancelled_compaction_keeps_saved_state_and_unlocks(tmp_path, monk
         started.set()
         await asyncio.Event().wait()
 
-    monkeypatch.setattr("coding_agent.core.context.summarize", summarize)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize)
     task = asyncio.create_task(app.compact_session(sid, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store))
     await asyncio.wait_for(started.wait(), timeout=5)
     task.cancel()

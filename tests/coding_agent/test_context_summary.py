@@ -8,7 +8,8 @@ import json
 import pytest
 
 from agent_ai.openai_compatible import stream_chat
-from coding_agent.core import context
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary import strategy as context
 
 
 def archive():
@@ -47,7 +48,7 @@ async def test_summary_rejects_empty_or_unpaired_archive_before_request(messages
     original = deepcopy(messages)
     with pytest.raises(ValueError):
         await context.summarize(
-            messages, context.CompactPolicy(),
+            messages, CompactPolicy(),
             stream=partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
         )
     assert messages == original
@@ -58,7 +59,7 @@ async def test_summary_rejects_oversized_request_before_model_call():
     original = deepcopy(messages)
     with pytest.raises(OverflowError):
         await context.summarize(
-            messages, context.CompactPolicy(input_token_budget=1),
+            messages, CompactPolicy(input_token_budget=1),
             stream=partial(stream_chat, api_key="unused", base_url="http://127.0.0.1:1"),
         )
     assert messages == original
@@ -85,7 +86,7 @@ async def test_live_summary_keeps_evidence_and_reports_usage(api_config):
         )
 
     async with asyncio.timeout(90):
-        result = await context.summarize(messages, context.CompactPolicy(), stream=stream)
+        result = await context.summarize(messages, CompactPolicy(), stream=stream)
     assert not result.error, result.error
     assert result.text.strip()
     assert "src/parser.py" in result.text
@@ -106,7 +107,7 @@ async def test_live_truncated_summary_is_unusable_but_keeps_usage(api_config):
         )
 
     async with asyncio.timeout(90):
-        result = await context.summarize(archive(), context.CompactPolicy(), stream=stream)
+        result = await context.summarize(archive(), CompactPolicy(), stream=stream)
     assert result.error == "model_length"
     assert result.text == ""
     assert result.usage is not None
@@ -137,7 +138,7 @@ async def test_live_summary_cancellation_propagates_and_closes_the_model(api_con
             await response.aclose()
 
     running = asyncio.create_task(context.summarize(
-        archive(), context.CompactPolicy(), stream=stream,
+        archive(), CompactPolicy(), stream=stream,
     ))
     waiting = asyncio.create_task(started.wait())
     try:

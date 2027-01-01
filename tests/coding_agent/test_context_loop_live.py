@@ -8,7 +8,9 @@ import pytest
 from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
-from coding_agent.core.context import CompactPolicy, compact, estimate_prompt_tokens, group_messages
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import compact
+from coding_agent.host.view import estimate_prompt_tokens, group_messages
 from coding_agent.host.tool_registry import build_default_registry
 
 

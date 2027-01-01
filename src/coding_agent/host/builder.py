@@ -3,7 +3,7 @@
 from coding_agent.host.config import Config
 from coding_agent.host.disk import run_disk
 from coding_agent.host.extensions import ExtensionRuntime, WorkspaceExtensions
-from coding_agent.core.skills import SkillCatalog, discover_skills
+from coding_agent.host.skills import SkillCatalog, discover_skills
 from coding_agent.host.presets import apply_preset
 from coding_agent.host.lifecycle import AgentRuntime
 from coding_agent.host.services import turn_plan

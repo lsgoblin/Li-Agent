@@ -1,4 +1,4 @@
-from ....core.context import SummaryContext
+from .strategy import SummaryContext
 
 
 def register(ctx):

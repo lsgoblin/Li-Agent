@@ -6,7 +6,8 @@ import pytest
 
 from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy, SummaryContext
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore
 from test_message_fork import history
@@ -62,7 +63,7 @@ async def test_cancel_records_known_usage_and_keeps_draft(tmp_path, monkeypatch)
         on_usage(Usage(8, 2))
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(app, "summarize", cancelled)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", cancelled)
     with pytest.raises(asyncio.CancelledError):
         await app.summarize_branch(child, Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused"), store=store)
     assert store.draft_prompt(child) == "方向调整\n保留中文"

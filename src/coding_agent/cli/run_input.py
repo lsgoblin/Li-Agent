@@ -6,8 +6,8 @@ from collections import deque
 from prompt_toolkit import PromptSession
 from prompt_toolkit.patch_stdout import patch_stdout
 
-from coding_agent.core.builtin_commands import LOCAL_COMMANDS
-from coding_agent.core.prompt_templates import PROMPT_PREFIX
+from coding_agent.host.command_index import LOCAL_COMMANDS
+from coding_agent.host.templates import PROMPT_PREFIX
 
 from .render import console
 

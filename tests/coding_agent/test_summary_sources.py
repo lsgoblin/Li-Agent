@@ -3,9 +3,11 @@
 from copy import deepcopy
 import json
 
-from coding_agent.core.context import CompactPolicy, SummaryContext, _archive_request, branch_summary_suffix
-from coding_agent.core.summary_input import SOURCE_POLICY, plan_batch
-from coding_agent.prompts.builder import build_preview
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext, _archive_request
+from coding_agent.host.view import branch_summary_suffix
+from coding_agent.plugins.context.summary.summary_input import SOURCE_POLICY, plan_batch
+from coding_agent.host.prompt import build_preview
 
 
 def history():

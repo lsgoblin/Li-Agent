@@ -7,7 +7,7 @@ import pytest
 
 from agent_core.state import AgentState
 from coding_agent.host.config import Config
-from coding_agent.core import ui_settings as uis
+from coding_agent.host import ui_settings as uis
 from coding_agent.host.session.store import SessionStore
 from dataclasses import replace
 
@@ -186,7 +186,7 @@ def test_keybindings_override_and_invalid_fallback():
 
 def test_skill_reload_rescans_but_reports_no_change(tmp_path, monkeypatch):
     from coding_agent.cli import skill_view
-    from coding_agent.core.skills import Skill, SkillCatalog
+    from coding_agent.host.skills import Skill, SkillCatalog
 
     calls = {"n": 0}
 
@@ -290,7 +290,7 @@ def test_resolve_ui_uses_given_workspace_scope(tmp_path, monkeypatch):
 def test_keybinding_conflict_reverts_deterministically():
     """跨动作同键（含别名）必须告警并回退，不允许后者静默覆盖。"""
     from coding_agent.cli.keys import resolve_bindings
-    from coding_agent.core.ui_settings import DEFAULT_KEYBINDINGS
+    from coding_agent.host.ui_settings import DEFAULT_KEYBINDINGS
 
     diagnostics = []
     resolved = resolve_bindings({"submit": ("c-o",)}, diagnostics)

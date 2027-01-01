@@ -9,6 +9,7 @@ import pytest
 
 from agent_ai.types import StreamEvent, Usage
 from coding_agent.host import runtime as app
+from coding_agent.plugins.context.summary.strategy import SummaryContext
 from coding_agent.cli import chat as cli
 from coding_agent.host.config import Config
 from coding_agent.plugins.session.memory.store import MemorySessionStore
@@ -115,7 +116,7 @@ async def test_switch_summary_budget_uses_retained_extension(branches, monkeypat
         return "/reload"
 
     budgets, main_tools = [], []
-    call_context = app.SummaryContext.__call__
+    call_context = SummaryContext.__call__
 
     async def observe_budget(context, messages, tools):
         if any(item["text"] == "carry source" for item in context.branch_summaries):
@@ -129,7 +130,7 @@ async def test_switch_summary_budget_uses_retained_extension(branches, monkeypat
         yield StreamEvent("text_delta", text="reply" if tools else "carry source")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app.SummaryContext, "__call__", observe_budget)
+    monkeypatch.setattr(SummaryContext, "__call__", observe_budget)
     monkeypatch.setattr(app.requests, "stream_chat", stream)
     def restore_and_switch():
         entry.write_bytes(original)

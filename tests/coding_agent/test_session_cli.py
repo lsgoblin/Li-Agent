@@ -16,7 +16,7 @@ from coding_agent.host import runtime as runtime
 from coding_agent.cli import main as cli
 from coding_agent.cli.main import app
 from coding_agent.host.config import Config
-from coding_agent.core.context import SummaryResult
+from coding_agent.plugins.context.summary.strategy import SummaryResult
 from coding_agent.host.session.store import SessionStore
 from test_approval import paused
 from test_manual_compact import session
@@ -238,7 +238,7 @@ def test_summary_command_exit(monkeypatch, tmp_path, command, error):
         return SummaryResult(text="本地摘要")
 
     if command == "fork":
-        monkeypatch.setattr(runtime, "summarize", summarize_locally)
+        monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize_locally)
         result = runner.invoke(app, ["fork", sid, "--turn", "1", "--summary"])
         [child] = [item for item in store.list_sessions() if item != sid]
         assert result.stdout.split()[:2] == [f"session_id={child}", f"parent_session_id={sid}"]
@@ -248,7 +248,7 @@ def test_summary_command_exit(monkeypatch, tmp_path, command, error):
         assert saved["text"] == ("" if error else "本地摘要")
         expected = "分支摘要未完成：" if error else "本地摘要"
     else:
-        monkeypatch.setattr("coding_agent.core.context.summarize", summarize_locally)
+        monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize_locally)
         result = runner.invoke(app, ["compact", sid])
         saved = store.load(sid)
         assert saved.messages == before.messages
@@ -304,7 +304,7 @@ def test_session_commands_report_config_error_without_key(monkeypatch, tmp_path,
 
 def test_compact_request_over_budget_preserves_saved_session(monkeypatch, tmp_path):
     environment(monkeypatch, tmp_path)
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "9000")
     monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
     monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
@@ -337,7 +337,7 @@ def test_compact_save_failure_returns_error(monkeypatch, tmp_path):
     def fail(*args, **kwargs):
         raise OSError("摘要保存失败")
 
-    monkeypatch.setattr("coding_agent.core.context.summarize", summarize_locally)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize_locally)
     monkeypatch.setattr(SessionStore, "append_step", fail)
     result = runner.invoke(app, ["compact", sid])
     assert result.exit_code == 2 and "摘要保存失败" in result.stdout

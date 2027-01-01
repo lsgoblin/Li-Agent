@@ -21,10 +21,10 @@ from coding_agent.host.config import Config
 from coding_agent.host.packages import (
     PackageError, install, list_packages, pin, remove, resource_dirs, update,
 )
-from coding_agent.core.prompt_templates import discover_prompt_templates
+from coding_agent.host.templates import discover_prompt_templates
 from coding_agent.host.session.store import SessionStore
-from coding_agent.core.skill_settings import remember_project_trust
-from coding_agent.core.skills import discover_skills
+from coding_agent.host.skill_settings import remember_project_trust
+from coding_agent.host.skills import discover_skills
 
 runner = CliRunner()
 

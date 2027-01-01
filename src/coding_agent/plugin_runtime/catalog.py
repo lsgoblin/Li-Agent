@@ -47,9 +47,12 @@ def catalog(packages, operations, historical, reserved):
             if name in tools or historical.TOOLS.get(name, key) != key:
                 raise ValueError(f"内置工具归属冲突：{name}")
             tools[name] = key
+        terminal = manifest.terminal
+        if terminal and (historical.TERMINAL.get(terminal.name) != key or terminal.before not in reserved):
+            raise ValueError(f"终端命令归属冲突或位置无效：{terminal.name}")
         for name, description in manifest.help:
             if (name in commands or name in local or name in reserved
-                    or historical.COMMANDS.get(name, key) != key):
+                    or name in historical.TERMINAL or historical.COMMANDS.get(name, key) != key):
                 raise ValueError(f"内置命令归属冲突：{name}")
             target = local if operations.get(key) in ("project", "local") else commands
             target[name] = key, description

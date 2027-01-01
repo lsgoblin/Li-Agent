@@ -35,6 +35,33 @@ def directory(key):
 
 
 @dataclass(frozen=True)
+class TerminalCommand:
+    """Help and placement only. Never authorizes a callback or grants a capability."""
+
+    name: str
+    before: str
+    help: str
+    visibility: str = "selected"
+    detail_plugin: str = ""
+    detail: str = ""
+    inactive_detail: str = ""
+
+
+def _terminal(key, data):
+    detail = {"detail_plugin", "detail", "inactive_detail"}
+    base = {"name", "before", "help"}
+    if (not isinstance(data, dict) or (data.keys() - {"visibility"}) not in (base, base | detail)
+            or any(not isinstance(s, str) or not s.strip() or not s.isprintable() for s in data.values())
+            or any(not re.fullmatch("/" + _NAME, data[k]) for k in ("name", "before"))
+            or data.get("visibility", "selected") not in ("configured", "selected")
+            or data["help"].count("{detail}") != int("detail_plugin" in data)):
+        raise ValueError(f"{key} 终端命令声明无效")
+    if "detail_plugin" in data:
+        directory(data["detail_plugin"])
+    return TerminalCommand(**data)
+
+
+@dataclass(frozen=True)
 class Manifest:
     descriptor: PluginDescriptor
     tools: tuple[str, ...]
@@ -46,6 +73,7 @@ class Manifest:
     explicit: bool
     restricted: tuple[str, ...]
     session_key: str | None
+    terminal: TerminalCommand | None = None
 
 
 def read_manifest(key, *, service=False):
@@ -63,7 +91,7 @@ def parse_manifest(key, raw, *, service=False):
         data = tomllib.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError) as exc:
         raise ValueError(f"{key} 清单不可用") from exc
-    if _REQUIRED - data.keys() or data.keys() - _REQUIRED - {"explicit", "restricted", "help", "session_key"}:
+    if _REQUIRED - data.keys() or data.keys() - _REQUIRED - {"explicit", "restricted", "help", "session_key", "terminal"}:
         raise ValueError(f"{key} 清单缺少字段或含未知字段")
     if data["id"] != key or data["entry"] != "plugin.py:register":
         raise ValueError(f"{key} 清单身份或入口不匹配")
@@ -90,5 +118,8 @@ def parse_manifest(key, raw, *, service=False):
     if type(explicit) is not bool or storage is not None and (
             "storage" not in caps or not isinstance(storage, str) or not re.fullmatch(_NAME, storage)):
         raise ValueError(f"{key} 启用或存储约束无效")
+    terminal = _terminal(key, data["terminal"]) if "terminal" in data else None
+    if terminal and (service or terminal.name in commands):
+        raise ValueError(f"{key} 终端命令归属冲突")
     return Manifest(desc, tools, commands, tuple(descriptions.items()), requires, optional, provides,
-                    explicit, restricted, storage)
+                    explicit, restricted, storage, terminal)

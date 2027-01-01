@@ -12,8 +12,8 @@ from agent_core.loop import StreamFn
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
 
-from coding_agent.core.context import (
-    SummaryContext, branch_summary_suffix, prompt_breakdown, sections_match, shorten_latest_tool_results,
+from coding_agent.host.view import (
+    branch_summary_suffix, prompt_breakdown, sections_match, shorten_latest_tool_results,
 )
 from coding_agent.host.convergence import Convergence, delivery_hint
 from coding_agent.host.disk import run_disk as _disk
@@ -22,7 +22,7 @@ from coding_agent.host.extensions import can_borrow_extensions, format_extension
 from coding_agent.host.images import model_view, require_image_support, to_wire_messages
 from coding_agent.host.metrics import measured_stream
 from coding_agent.host.session.store import SessionStore
-from coding_agent.core.skills import format_diagnostic
+from coding_agent.host.skills import format_diagnostic
 from coding_agent.host.events import PluginEvents
 from coding_agent.host.capabilities import AgentCapabilities
 from coding_agent.host.logged_tools import LoggedTools
@@ -30,7 +30,7 @@ from coding_agent.host.logged_tools import LoggedTools
 
 async def run_turn(
     task: str, store: SessionStore, initial: AgentState, capabilities: AgentCapabilities, *,
-    tools: ToolRegistry, raw_stream: StreamFn, plugins: PluginEvents, context: SummaryContext,
+    tools: ToolRegistry, raw_stream: StreamFn, plugins: PluginEvents, context,
     run_loop, on_event: EventHook | None, has_steering, recover_context: bool, branch_summaries,
 ) -> AgentState:
     config, skill_catalog = capabilities.config, capabilities.catalog

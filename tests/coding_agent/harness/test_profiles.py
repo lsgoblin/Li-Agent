@@ -17,7 +17,7 @@ from coding_agent.plugin_runtime.providers import ModelAdapter
 from coding_agent.cli import main
 from coding_agent.cli.rpc import RpcServer, _Writer
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy
+from coding_agent.plugins.context.budget.policy import CompactPolicy
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.builder import AgentBuilder
@@ -201,3 +201,32 @@ async def test_rpc_missing_start_responds_without_rebinding(home, mode):
     if mode == "missing":
         assert "run_start" in response["error"]
     assert server.session_id == "previous" and server.last_state is None
+
+
+async def test_callable_only_summary_factory_keeps_v1_branch_contract(home, monkeypatch):
+    from coding_agent.host.services import branch_summarizer, context_provider
+    from coding_agent.plugins.context.summary.strategy import SummaryContext
+
+    def custom(*args, **options):
+        return SummaryContext(*args, **options)
+
+    async def branch():
+        return "local"
+
+    service = Service("local.summary", "context.summary", lambda _: custom)
+    profile = HarnessProfile(bindings=((service.name, service.plugin_id),), providers=(service,))
+    config = replace(Config.from_env(), harness=profile)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", branch)
+    for disabled in ((), ("builtin.context.summary",)):
+        current = replace(config, disabled_plugins=disabled)
+        runtime = await AgentBuilder.build(current)
+        async with runtime.turn([], activate=False) as preview:
+            assert preview.registry.names()
+        provider = context_provider(current)
+        assert provider.create is custom
+        run = branch_summarizer(current, provider)
+        if disabled:
+            with pytest.raises(ValueError, match="context.summary"):
+                await run()
+        else:
+            assert await run() == "local"

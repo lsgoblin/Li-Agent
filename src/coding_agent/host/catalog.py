@@ -16,7 +16,11 @@ BUILTINS, PLUGIN_COMMANDS, TOOL_GROUPS, PROJECT_PLUGINS, PROJECT_COMMANDS = cata
     PACKAGES, OPERATIONS, compatibility, HOST_COMMANDS,
 )
 RESERVED_TOOLS = frozenset((*compatibility.TOOLS, *TOOL_GROUPS))
-RESERVED_COMMANDS = frozenset(k[1:] for k in (*HOST_COMMANDS, *compatibility.COMMANDS, *PLUGIN_COMMANDS, *PROJECT_COMMANDS))
+TERMINAL_COMMANDS = {item.manifest.terminal.name: (owner, item.manifest.terminal)
+                     for owner, item in PACKAGES.items() if item.manifest.terminal}
+RESERVED_COMMANDS = frozenset(k[1:] for k in (
+    *HOST_COMMANDS, *compatibility.COMMANDS, *compatibility.TERMINAL, *PLUGIN_COMMANDS, *PROJECT_COMMANDS,
+))
 
 
 def ordered(config):

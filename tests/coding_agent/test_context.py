@@ -4,29 +4,30 @@ from copy import deepcopy
 
 import pytest
 
-from coding_agent.core import context
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.host import view as context
 
 
 @pytest.mark.parametrize("budget", [0, -1, True, False, 1.5, "32000", None])
 def test_policy_rejects_invalid_input_budget(budget):
     with pytest.raises(ValueError, match="input_token_budget"):
-        context.CompactPolicy(input_token_budget=budget)
+        CompactPolicy(input_token_budget=budget)
 
 
 def test_compaction_starts_only_above_input_budget():
     messages = [{"role": "user", "content": "检查文件"}]
     size = context.estimate_prompt_tokens(messages)
     assert not context.should_compact(
-        messages, context.CompactPolicy(input_token_budget=size)
+        messages, CompactPolicy(input_token_budget=size)
     )
     assert context.should_compact(
-        messages, context.CompactPolicy(input_token_budget=size - 1)
+        messages, CompactPolicy(input_token_budget=size - 1)
     )
 
 
 def test_default_budget_accepts_a_short_task():
     assert not context.should_compact(
-        [{"role": "user", "content": "检查文件"}], context.CompactPolicy()
+        [{"role": "user", "content": "检查文件"}], CompactPolicy()
     )
 
 
@@ -66,7 +67,7 @@ def test_tool_schemas_can_trigger_compaction():
             "parameters": {"type": "object", "properties": {}},
         },
     }]
-    policy = context.CompactPolicy(
+    policy = CompactPolicy(
         input_token_budget=context.estimate_prompt_tokens(messages)
     )
     assert not context.should_compact(messages, policy)
@@ -82,7 +83,7 @@ def test_estimate_uses_utf8_size_and_keeps_inputs_unchanged():
         ascii_messages
     )
     assert context.estimate_prompt_tokens(messages, tools=tools) > 0
-    context.should_compact(messages, context.CompactPolicy(), tools=tools)
+    context.should_compact(messages, CompactPolicy(), tools=tools)
     assert (messages, tools) == original
 
 

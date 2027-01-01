@@ -8,7 +8,7 @@ from coding_agent.host import runtime as app
 from coding_agent.cli.render import render_history
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.session.input_history import display_meta, display_text, parse_skill_message
-from coding_agent.core.skills import discover_skills, expand_skill_input
+from coding_agent.host.skills import discover_skills, expand_skill_input
 from tests.coding_agent.test_skill_discovery import environment, write
 
 BODY = "BODY-SECRET-XYZ 正文"

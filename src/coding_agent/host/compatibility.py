@@ -20,6 +20,12 @@ COMMANDS = MappingProxyType({
     "/review": "builtin.review", "/memory": "builtin.memory", "/knowledge": "builtin.knowledge",
 })
 
+# Terminal-only names stay reserved even when their packages have been removed.
+TERMINAL = MappingProxyType({
+    "/mcp": "builtin.mcp", "/skills": "builtin.skills", "/prompts": "builtin.templates",
+    "/subagents": "builtin.subagent",
+})
+
 # Previously shipped service bindings did not contribute to preset digests.
 SERVICES = frozenset((
     "builtin.loop.default",

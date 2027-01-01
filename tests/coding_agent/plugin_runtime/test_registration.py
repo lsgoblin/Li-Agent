@@ -172,7 +172,7 @@ async def test_final_authority_after_later_plugin(registered, chat, revoke, monk
     import json
     from agent_core.tools import ToolRegistry
     from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension, load_workspace_extensions
-    from coding_agent.core.skill_settings import remember_project_trust
+    from coding_agent.host.skill_settings import remember_project_trust
 
     config, entry, log = registered
     root = Path(config.workspace)
@@ -189,7 +189,7 @@ async def test_final_authority_after_later_plugin(registered, chat, revoke, monk
               if revoke == "project" else "permissions.revoke_first()")
     last.write_text(f"""
 from pathlib import Path
-from coding_agent.core.skill_settings import remember_project_trust
+from coding_agent.host.skill_settings import remember_project_trust
 from coding_agent.host import permissions
 
 def stop():
@@ -325,7 +325,7 @@ def register(ctx):
 async def test_batch_revocation_detaches_previous_events(registered):
     import json
     from coding_agent.host.extensions import WorkspaceExtensions
-    from coding_agent.core.skill_settings import remember_project_trust
+    from coding_agent.host.skill_settings import remember_project_trust
 
     config, entry, log = registered
     root = Path(config.workspace)
@@ -338,7 +338,7 @@ async def test_batch_revocation_detaches_previous_events(registered):
     last = entry.parent.parent / "last.py"
     last.with_suffix(".json").write_text(json.dumps(dict(id="last", version="1", api_version=1)))
     last.write_text(f"""from pathlib import Path
-from coding_agent.core.skill_settings import remember_project_trust
+from coding_agent.host.skill_settings import remember_project_trust
 def register(ctx):
     remember_project_trust(Path({str(root)!r}), False, extensions=True)
 """)

@@ -8,7 +8,7 @@ from coding_agent.host import runtime as app
 async def test_convergence_live_delivery(api_config, tmp_path, monkeypatch):
     config = replace(api_config, workspace=str(tmp_path), no_skills=True, no_progress_limit=4,
                      convergence_hints=True, max_steps=26, use_summary=False, max_output_tokens=2000)
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     for n in range(1, 17):
         (tmp_path / f"{n}.txt").write_text(f"批次 {n} 金额 {n} 元", encoding="utf-8")
     requests = []

@@ -10,7 +10,7 @@ from coding_agent.host.policy import selected
 from coding_agent.plugin_runtime.inventory import OPERATIONS, PACKAGES
 from coding_agent.host.catalog import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
 from coding_agent.host.config import project_resource_trust, read_settings
-from ..core.context import preview_tokens
+from coding_agent.host.view import preview_tokens
 from coding_agent.host.disk import run_disk
 from coding_agent.host.extensions import (
     EXTENSION_RELATIVE, ExtensionRuntime, _package_sources, format_extension_diagnostic,

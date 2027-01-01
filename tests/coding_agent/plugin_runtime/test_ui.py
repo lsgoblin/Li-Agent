@@ -19,7 +19,7 @@ from coding_agent.cli import chat
 from coding_agent.cli.plugin_ui import ChatPluginUI
 from coding_agent.cli.status import ChatStatus
 from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
-from coding_agent.core.ui_settings import DEFAULT_UI
+from coding_agent.host.ui_settings import DEFAULT_UI
 from coding_agent.sdk import AgentSession, Config
 from tests.coding_agent.test_rpc import make_server, records, text_stream
 

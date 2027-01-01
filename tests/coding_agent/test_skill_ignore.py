@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.skills import discover_skills
+from coding_agent.host.skills import discover_skills
 from tests.coding_agent.test_skills import skill_file
 
 
@@ -107,7 +107,7 @@ def test_bad_skill_does_not_abort_siblings(environment):
 
 
 def test_unexpected_skill_error_is_isolated(environment, monkeypatch):
-    from coding_agent.core import skills
+    from coding_agent.plugins.skills import parser as skills
 
     home, work, config = environment
     root = work / ".coding-agent/skills"
@@ -168,7 +168,7 @@ def test_ignore_read_error_is_diagnosed(environment):
     (r"dir/\*.md", "dir/*.md", "dir/test.md"),
 ])
 def test_ignore_token_boundaries(tmp_path, pattern, matches, visible):
-    from coding_agent.core.ignore import IgnoreMatcher
+    from coding_agent.plugins.skills.ignore import IgnoreMatcher
 
     (tmp_path / ".gitignore").write_text(pattern + "\n", encoding="utf-8")
     matcher, warnings = IgnoreMatcher().extend(tmp_path)

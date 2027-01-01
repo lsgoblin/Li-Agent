@@ -45,6 +45,23 @@ def context_provider(config, *, services=None) -> ContextProvider:
     return _service(config, "context", services)
 
 
+def branch_summarizer(config, provider):
+    """Preserve v1 context wrappers and callable-only summary factories."""
+    async def summarize(*args, **kwargs):
+        handler = getattr(provider.create, "summarize_branch", None)
+        if handler is None:
+            # Legacy factories only build the per-turn view. Resolve the default
+            # branch operation on demand, within the current mounts and grants.
+            key = "context.summary"
+            bindings = {**dict(config.harness.bindings), key: "builtin.context.summary"}
+            profile = replace(config.harness, bindings=tuple(bindings.items()), providers=())
+            factory = profile_plan(profile, key, disabled=config.disabled_plugins).static()[key]
+            handler = factory.summarize_branch
+        return await handler(*args, **kwargs)
+
+    return provider.summarize_branch(summarize)
+
+
 def open_store(config, supplied=None, *, temporary=False):
     # Explicit handles belong to the caller. A temporary session may never fall back to disk.
     if supplied is not None:

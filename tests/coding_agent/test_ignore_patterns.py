@@ -2,7 +2,7 @@
 
 import pytest
 
-from coding_agent.core.ignore import IgnoreMatcher
+from coding_agent.plugins.skills.ignore import IgnoreMatcher
 
 
 @pytest.mark.parametrize(("rule", "included", "ignored"), [

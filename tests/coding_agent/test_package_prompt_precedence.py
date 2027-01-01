@@ -14,7 +14,7 @@ import pytest
 
 from coding_agent.host.config import Config
 from coding_agent.host.packages import install, remove
-from coding_agent.core.prompt_templates import discover_prompt_templates, expand_prompt_input
+from coding_agent.host.templates import discover_prompt_templates, expand_prompt_input
 from coding_agent.host.session.store import SessionStore
 
 

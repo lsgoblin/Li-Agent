@@ -15,10 +15,8 @@ from agent_core.events import EventHook
 from agent_core.loop import run
 from agent_core.state import PROTECTED_STOPS, AgentState
 from agent_core.tools import ToolResult
-from coding_agent.core.context import SummaryContext as SummaryContext
-from coding_agent.core.context import summarize
-from coding_agent.core.prompt_templates import PROMPT_PREFIX, expand_prompt_input
-from coding_agent.core.skills import expand_skill_input
+from coding_agent.host.templates import PROMPT_PREFIX, expand_prompt_input
+from coding_agent.host.skills import expand_skill_input
 from coding_agent.host import children, delegation, groups
 from coding_agent.host.binding import bind_session
 from coding_agent.host.builder import AgentBuilder
@@ -46,7 +44,7 @@ from coding_agent.host.metrics import measured_stream
 from coding_agent.host.presets import session_binding
 from coding_agent.host.runner import run_turn
 from coding_agent.host.security import Security
-from coding_agent.host.services import context_provider, model_adapter, open_store
+from coding_agent.host.services import branch_summarizer, context_provider, model_adapter, open_store
 from coding_agent.host.session.export import redact
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.workspace import bind_workspace
@@ -535,7 +533,7 @@ async def summarize_branch(
                 async with model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
                     provider = context_provider(config, services=caps.services)
                     policy = provider.policy(config)
-                    result = await provider.summarize_branch(summarize)(
+                    result = await branch_summarizer(config, provider)(
                         source, policy, stream=_summary_stream(config, store, plugins, "branch_summary",
                                                               services=caps.services), on_usage=usage_reported)
                     item.update(text=result.text, error=result.error)

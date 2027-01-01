@@ -1,14 +1,15 @@
 """按轮次的实际能力渲染同一份预览、请求和计量输入。"""
 
 import inspect
+from pathlib import Path
 
 from coding_agent.host.contributions import register_prompts
 from coding_agent.host.policy import selected
 from coding_agent.plugin_runtime.inventory import OPERATIONS
 from coding_agent.host.catalog import TOOL_GROUPS
 from coding_agent.host.project_rules import project_rules
-from .registry import PromptRegistry
-from .runtime import Environment
+from coding_agent.plugin_runtime.prompts import PromptRegistry
+from coding_agent.host.environment import Environment
 
 
 def _tool_sections(registry, names, records):
@@ -109,3 +110,10 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
     for path, text in zip(paths, rules, strict=True):
         registry.add(path, "rules", text, order=200, category="rules", private=True)
     return registry.render(paths)
+
+
+def build_system_prompt(
+    workspace: Path, tool_names: list[str], bash_path: str | None, input_budget: int, skill_catalog=None,
+) -> tuple[str, tuple[str, ...]]:
+    preview = build_preview(workspace, tool_names, bash_path, input_budget, skill_catalog)
+    return preview.text, preview.paths

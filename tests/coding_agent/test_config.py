@@ -15,7 +15,7 @@ from coding_agent.cli import chat as chat_cli, main as cli
 from coding_agent.host.config import Config, StartupEnv
 from coding_agent.host.disk import exclusive_file_lock
 from coding_agent.host.session.store import SessionStore
-from coding_agent.core.skill_settings import remember_project_trust, resolve_skill_settings
+from coding_agent.host.skill_settings import remember_project_trust, resolve_skill_settings
 
 
 def test_config_explicit_connection_and_runtime_defaults() -> None:

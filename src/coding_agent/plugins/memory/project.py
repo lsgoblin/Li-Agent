@@ -4,7 +4,7 @@ import json
 from functools import partial
 from pathlib import Path
 
-from ...core.context import preview_tokens
+from coding_agent.host.view import preview_tokens
 from .notes import NoteError, decode
 from coding_agent.host.permissions import permits
 from coding_agent.host.storage import builtin_project

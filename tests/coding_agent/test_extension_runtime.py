@@ -25,13 +25,13 @@ from coding_agent.host import runtime as runtime
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli import main as cli
 from coding_agent.host.config import Config
-from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
+from coding_agent.host.command_index import COMMANDS, COMMAND_NAMES
 from coding_agent.host.extensions import (
     ExtensionCommandContext, ExtensionRuntime, WorkspaceExtensions, load_project_extensions,
     refresh_chat_extension,
 )
 from coding_agent.host.session.store import SessionStore
-from coding_agent.core.skill_settings import remember_project_trust
+from coding_agent.host.skill_settings import remember_project_trust
 from coding_agent.host.tool_registry import build_default_registry
 
 SOURCE = '''
@@ -826,7 +826,7 @@ def test_failed_activation_rechecks_authority_before_fallback(tmp_path, monkeypa
     remember_project_trust(root, True, extensions=True)
     config = config_for(root)
     group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=root, reserved_commands=(), reload=True)
-    action = ("from coding_agent.core.skill_settings import remember_project_trust\n"
+    action = ("from coding_agent.host.skill_settings import remember_project_trust\n"
               f"    remember_project_trust(Path({str(root)!r}), False, extensions=True)"
               if change == "revoke" else f"Path({str(tmp_path / '.git')!r}).mkdir()")
     entry.write_text((SOURCE % str(log)).replace('note("activate")', f'{action}\n    raise RuntimeError()'))

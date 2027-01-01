@@ -7,7 +7,7 @@ import sys
 from uuid import uuid4
 
 from coding_agent.host.runtime import run_task, submit_turn
-from coding_agent.core.context import group_messages
+from coding_agent.host.view import group_messages
 from coding_agent.host.session.store import SessionStore
 
 

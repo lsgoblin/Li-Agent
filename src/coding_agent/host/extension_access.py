@@ -10,7 +10,7 @@ from inspect import isawaitable
 from types import MappingProxyType
 from typing import Any
 
-from coding_agent.core.context import CompactPolicy, group_messages, should_compact
+from coding_agent.host.view import estimate_prompt_tokens, group_messages, should_compact
 from coding_agent.plugin_runtime.context import PluginContext, Resources
 from coding_agent.plugin_runtime.diagnostics import diagnostic
 from coding_agent.plugin_runtime.discovery import discover
@@ -30,12 +30,13 @@ class ExtensionRuntime(Runtime):
 
     async def transform(
         self, messages: list[dict[str, Any]], *, budget: int, tools: list[dict[str, Any]] | None,
-        policy: CompactPolicy | None = None,
+        policy=None,
     ) -> list[dict[str, Any]]:
         """只变换请求视图副本；非法、越预算或异常时保留上一份有效视图。"""
         if policy is not None and policy.input_token_budget != budget:
             raise ValueError("扩展变换与请求的输入预算不一致")
-        policy = policy or CompactPolicy(budget)
+        if type(budget) is not int or budget < 1:
+            raise ValueError("input_token_budget 必须是正整数。")
         current = messages
         for callback in list(self.transforms):
             try:
@@ -50,7 +51,9 @@ class ExtensionRuntime(Runtime):
                 if not candidate:
                     raise ValueError("变换结果不能为空")
                 group_messages(candidate)
-                if await policy.calculate(should_compact, candidate, policy, tools=tools):
+                over = (await policy.calculate(should_compact, candidate, policy, tools=tools) if policy is not None
+                        else estimate_prompt_tokens(candidate, tools=tools) > budget)
+                if over:
                     raise ValueError("变换结果超过输入预算")
             except (Exception, SystemExit) as exc:
                 self.diagnostics.append(

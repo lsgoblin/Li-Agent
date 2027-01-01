@@ -8,3 +8,8 @@ commands = []
 requires = []
 optional = []
 provides = []
+
+[terminal]
+name = "/skills"
+before = "/image"
+help = "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）"

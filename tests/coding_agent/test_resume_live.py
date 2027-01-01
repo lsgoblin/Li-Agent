@@ -10,7 +10,7 @@ from coding_agent.host import lifecycle as harness_runtime
 
 from coding_agent.host import runtime as app
 from coding_agent.host.session.store import SessionStore, UncertainSessionError
-from coding_agent.core.context import group_messages
+from coding_agent.host.view import group_messages
 
 
 TASK = (
@@ -22,7 +22,7 @@ TASK = (
 
 
 async def test_live_resume_keeps_workspace_history_steps_and_does_not_repeat_edit(api_config, tmp_path, monkeypatch):
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "home")
     workspace = tmp_path / "repo"
     workspace.mkdir()
     (workspace / "target.txt").write_text("version=1\n", encoding="utf-8")

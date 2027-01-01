@@ -10,7 +10,9 @@ import pytest
 from agent_ai.types import StreamEvent
 from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
+from coding_agent.host.view import group_messages
 from coding_agent.host.safety import project_only
 from coding_agent.host.shell.local_bash import linux_backend
 from coding_agent.host.session.store import SessionStore

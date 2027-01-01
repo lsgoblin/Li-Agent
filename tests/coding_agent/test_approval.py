@@ -10,7 +10,8 @@ from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.plugins.shell.bash import BASH, execute
 from coding_agent.host.shell.local_bash import resolve_bash
-from coding_agent.core.context import CompactPolicy, SummaryContext
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
 
 
 def paused(store, workspace, command="printf approved > approved.txt # rm", *, marked=True, max_steps=6):
@@ -213,7 +214,7 @@ def test_redacted_binding_is_rejected_instead_of_reauthorizing(tmp_path):
 
 
 async def test_stripping_approval_metadata_preserves_compaction_boundaries(monkeypatch):
-    from coding_agent.core import context
+    from coding_agent.plugins.context.summary import strategy as context
     captured = []
 
     async def local_summary(messages, policy, **kwargs):
@@ -229,7 +230,7 @@ async def test_stripping_approval_metadata_preserves_compaction_boundaries(monke
             {"id": "a", "type": "function", "function": {"name": "bash", "arguments": "{}"}}]},
         {"role": "tool", "tool_call_id": "a", "content": "needs approval", "approval_required": True},
     ]
-    policy = context.SummaryContext(context.CompactPolicy(2000), None)
+    policy = context.SummaryContext(CompactPolicy(2000), None)
     view = await policy(messages, [])
     assert policy.summary_until == 2
     assert captured == messages[:2]

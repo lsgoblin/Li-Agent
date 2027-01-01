@@ -34,7 +34,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from coding_agent.plugin_runtime.inventory import PACKAGES
 from coding_agent.host.config import Config
-from coding_agent.core.builtin_commands import visible_commands, COMMAND_NAMES
+from coding_agent.host.command_index import visible_commands, COMMAND_NAMES
 from coding_agent.host.builder import AgentBuilder
 from coding_agent.plugin_runtime.profile import HarnessProfile
 import coding_agent
@@ -179,3 +179,20 @@ def test_model_test_root_rejects_checkout_rules_before_requests(tmp_path):
     (synthetic / "AGENTS.md").write_text("temporary root instructions")
     with pytest.raises(ValueError, match="上级项目规则"):
         check_live_root(synthetic)
+
+
+def test_absent_shell_preserves_read_and_hides_factory(installation):
+    shutil.rmtree(installation / "plugins/shell")
+    invoke(installation, """
+from coding_agent.host import tools
+
+async def run():
+    assert "builtin.shell" not in PACKAGES
+    assert not hasattr(tools, "create_bash_tool")
+    agent = await AgentBuilder.build(replace(config, preset="minimal"))
+    async with agent.turn([]) as caps:
+        assert caps.registry.names() == ["read"]
+    assert not any(key.startswith("coding_agent.plugins.shell") for key in sys.modules)
+
+asyncio.run(run())
+""")

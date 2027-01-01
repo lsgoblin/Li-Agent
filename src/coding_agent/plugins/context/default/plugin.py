@@ -1,5 +1,5 @@
 from coding_agent.plugin_runtime.providers import ContextProvider
-from ....core.context import request_view, should_compact
+from coding_agent.host.view import request_view, should_compact
 
 
 def create(dependencies):

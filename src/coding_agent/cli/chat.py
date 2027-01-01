@@ -36,7 +36,7 @@ from coding_agent.host.services import open_store
 from coding_agent.host.catalog import PLUGIN_COMMANDS
 from coding_agent.host.policy import AGENTS_ID, selected as plugin_selected
 from coding_agent.plugin_runtime.discovery import configured as plugin_configured
-from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, LOCAL_COMMANDS, PROJECT_COMMANDS, visible_commands
+from coding_agent.host.command_index import COMMANDS, COMMAND_NAMES, LOCAL_COMMANDS, PROJECT_COMMANDS, visible_commands
 from coding_agent.host.disk import run_disk
 from coding_agent.host.session.export import export_text, known_keys, mask_known, redact
 from coding_agent.host.presets import apply_preset, check_required
@@ -47,11 +47,11 @@ from coding_agent.host.extensions import (
 )
 from coding_agent.host.file_references import FileReferenceError, complete_workspace_files
 from coding_agent.host.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
-from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
+from coding_agent.host.templates import PROMPT_PREFIX, discover_prompt_templates
 from coding_agent.host.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
 from coding_agent.host.shell.execution import execute as execute_bash
 from coding_agent.host.shell.local_bash import resolve_bash
-from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
+from coding_agent.host.ui_settings import DEFAULT_UI, resolve_ui_settings
 
 from .approval_choice import choose_approval
 from .clipboard_image import load_clipboard_image

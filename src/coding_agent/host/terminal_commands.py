@@ -1,10 +1,7 @@
-_GROUP_HELP = "group [start JSON | show 组ID | stop 组ID [成员] | deliver 组ID]"
-
 HOST_COMMANDS = {
     "/permissions": "查看或切换权限 /permissions [模式 [ask|never]]",
     "/help": "显示帮助",
     "/plugins": "插件列表，info/enable/disable <ID>、reload、doctor",
-    "/mcp": "查看本地 MCP 授权，/mcp tools 启动已授权服务并检查工具",
     "/tools": "查看生效工具与来源",
     "/prompt": "查看提示段、估算和预览：/prompt [sections|stats|show [raw]]",
     "/presets": "列出可用预设和当前选择",
@@ -13,8 +10,6 @@ HOST_COMMANDS = {
     "/effort": "查看推理档位，/effort refresh 探测（可能计费），/effort <档位> 调整，/effort default 恢复端点默认",
     "/session": "查看当前会话",
     "/sessions": "列出当前工作区会话，最近修改的在前",
-    "/skills": "查看技能列表；/skills refresh 重新扫描磁盘（不请求模型）",
-    "/prompts": "列出提示模板；使用 /prompt:名称 [参数] 调用",
     "/image": "附加图片：/image <路径>；/image 查看待发送；/image clear 清空",
     "/paste-image": "从 Windows 剪贴板附加图片（仅 Windows）",
     "/reload": "重载 UI 设置、技能、提示模板与受信扩展（空闲时生效，不请求模型）",
@@ -30,7 +25,6 @@ HOST_COMMANDS = {
     "/steer": "运行中调整方向：/steer <消息>（运行中普通输入也视为方向调整）",
     "/follow": "排队后续消息：/follow <消息>",
     "/pending": "查看尚未消费的输入",
-    "/subagents": f"roles、role 名称、models、auto [on|off]、start 角色 [--model 模型] 任务、{_GROUP_HELP}、[show] ID [页码]、turn ID 轮次、send/steer/follow ID 消息、stop ID、deliver ID",
     "/take": "将排队消息放回输入区：/take [steer|follow]",
     "/clear-queue": "清空尚未消费的输入",
     "/resume": "在当前进程恢复适用的未完成轮次",

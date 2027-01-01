@@ -261,7 +261,8 @@ async def test_new_ask_contract_survives_store_export_and_request_view(tmp_path)
     from agent_ai.types import StreamEvent
     from agent_core.loop import run
     from coding_agent.host.tool_registry import build_default_registry
-    from coding_agent.core.context import CompactPolicy, SummaryContext
+    from coding_agent.plugins.context.budget.policy import CompactPolicy
+    from coding_agent.plugins.context.summary.strategy import SummaryContext
     async def stream(messages, schemas):
         yield StreamEvent(kind="tool_call", tool_call_id="ask", tool_name="bash",
                           tool_args_raw='{"command":"echo safe # rm"}')

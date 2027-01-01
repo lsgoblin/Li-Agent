@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 
 from coding_agent.host.runtime import run_task, resume_task, submit_turn
-from coding_agent.core.skills import discover_skills, expand_skill_input, format_skills, SkillCatalog
-from coding_agent.core.prompt import build_system_prompt
+from coding_agent.host.skills import discover_skills, expand_skill_input, format_skills, SkillCatalog
+from coding_agent.host.prompt import build_system_prompt
 from coding_agent.host.session.store import SessionStore
 from coding_agent.cli.run_input import RunInput
 from tests.coding_agent.test_skill_discovery import environment, write

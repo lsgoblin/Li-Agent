@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from coding_agent.host import runtime as app
 from coding_agent.cli.main import app as cli
 from coding_agent.host.config import Config, PROJECT_RESOURCE_TRUST
-from coding_agent.core.context import SummaryResult
+from coding_agent.plugins.context.summary.strategy import SummaryResult
 from coding_agent.host.extensions import ExtensionRuntime, WorkspaceExtensions
 from coding_agent.host.session.store import SessionStore
 from coding_agent.host.builder import AgentBuilder
@@ -140,8 +140,7 @@ async def test_bound_session_rebuilds_for_resume_compact_and_branch(workspace, s
     async def summary(*args, **kwargs):
         return SummaryResult(text="short")
 
-    monkeypatch.setattr(app, "summarize", summary)
-    monkeypatch.setattr("coding_agent.core.context.summarize", summary)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summary)
     await app.resume_task(sid, config, store=store, extension_runtime=group)
     await app.compact_session(sid, config, store=store, extension_runtime=group)
     item = await app.summarize_branch(child, config, store=store, extension_runtime=group)

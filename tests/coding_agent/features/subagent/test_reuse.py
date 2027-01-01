@@ -10,7 +10,7 @@ import pytest
 from agent_ai.types import StreamEvent, Usage
 from coding_agent.host import runtime as app
 from coding_agent.cli.subagents import manage
-from coding_agent.core.context import SummaryResult
+from coding_agent.plugins.context.summary.strategy import SummaryResult
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent.api import list_children, queue_steering
@@ -178,7 +178,7 @@ async def test_reuse_after_compaction_keeps_full_history_and_counts(chat, monkey
     async def summarize(*args, **kwargs):
         return SummaryResult(text="retained_summary", usage=Usage(prompt_tokens=7, completion_tokens=2))
 
-    monkeypatch.setattr("coding_agent.core.context.summarize", summarize)
+    monkeypatch.setattr("coding_agent.plugins.context.summary.strategy.summarize", summarize)
     compacted = await app.compact_session(child, cfg, store=store)
     assert compacted.messages == before.messages and compacted.summary
     await app.submit_turn(parent, child + " after", cfg, **opts)

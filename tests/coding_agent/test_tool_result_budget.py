@@ -8,7 +8,9 @@ import pytest
 from agent_ai.types import StreamEvent
 from agent_core.loop import run
 from agent_core.tools import Tool, ToolRegistry, ToolResult
-from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
+from coding_agent.host.view import group_messages
 
 
 @pytest.mark.parametrize("failure", ["retry", "cancel"])

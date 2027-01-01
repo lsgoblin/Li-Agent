@@ -71,7 +71,7 @@ async def test_read_only_blocks_approval_and_delegation(config, tmp_path):
 
 
 async def test_approval_rechecks_after_tool_start(config, tmp_path, monkeypatch):
-    from coding_agent.core.skill_settings import remember_project_trust
+    from coding_agent.host.skill_settings import remember_project_trust
     from tests.coding_agent.plugin_runtime.test_discovery import plugin
     marker = tmp_path / "imported"
     plugin(tmp_path, f"""from pathlib import Path

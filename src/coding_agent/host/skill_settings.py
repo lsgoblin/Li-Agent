@@ -11,7 +11,7 @@ from coding_agent.host.config import (
 )
 from coding_agent.host.disk import exclusive_file_lock, staged_write
 from coding_agent.host.packages import resource_dirs
-from .skills import SkillDiagnostic
+from coding_agent.host.skills import SkillDiagnostic
 
 
 @dataclass(frozen=True)

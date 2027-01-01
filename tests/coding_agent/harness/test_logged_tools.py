@@ -12,7 +12,8 @@ from agent_ai.types import StreamEvent
 from agent_core.loop import run, tool_message
 from agent_core.tools import Tool, ToolPersistenceError, ToolRegistry, ToolResult, current_tool_call_id
 from coding_agent.host.config import Config
-from coding_agent.core.context import CompactPolicy, SummaryContext
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.security import Security
 from coding_agent.host.session.store import SessionStore

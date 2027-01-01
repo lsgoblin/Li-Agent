@@ -30,9 +30,7 @@ from coding_agent.host.presets import session_binding
 
 
 def _group_members(group):
-    agents = interface("builtin.agents")
-    return tuple(agents.Member(group["group_id"], item["item_id"], item["child_session_id"],
-                               item["call_id"], group["step"]) for item in group["items"])
+    return interface("builtin.agents").members(group)
 
 
 def _group_view(store, source, group, secrets, *, active=None, final=False):
@@ -40,36 +38,14 @@ def _group_view(store, source, group, secrets, *, active=None, final=False):
     agents = interface("builtin.agents")
     subagent = dependency("builtin.agents", "delegation@1")
     members = _group_members(group)
-    rows, results = [], []
-    delivered = source.state.step >= group["step"]
-    for m, item in zip(members, group["items"]):
-        row = dict(item_id=m.item_id, child_session_id=m.child_session_id, call_id=m.call_id,
-                   turn=m.turn, role=item["profile"]["role"], model=redact(item["profile"]["model"], secrets),
-                   status="queued", stop_reason=None, elapsed_ms=None, evidence=None, body=None)
-        try:
-            snapshot = store.snapshot(m.child_session_id)
-            link = subagent.group_link(source, snapshot, m.group_id, item, secrets,
-                                       running=bool(active and m in active.running))
-            if saved := link.get("result"):
-                row.update(saved)
-                if not delivered:
-                    row.update(subagent.hide_content(saved))
-                results.append(agents.Result(m, saved["status"], saved["evidence"]))
-            elif active and m in active.running:
-                row["status"] = "running"
-            elif not active:
-                row["status"] = "blocked"
-        except (OSError, ValueError, RuntimeError):
-            row.update(status="blocked", stop_reason="unverified")
-        rows.append(row)
-    decision = agents.reconcile(members, results, cancel_all=bool(group.get("reason")))
-    status = decision.status
-    if any(r["status"] == "blocked" for r in rows) or not (delivered or active or final):
-        status = "blocked"
-    elif active and not delivered:
-        status = "running"
-    return {"group_id": group["group_id"], "step": group["step"], "status": status, "items": rows,
-            "reason": group.get("reason"), "delivered": delivered}
+    def inspect_member(member, item):
+        snapshot = store.snapshot(member.child_session_id)
+        return subagent.group_link(source, snapshot, member.group_id, item, secrets,
+                                   running=bool(active and member in active.running))
+
+    return agents.group_view(group, members, source.state.step >= group["step"], inspect_member,
+                             lambda value: redact(value, secrets), subagent.hide_content,
+                             active=active, final=final)
 
 
 async def list_groups(parent, config, *, store, group_id=None):

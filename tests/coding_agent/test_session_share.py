@@ -91,7 +91,7 @@ async def test_persisted_preview_and_copy_match_redacted_html_export(tmp_path, m
 
 async def test_share_new_temporary_chat_uses_only_local_transient_state(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "empty-home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "empty-home")
     config = config_for(tmp_path)
     requests, copies = [], []
 

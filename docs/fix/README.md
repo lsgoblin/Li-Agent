@@ -1593,3 +1593,7 @@
 ## FIX-192 复核借用扩展时取消会遗漏工具回收
 
 - 2027-01-01，已修。在 `AgentRuntime._bind` 已取得工具表、尚未完成借用核验时注入取消，释放回调计数为 0。[复测](../../tests/coding_agent/harness/test_builder.py)为 1，调用方的扩展实例仍处于激活状态。
+
+## FIX-193 旧摘要服务工厂无法启动预览
+
+- 2027-01-01，已修。R20 迁移期间，`plugins/context/default/plugin.py` 对仅可调用的自定义 `context.summary` 工厂取 `summarize_branch` 导致 AttributeError。相同工厂在 R19 能预览。[兼容测试](../../tests/coding_agent/harness/test_profiles.py)覆盖启用及禁用默认摘要服务的预览与分支操作。

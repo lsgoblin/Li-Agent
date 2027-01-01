@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import yaml
 
-from ...core import skills as api
-from ...core.ignore import IgnoreMatcher
-from ...core.skills import (
+from . import parser as api
+from coding_agent.plugins.skills.ignore import IgnoreMatcher
+from coding_agent.host.skills import (
     MAX_SKILL_BYTES, MAX_SKILLS, MAX_SCAN_ENTRIES, MAX_SCAN_DEPTH,
     Skill, SkillCatalog, SkillDiagnostic, SkillGrant, format_diagnostic, split_skill,
 )
@@ -52,7 +52,7 @@ def _collision(path: Path, source: str, winner: Skill) -> SkillDiagnostic:
 
 
 def _scan_skills(config) -> SkillCatalog:
-    from ...core.skill_settings import resolve_skill_settings
+    from coding_agent.host.skill_settings import resolve_skill_settings
 
     settings = resolve_skill_settings(config)
     diagnostics = list(settings.diagnostics)

@@ -9,3 +9,11 @@ requires = []
 optional = []
 provides = []
 restricted = ["workspace", "child"]
+
+[terminal]
+name = "/subagents"
+before = "/take"
+help = "roles、role 名称、models、auto [on|off]、start 角色 [--model 模型] 任务、{detail}[show] ID [页码]、turn ID 轮次、send/steer/follow ID 消息、stop ID、deliver ID"
+detail_plugin = "builtin.agents"
+detail = "group [start JSON | show 组ID | stop 组ID [成员] | deliver 组ID]、"
+inactive_detail = "group [show 组ID | stop 组ID [成员]]、"

@@ -8,3 +8,9 @@ commands = []
 requires = []
 optional = []
 provides = []
+
+[terminal]
+name = "/mcp"
+before = "/tools"
+help = "查看本地 MCP 授权，/mcp tools 启动已授权服务并检查工具"
+visibility = "configured"

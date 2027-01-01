@@ -6,7 +6,9 @@ from pathlib import Path
 import pytest
 
 from agent_ai.types import StreamEvent, Usage
-from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
+from coding_agent.host.view import group_messages
 from coding_agent.host.session.store import SessionStore
 from evals.token_baseline import history, TOOLS
 
@@ -210,7 +212,8 @@ def test_new_interpreter_reads_sample(tmp_path):
     code = """
 import sys
 FLASH = "DeepSeek-V4.1-Flash"
-from coding_agent.core.context import CompactPolicy, SummaryContext
+from coding_agent.plugins.context.budget.policy import CompactPolicy
+from coding_agent.plugins.context.summary.strategy import SummaryContext
 from coding_agent.host.session.store import SessionStore
 from evals.token_baseline import TOOLS
 state = SessionStore(sys.argv[1]).load(sys.argv[2])

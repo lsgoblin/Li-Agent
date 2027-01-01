@@ -10,9 +10,9 @@ from agent_core.tools import ToolRegistry, ToolResult
 from coding_agent.host.config import Config
 from coding_agent.host.extensions import ExtensionDiagnostic, ExtensionRuntime, WorkspaceExtensions
 from coding_agent.host.security import Security
-from coding_agent.prompts.builder import build_preview
+from coding_agent.host.prompt import build_preview
 from coding_agent.host.permissions import ToolScope
-from coding_agent.core.skills import SkillCatalog
+from coding_agent.host.skills import SkillCatalog
 from coding_agent.plugin_runtime.interfaces import interface
 from coding_agent.host.catalog import TOOL_GROUPS
 from coding_agent.plugin_runtime.inventory import OPERATIONS

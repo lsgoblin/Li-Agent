@@ -8,7 +8,7 @@ import pytest
 
 from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.context import estimate_prompt_tokens
+from coding_agent.host.view import estimate_prompt_tokens
 from coding_agent.host.session.store import SessionStore
 
 
@@ -33,7 +33,7 @@ from coding_agent.host.session.store import SessionStore
 ])
 async def test_sse_usage_does_not_break_saved_response_or_budget(tmp_path, monkeypatch, second_usage, expected, tight_budget):
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    monkeypatch.setattr("coding_agent.core.prompt.Path.home", lambda: tmp_path / "empty-home")
+    monkeypatch.setattr("coding_agent.host.prompt.Path.home", lambda: tmp_path / "empty-home")
     (tmp_path / "small.txt").write_text("synthetic tool result", encoding="utf-8")
     (tmp_path / "note.txt").write_text("N" * 2600, encoding="utf-8")
     requests = []
