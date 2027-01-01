@@ -1,0 +1,45 @@
+"""Exercise public boundaries in a new interpreter before and after layout changes."""
+
+from importlib.metadata import version
+from pathlib import Path
+import subprocess
+import sys
+import tomllib
+
+
+def test_script_and_module_agree(tmp_path):
+    for cmd in ([sys.executable, "-m", "coding_agent"], [str(Path(sys.executable).with_name("li-agent"))]):
+        proc = subprocess.run([*cmd, "--version"], cwd=tmp_path, check=True, capture_output=True, text=True)
+        assert proc.stdout.strip() == "li-agent " + version("Li-Agent")
+
+
+def test_tools_and_rpc_are_lazy():
+    subprocess.run([sys.executable, "-c", """
+import sys
+from coding_agent.core import tools
+from coding_agent.cli.entry import rpc_entry
+
+assert "coding_agent.plugins.shell.plugin" not in sys.modules
+assert callable(tools.BashOptions) and callable(tools.create_local_bash_operations)
+assert callable(tools.build_default_registry)
+assert "coding_agent.plugins.shell.plugin" not in sys.modules
+assert callable(tools.create_bash_tool)
+from coding_agent.cli.rpc import RpcServer
+assert RpcServer is rpc_entry().stdio.RpcServer
+assert "coding_agent.plugins.entry.rpc.rpc_tcp" not in sys.modules
+from coding_agent.cli import rpc_tcp
+assert rpc_tcp.listen_rpc is rpc_entry().tcp.listen_rpc
+"""], check=True)
+
+
+def test_runtime_entry_files_are_present():
+    root = Path(__file__).resolve().parents[2] / "src/coding_agent"
+    catalog = tomllib.loads((root / "plugins/catalog.toml").read_text(encoding="utf-8"))
+    ids = catalog["plugins"] + catalog["services"]
+    assert len(set(ids)) == len(ids) == 33
+    for key in ids:
+        package = root.joinpath(*key.replace("builtin.", "plugins.", 1).split("."))
+        assert (package / "plugin.toml").is_file() and (package / "plugin.py").is_file()
+    for script in ("plugin_runtime/isolated_worker.py", "plugins/web_fetch/pdf_worker.py",
+                   "core/shell/wsl_supervisor.py"):
+        assert (root / script).is_file()

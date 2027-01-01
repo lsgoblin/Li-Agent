@@ -14,12 +14,20 @@ def graph():
         ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__"): path
         for path in root.rglob("*.py")
     }
-    assert {"agent_ai", "agent_core", "coding_agent.app"} <= files.keys()
+    assert {"agent_ai", "agent_core", "coding_agent.sdk", "coding_agent.__main__",
+            "coding_agent.plugin_runtime.official", "coding_agent.plugins.entry.rpc.plugin"} <= files.keys()
+    assert {"coding_agent.app", "coding_agent.host.runtime"} & files.keys()
     imports = {}
     for name, path in files.items():
         package = name if path.name == "__init__.py" else name.rpartition(".")[0]
         targets = set()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            if isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant):
+                if getattr(node.func, "id", None) in {"__import__", "import_module"} or (
+                        isinstance(node.func, ast.Attribute) and node.func.attr == "import_module"):
+                    literal = node.args[0].value
+                    if isinstance(literal, str):
+                        targets.add(resolve_name(literal, package))
             if isinstance(node, ast.Import):
                 targets.update(alias.name for alias in node.names)
             if isinstance(node, ast.ImportFrom):
