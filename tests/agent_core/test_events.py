@@ -10,9 +10,9 @@ from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
-from coding_agent.app import run_task, resume_task, submit_turn
+from coding_agent.host.runtime import run_task, resume_task, submit_turn
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 def assert_envelope(events):

@@ -5,15 +5,15 @@ import json
 from threading import Barrier, Event
 
 import pytest
-from coding_agent.harness import runtime as harness_runtime
+from coding_agent.host import lifecycle as harness_runtime
 
 from agent_ai.types import StreamEvent
 from agent_core.loop import run
 from agent_core.tools import Tool, ToolRegistry, ToolResult
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.status import ChatStatus
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.filesystem import read
 
 
@@ -82,7 +82,7 @@ async def test_real_reads_overlap_with_completion_events_and_ordered_reopen(tmp_
                 release_slow.set()
 
     monkeypatch.setattr(read, "_read_text", blocked_read)
-    monkeypatch.setattr(app, "stream_chat", batch_stream(calls, requests))
+    monkeypatch.setattr(app.requests, "stream_chat", batch_stream(calls, requests))
     state = await asyncio.wait_for(app.run_task("task", config, store=store, on_event=observe), 12)
     assert [(e.kind, e.data["tool_call_id"]) for e in events if e.kind.startswith("tool_")] == [
         ("tool_start", "slow"), ("tool_start", "fast"), ("tool_end", "fast"), ("tool_end", "slow"),
@@ -206,7 +206,7 @@ async def test_interrupted_parallel_batch_requires_manual_reopen(tmp_path, monke
     calls = [(name, "probe", {"value": name}) for name in ("early", "late", "last")]
     tools = registry(probe("probe", execute, parallel_safe=True))
     monkeypatch.setattr(harness_runtime, "build_default_registry", lambda *args, **kwargs: tools)
-    monkeypatch.setattr(app, "stream_chat", batch_stream(calls))
+    monkeypatch.setattr(app.requests, "stream_chat", batch_stream(calls))
     append_step = store.append_step
 
     def checkpoint(sid, state):

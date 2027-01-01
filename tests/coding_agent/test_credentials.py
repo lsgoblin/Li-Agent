@@ -13,7 +13,7 @@ from agent_core.events import RunEvent
 from coding_agent.cli.json_events import event_record
 from coding_agent.cli.main import app
 from coding_agent.host.config import Config, StartupEnv
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from test_retry_loopback import LoopbackModel, text_response
 from test_rpc import make_server
 

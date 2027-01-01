@@ -6,9 +6,9 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from coding_agent.app import run_task, submit_turn
+from coding_agent.host.runtime import run_task, submit_turn
 from coding_agent.core.context import group_messages
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 async def test_live_two_turns_edit_then_add_tests(api_config, tmp_path):

@@ -11,12 +11,12 @@ from coding_agent.plugin_runtime.inventory import OPERATIONS, PACKAGES
 from coding_agent.host.catalog import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
 from coding_agent.host.config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
-from ..core.disk import run_disk
-from ..core.extensions import (
+from coding_agent.host.disk import run_disk
+from coding_agent.host.extensions import (
     EXTENSION_RELATIVE, ExtensionRuntime, _package_sources, format_extension_diagnostic,
 )
-from ..harness.builder import AgentBuilder
-from ..harness.preset import BUILTIN_PRESETS, apply_preset, load_preset
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.presets import BUILTIN_PRESETS, apply_preset, load_preset
 from ..plugin_runtime.discovery import configured, discover, package_id
 from coding_agent.host.permissions import authorized
 
@@ -177,7 +177,7 @@ async def _confirm_raw(terminal):
 async def inspect_turn(command, config, group, store, session_id, *, terminal=None):
     if command == "/prompt show raw" and not await _confirm_raw(terminal):
         return "已取消原文预览。仅限本地交互终端确认。"
-    from ..core.safety import project_only
+    from coding_agent.host.safety import project_only
     messages = (await run_disk(store.load, session_id)).messages if session_id else []
     delegated = bool(session_id and await run_disk(store.delegated_from, session_id))
     agent = await AgentBuilder.build(config, group)

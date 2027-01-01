@@ -4,8 +4,8 @@ from dataclasses import replace
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.shell.local_bash import linux_backend
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.shell.local_bash import linux_backend
+from coding_agent.host.builder import AgentBuilder
 
 
 def host(tmp_path, mode="default", approval="ask"):
@@ -85,15 +85,15 @@ async def test_user_limit(tmp_path):
 
 async def test_approval_cannot_change_policy(tmp_path, monkeypatch):
     from agent_ai.types import StreamEvent
-    from coding_agent import app
-    from coding_agent.core.approval import StaleApprovalError
+    from coding_agent.host import runtime as app
+    from coding_agent.host.session.approval import StaleApprovalError
 
     async def stream(*args, **kwargs):
         yield StreamEvent("tool_call", tool_call_id="a", tool_name="bash",
                           tool_args_raw='{"command":"echo rm > ../escaped"}')
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     config = host(tmp_path, "workspace-write")
     state = await app.run_task("test", config)
     sid = state.session_id
@@ -112,9 +112,9 @@ async def test_sdk_rpc_fork(tmp_path, monkeypatch):
     import io
     import json
     from agent_ai.types import StreamEvent
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.cli.rpc import RpcServer, _Writer
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host.session.store import SessionStore
     from coding_agent.sdk import AgentSession
 
     seen = []
@@ -124,7 +124,7 @@ async def test_sdk_rpc_fork(tmp_path, monkeypatch):
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     config = host(tmp_path, "full-access")
     state = await AgentSession(config).submit("test")
     assert "bash" in seen[-1]
@@ -169,7 +169,7 @@ def test_cli_json_project_cannot_elevate(tmp_path, monkeypatch):
     import json
     from typer.testing import CliRunner
     from agent_ai.types import StreamEvent
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.cli.main import app as cli
     from test_session_cli import environment
 
@@ -184,7 +184,7 @@ def test_cli_json_project_cannot_elevate(tmp_path, monkeypatch):
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     result = CliRunner().invoke(cli, ["run", "test", "--json", "--permissions", "read-only",
                                       "--approval-policy", "never", "--trust-project"])
     assert result.exit_code == 0, result.output
@@ -193,7 +193,7 @@ def test_cli_json_project_cannot_elevate(tmp_path, monkeypatch):
 
 
 async def test_unavailable_sandbox(tmp_path, monkeypatch):
-    from coding_agent.core.shell import local_bash
+    from coding_agent.host.shell import local_bash
     runtime = await AgentBuilder.build(host(tmp_path, "workspace-write"))
     async with runtime.turn([]) as caps:
         monkeypatch.setattr(local_bash, "linux_backend", lambda: None)
@@ -203,7 +203,7 @@ async def test_unavailable_sandbox(tmp_path, monkeypatch):
 
 
 async def test_default_registry_rejects_host_arguments(tmp_path):
-    from coding_agent.harness.tool_registry import build_default_registry
+    from coding_agent.host.tool_registry import build_default_registry
     registry = build_default_registry(str(tmp_path))
     assert not (await registry.get("read").execute(path="../x", full_access=True)).ok
     assert not (await registry.get("bash").execute(command="echo rm", approval_policy="never",
@@ -213,9 +213,9 @@ async def test_default_registry_rejects_host_arguments(tmp_path):
 def test_resume_does_not_restore_full_access(tmp_path, monkeypatch):
     from typer.testing import CliRunner
     from agent_ai.types import StreamEvent
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.cli.main import app as cli
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host.session.store import SessionStore
     from test_session_cli import environment
 
     environment(monkeypatch, tmp_path)
@@ -233,7 +233,7 @@ def test_resume_does_not_restore_full_access(tmp_path, monkeypatch):
             yield StreamEvent("text_delta", text="finished")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     runner = CliRunner()
     result = runner.invoke(cli, ["run", "task", "--workspace", str(project), "--max-steps", "1",
                                  "--permissions", "full-access", "--json"])
@@ -246,7 +246,7 @@ def test_resume_does_not_restore_full_access(tmp_path, monkeypatch):
 
 async def test_approved_command_stays_confined(tmp_path, monkeypatch):
     from agent_ai.types import StreamEvent
-    from coding_agent import app
+    from coding_agent.host import runtime as app
 
     async def stream(messages, schemas, **kwargs):
         if messages[-1]["role"] == "tool":
@@ -257,7 +257,7 @@ async def test_approved_command_stays_confined(tmp_path, monkeypatch):
                               tool_args_raw='{"command":"echo rm > inside && echo rm > ../escaped"}')
             yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     config = host(tmp_path, "workspace-write")
     state = await app.run_task("test", config)
     details = await app.approval_details(state.session_id, config)

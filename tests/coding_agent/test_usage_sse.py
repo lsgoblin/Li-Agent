@@ -6,10 +6,10 @@ from threading import Thread
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from coding_agent.core.context import estimate_prompt_tokens
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.mark.parametrize(("second_usage", "expected", "tight_budget"), [

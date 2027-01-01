@@ -9,7 +9,7 @@ import pytest
 import yaml
 
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from evals import runner
 
 

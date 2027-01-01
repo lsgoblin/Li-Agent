@@ -12,9 +12,9 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli.main import app
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 runner = CliRunner()
@@ -60,7 +60,7 @@ def test_run_json_events_and_completed_resume(workspace, monkeypatch):
             yield StreamEvent("text_delta", text=f"第二行 {key} sk-synthetic-secret")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     result = runner.invoke(app, ["run", "--json", "--verbose-tools", "--no-stream", "task"])
     assert result.exit_code == 0, result.exception
     assert not result.stderr
@@ -97,7 +97,7 @@ def test_json_budget_stop_is_a_structured_unfinished_run(workspace, monkeypatch)
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "8001")
     monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "4000")
     monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "4000")
-    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **kw: pytest.fail("请求超预算不应调用模型"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", lambda *a, **kw: pytest.fail("请求超预算不应调用模型"))
     result = runner.invoke(app, ["run", "--json", "task"])
     assert result.exit_code == 1, result.output
     ending = records(result.stdout)[-1]
@@ -110,7 +110,7 @@ def test_json_output_failure_is_reported_after_state_is_saved(workspace):
     script = """
 import sys
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli.main import main
 
 async def stream(*args, **kwargs):
@@ -118,7 +118,7 @@ async def stream(*args, **kwargs):
     yield StreamEvent("text_delta", text="saved answer")
     yield StreamEvent("done", finish_reason="stop")
 
-runtime.stream_chat = stream
+runtime.requests.stream_chat = stream
 main()
 """
     env = {**os.environ, "PYTHONPATH": str(Path(runtime.__file__).resolve().parents[1]),

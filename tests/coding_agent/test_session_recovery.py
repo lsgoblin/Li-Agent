@@ -9,7 +9,7 @@ import sys
 import pytest
 
 from agent_core.state import AgentState
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def tool_state(session_id):
@@ -154,7 +154,7 @@ def test_process_death_releases_the_os_lock(tmp_path):
     store = SessionStore(tmp_path)
     sid = store.new_session("修改文件")
     script = (
-        "import os,sys\nfrom coding_agent.core.session import SessionStore\n"
+        "import os,sys\nfrom coding_agent.host.session.store import SessionStore\n"
         "with SessionStore(sys.argv[1]).claim(sys.argv[2]):\n    os._exit(7)\n"
     )
     result = subprocess.run([sys.executable, "-c", script, str(tmp_path), sid],

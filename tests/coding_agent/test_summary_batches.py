@@ -10,10 +10,10 @@ import pytest
 from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 def history(size=33_000):
@@ -116,7 +116,7 @@ async def test_second_batch_restart_preserves_coverage_and_usage(tmp_path, monke
                 raise asyncio.CancelledError
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     attempt = app.compact_session(sid, config, store=store)
     if failure in ("cancel", "local"):
         with pytest.raises(asyncio.CancelledError if failure == "cancel" else app.CompactSummaryBudgetError):
@@ -139,7 +139,7 @@ async def test_second_batch_restart_preserves_coverage_and_usage(tmp_path, monke
         yield StreamEvent("usage", usage=Usage(13, 3))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", resume)
+    monkeypatch.setattr(app.requests, "stream_chat", resume)
     done = await app.compact_session(sid, replace(config, context_token_budget=60_000), store=store)
     assert done.summary_until == 5 and done.summary == "SECOND"
     assert not done.summary_error and not done.summary_stage and not done.summary_pending_until
@@ -155,7 +155,7 @@ async def test_live_two_batches_keep_facts(api_config):
     policy = CompactPolicy(64_000)
     requests = []
     boundaries = []
-    raw = app._configured_stream(replace(api_config, max_output_tokens=2000))
+    raw = app.requests.configured_stream(replace(api_config, max_output_tokens=2000))
 
     def stream(messages, schemas):
         assert len(requests) < 2 and policy.estimate(messages, schemas) <= 64_000
@@ -207,7 +207,7 @@ async def test_auto_partial_failure_reloads_under_larger_budget(tmp_path, monkey
         yield StreamEvent("usage", usage=Usage(11, 2))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     with pytest.raises(asyncio.CancelledError):
         await app.resume_task(sid, config, store=store)
     paused = store.load(sid)

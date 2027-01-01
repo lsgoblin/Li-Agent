@@ -1,11 +1,11 @@
 """创建或完整覆盖工作区中的 UTF-8 文本文件。"""
 
-from ...core.file_access import replace_file
+from coding_agent.host.file_access import replace_file
 from pathlib import Path
 
 from agent_core.tools import Tool, ToolResult
-from coding_agent.core.disk import run_disk
-from coding_agent.core.safety import Decision, SafetyPolicy
+from coding_agent.host.disk import run_disk
+from coding_agent.host.safety import Decision, SafetyPolicy
 
 
 def _write_text(path: str, content: str, workspace_root: str, full_access: bool = False) -> ToolResult:

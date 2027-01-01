@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from coding_agent.core.preset import BUILTIN_PRESETS, bind_preset
+from coding_agent.host.preset_binding import BUILTIN_PRESETS, bind_preset
 from coding_agent.host.storage import session_operation
 from coding_agent.host.contributions import contribute
 from coding_agent.plugin_runtime.inventory import OPERATIONS

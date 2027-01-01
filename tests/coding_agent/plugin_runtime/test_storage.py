@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.plugin_runtime.types import PluginDescriptor, PluginSource
 
 
@@ -181,19 +181,19 @@ def register(ctx):
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     first = await app.run_task("initial", replace(config, context_token_budget=8001,
                                                   max_output_tokens=4000, context_safety_margin=4000))
     assert first.stop_reason == "context_overflow"
     script = """
 import asyncio, sys
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from agent_ai.types import StreamEvent
 async def model(*args, **kwargs):
     yield StreamEvent("text_delta", text="ok")
     yield StreamEvent("done", finish_reason="stop")
-app.stream_chat = model
+app.requests.stream_chat = model
 config = Config(api_key="unused", base_url="local", model="test", workspace=sys.argv[1],
                 session_dir=sys.argv[2], trust_project_extensions=True,
                 plugin_grants={"user:alpha": ("storage", "events")})
@@ -245,7 +245,7 @@ async def test_borrowed_storage_is_per_turn_and_rechecks_config(env):
 
 
 def test_reload_with_new_type_cannot_keep_invalid_instance(env):
-    from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension
+    from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
 
     home, work, config = env
     settings(home, alpha={"limit": "wrong"})
@@ -304,13 +304,13 @@ def register(ctx):
             yield StreamEvent("text_delta", text="ok")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     assert (await app.run_task("two steps", config)).finished
     assert log.read_text().splitlines() == ["turn_start None", "turn_end 1", "turn_start None", "turn_end 2"]
 
 
 def test_manifest_default_change_reloads_and_isolates_nested_values(env):
-    from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension
+    from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
 
     home, work, config = env
     group = WorkspaceExtensions()

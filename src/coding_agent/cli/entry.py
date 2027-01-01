@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import replace
 from typing import NamedTuple
 
-from ..harness.services import profile_plan
+from coding_agent.host.services import profile_plan
 from coding_agent.plugin_runtime.profile import HarnessProfile
 
 

@@ -7,12 +7,12 @@ import pytest
 
 from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, compact, estimate_prompt_tokens
-from coding_agent.core.extensions import ExtensionRuntime
-from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE
-from coding_agent.core.session import SessionStore
+from coding_agent.host.extensions import ExtensionRuntime
+from coding_agent.host.images import IMAGE_TOKEN_ESTIMATE
+from coding_agent.host.session.store import SessionStore
 
 
 MODEL = "DeepSeek-V4.1-Flash"
@@ -109,7 +109,7 @@ async def test_unusable_responses_do_not_seed_prefix(mode, tmp_path, monkeypatch
         yield StreamEvent("done", finish_reason="tool_calls" if mode == "invalid" else "stop")
 
     monkeypatch.setattr(SummaryContext, "observe_request", capture)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     if mode == "cancel":
         with pytest.raises(asyncio.CancelledError):
             await app.run_task("task", config, store=store)

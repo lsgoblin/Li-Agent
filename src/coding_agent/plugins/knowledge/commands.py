@@ -17,13 +17,13 @@ from ...host import requests
 from ...host.binding import bind_session
 from coding_agent.host.policy import KNOWLEDGE_ID, selected
 from coding_agent.host.config import valid_provider_url
-from ...core.disk import run_disk
-from ...core.export import redact, safe_text
-from ...core.security import Security
+from coding_agent.host.disk import run_disk
+from coding_agent.host.session.export import redact, safe_text
+from coding_agent.host.security import Security
 from .api import messages, render_answer, search
 from .knowledge_sources import Sources, credentials, relative, sensitive
 from .knowledge_store import KnowledgeError, KnowledgeStore
-from ...harness.preset import apply_preset
+from coding_agent.host.presets import apply_preset
 from coding_agent.host.permissions import permits
 
 

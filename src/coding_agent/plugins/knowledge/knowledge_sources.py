@@ -9,9 +9,9 @@ import re
 import stat
 from time import monotonic
 
-from ...core.export import known_keys, redact, safe_text
-from ...core.file_access import open_regular, pinned_parent
-from ...core.safety import Decision, SafetyPolicy
+from coding_agent.host.session.export import known_keys, redact, safe_text
+from coding_agent.host.file_access import open_regular, pinned_parent
+from coding_agent.host.safety import Decision, SafetyPolicy
 from .api import index_document
 from .knowledge_store import KnowledgeError, MAX_CHUNKS, MAX_FILES, MAX_TOTAL
 

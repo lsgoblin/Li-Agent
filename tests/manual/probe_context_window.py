@@ -67,10 +67,10 @@ def summary_line(config, label: str) -> dict:
 
 async def run_with_recorder(task: str, config):
     """运行任务，记录每次模型请求的视图与 usage（主请求与摘要分开）。"""
-    from coding_agent import app
+    from coding_agent.host import runtime as app
 
     records: list[dict] = []
-    real = app.stream_chat
+    real = app.requests.stream_chat
 
     async def observed(messages, schemas, **kwargs):
         record = {
@@ -92,11 +92,11 @@ async def run_with_recorder(task: str, config):
         finally:
             await response.aclose()
 
-    app.stream_chat = observed
+    app.requests.stream_chat = observed
     try:
         state = await app.run_task(task, config)
     finally:
-        app.stream_chat = real
+        app.requests.stream_chat = real
     return state, records
 
 
@@ -213,8 +213,8 @@ async def long() -> None:
 
 async def resume() -> None:
     """创建 max_steps 会话并恢复，检查旧工具结果不重放、旧消息前缀不变。"""
-    from coding_agent import app
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host import runtime as app
+    from coding_agent.host.session.store import SessionStore
     from dataclasses import replace as _replace
 
     config = load_config(budget=60_000, max_output=4_000, margin=4_000, max_steps=5)
@@ -272,10 +272,10 @@ async def resume() -> None:
 
 
 async def run_with_recorder_resume(session_id: str, config):
-    from coding_agent import app
+    from coding_agent.host import runtime as app
 
     records: list[dict] = []
-    real = app.stream_chat
+    real = app.requests.stream_chat
 
     async def observed(messages, schemas, **kwargs):
         record = {"kind": "summary" if not schemas else "main", "messages": deepcopy(messages)}
@@ -289,19 +289,19 @@ async def run_with_recorder_resume(session_id: str, config):
         finally:
             await response.aclose()
 
-    app.stream_chat = observed
+    app.requests.stream_chat = observed
     try:
         state = await app.resume_task(session_id, config)
     finally:
-        app.stream_chat = real
+        app.requests.stream_chat = real
     return state, records
 
 
 async def compact() -> None:
     """真实长会话 + 手动 compact + 追问，验证摘要、历史与后续视图。"""
     from dataclasses import replace as _replace
-    from coding_agent import app
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host import runtime as app
+    from coding_agent.host.session.store import SessionStore
 
     config = load_config(budget=52_000, max_output=4_000, margin=4_000, max_steps=6)
     config = _replace(config, no_progress_limit=10)
@@ -324,7 +324,7 @@ async def compact() -> None:
                           for r in run_records if r["kind"] == "main")
 
     compact_records: list[dict] = []
-    real = app.stream_chat
+    real = app.requests.stream_chat
 
     async def observed(messages, schemas, **kwargs):
         record = {"kind": "summary" if not schemas else "main",
@@ -340,16 +340,16 @@ async def compact() -> None:
         finally:
             await response.aclose()
 
-    app.stream_chat = observed
+    app.requests.stream_chat = observed
     try:
         compacted = await app.compact_session(state.session_id, config)
     finally:
-        app.stream_chat = real
+        app.requests.stream_chat = real
     summary_prompt = sum((r.get("usage") or {}).get("prompt_tokens", 0) for r in compact_records)
     summary_completion = sum((r.get("usage") or {}).get("completion_tokens", 0) for r in compact_records)
 
     follow_records: list[dict] = []
-    real = app.stream_chat
+    real = app.requests.stream_chat
 
     async def follow_observed(messages, schemas, **kwargs):
         record = {"kind": "summary" if not schemas else "main",
@@ -364,7 +364,7 @@ async def compact() -> None:
         finally:
             await response.aclose()
 
-    app.stream_chat = follow_observed
+    app.requests.stream_chat = follow_observed
     try:
         followed = await app.submit_turn(
             state.session_id,
@@ -372,7 +372,7 @@ async def compact() -> None:
             config,
         )
     finally:
-        app.stream_chat = real
+        app.requests.stream_chat = real
 
     follow_main = next((r for r in follow_records if r["kind"] == "main"), None)
     follow_content = json.dumps(follow_main["messages"], ensure_ascii=False) if follow_main else ""

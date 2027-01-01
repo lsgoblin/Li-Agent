@@ -7,11 +7,11 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli import main as cli
 from coding_agent.host.config import Config
-from coding_agent.core.approval import StaleApprovalError
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.approval import StaleApprovalError
+from coding_agent.host.session.store import SessionStore
 from test_approval import paused
 from test_session_cli import environment
 
@@ -33,7 +33,7 @@ def terminal(tmp_path, monkeypatch):
             yield StreamEvent("text_delta", text="任务完成")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     return SessionStore(tmp_path / "sessions")
 
 

@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import replace
 import re
 
-from coding_agent.core.export import _variants
+from coding_agent.host.session.export import _variants
 
 
 class DeltaGuard:

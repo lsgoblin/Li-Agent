@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.host.network import WEB_TOOLS
 from .conftest import build
 

@@ -11,7 +11,7 @@ import re
 from secrets import token_hex
 from urllib.parse import urlsplit
 
-from ...core.images import image_from_bytes
+from coding_agent.host.images import image_from_bytes
 from coding_agent.host.web import WebError, configured_origin, number, origin, url_parts
 from coding_agent.host.web_output import Output
 

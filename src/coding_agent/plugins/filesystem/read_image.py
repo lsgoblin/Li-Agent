@@ -6,9 +6,9 @@ from pathlib import Path
 from PIL import Image
 
 from agent_core.tools import Tool, ToolResult
-from ...core.disk import run_disk
-from ...core.images import load_image
-from ...core.safety import Decision, SafetyPolicy
+from coding_agent.host.disk import run_disk
+from coding_agent.host.images import load_image
+from coding_agent.host.safety import Decision, SafetyPolicy
 
 FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
 MAX_EDGE = 8192

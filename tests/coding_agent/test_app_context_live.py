@@ -6,9 +6,9 @@ from dataclasses import replace
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.core.context import group_messages
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def context_config(api_config, tmp_path, monkeypatch):
 
 async def test_live_app_uses_reported_usage_before_compacting(context_config, tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
-    policy = app._context_policy(context_config)
+    policy = app.requests.context_policy(context_config)
     # 校准后连续字母的本地估值较低，保留两组整体超预算的测试条件。
     (tmp_path / "note.txt").write_text("x" * (20_000 if policy.calibrated else 15_000), encoding="utf-8")
     config = replace(context_config, no_progress_limit=10, context_token_budget=32_000)
@@ -30,7 +30,7 @@ async def test_live_app_uses_reported_usage_before_compacting(context_config, tm
     summaries = []
     reported = [0, 0]
     main_prompt_tokens = []
-    real_stream = app.stream_chat
+    real_stream = app.requests.stream_chat
 
     async def observed_stream(messages, schemas, **kwargs):
         assert kwargs["max_tokens"] == config.max_output_tokens
@@ -48,7 +48,7 @@ async def test_live_app_uses_reported_usage_before_compacting(context_config, tm
         finally:
             await response.aclose()
 
-    monkeypatch.setattr(app, "stream_chat", observed_stream)
+    monkeypatch.setattr(app.requests, "stream_chat", observed_stream)
     task = (
         'For at least 10 turns, call read with exactly these arguments: '
         '{"path":"note.txt","offset":1,"limit":1}. '

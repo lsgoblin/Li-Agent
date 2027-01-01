@@ -7,10 +7,10 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from agent_core.tools import ToolPersistenceError
-from coding_agent import app
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host import runtime as app
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent.api import list_children, stop_child
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
@@ -43,7 +43,7 @@ async def delegated(request, tmp_path, monkeypatch):
             return
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)
     parent = state.session_id
     child, = set(store.list_sessions()) - {parent}

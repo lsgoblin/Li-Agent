@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli.main import app
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def completed(store, workspace):
@@ -102,7 +102,7 @@ def test_failed_fork_publication_cleans_temporary_file(tmp_path, monkeypatch):
     def fail(*args):
         raise OSError("publication failed")
 
-    monkeypatch.setattr("coding_agent.core.session.os.link", fail)
+    monkeypatch.setattr("coding_agent.host.session.store.os.link", fail)
     with pytest.raises(OSError, match="publication failed"):
         store.fork(sid)
     assert (store.root / f"{sid}.jsonl").read_bytes() == before
@@ -117,7 +117,7 @@ def test_fork_id_collision_preserves_existing_session(tmp_path, monkeypatch):
     class ExistingId:
         hex = sid
 
-    monkeypatch.setattr("coding_agent.core.session.uuid4", ExistingId)
+    monkeypatch.setattr("coding_agent.host.session.store.uuid4", ExistingId)
     with pytest.raises(FileExistsError):
         store.fork(sid)
     assert (store.root / f"{sid}.jsonl").read_bytes() == before

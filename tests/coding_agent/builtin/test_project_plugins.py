@@ -5,14 +5,14 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.policy import selected
 from coding_agent.cli import chat, plugin_view
 from coding_agent.core.builtin_commands import COMMAND_NAMES, visible_commands
-from coding_agent.core.extensions import WorkspaceExtensions
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.preset import apply_preset
+from coding_agent.host.extensions import WorkspaceExtensions
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.presets import apply_preset
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 from tests.coding_agent.test_plugin_commands import script

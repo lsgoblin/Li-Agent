@@ -7,7 +7,7 @@ import pytest
 from typer.testing import CliRunner
 
 from coding_agent.cli.main import app
-from coding_agent.core import packages
+from coding_agent.host import packages
 from test_packages import make_wheel
 
 

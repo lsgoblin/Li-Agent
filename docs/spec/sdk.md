@@ -1,6 +1,6 @@
 # Python SDK
 
-`coding_agent.sdk` 提供异步的 `AgentSession`，并导出 `Config`、`AgentState`、`RunEvent`。在同一 asyncio 事件循环中使用会话句柄。SDK 与 CLI、RPC 共用 `coding_agent.app` 运行入口和会话日志。
+`coding_agent.sdk` 提供异步的 `AgentSession`，并导出 `Config`、`AgentState`、`RunEvent`、`HarnessProfile`、`Service`。在同一 asyncio 事件循环中使用会话句柄。SDK 与 CLI、RPC 共用 `coding_agent.host.runtime` 运行入口和会话日志。
 
 ```python
 import asyncio
@@ -40,7 +40,7 @@ asyncio.run(main())
 | `session.subscribe(callback)` | 注册同步或异步回调，返回可重复调用的退订函数。接收注册后的事件。 |
 | `session.cancel()` | 请求取消当前运行。返回 `True` 表示已发出新的取消请求，空闲或已在收尾时返回 `False`。 |
 
-一个句柄同时执行一轮。并发提交或恢复抛出 `RuntimeError`。不同句柄访问同一会话时，由存储的会话锁协调。默认磁盘存储可以跨进程重开。若传入 [MemorySessionStore](../../src/coding_agent/core/memory_session.py)，另一句柄重开时必须同时传入同一个 `store` 实例和会话 ID。仅传相同目录无法取回临时记录。
+一个句柄同时执行一轮。并发提交或恢复抛出 `RuntimeError`。不同句柄访问同一会话时，由存储的会话锁协调。默认磁盘存储可以跨进程重开。若传入 [MemorySessionStore](../../src/coding_agent/plugins/session/memory/store.py)，另一句柄重开时必须同时传入同一个 `store` 实例和会话 ID。仅传相同目录无法取回临时记录。
 
 无会话可恢复、输入非法或会话状态禁止续接时抛出易读的异常。指定 ID 在当前存储中不存在时抛出 `FileNotFoundError`。正常返回的 `AgentState` 可通过 `finished` 和 `stop_reason` 区分完成、未完成和模型错误。审批、未决工具、工作区绑定以及恢复和追加的区别沿用[会话恢复约束](runtime-events.md#会话日志与恢复边界)。
 
@@ -50,7 +50,7 @@ asyncio.run(main())
 
 宿主可用 [STOP 文件](../product/manual.md#permissions) 阻止后续运行时请求。工具调用的准备结果只能消费一次。coding_agent.plugins 的 INFO 日志区分 denied、revoked、dispatch、pending、success、failure 和 unknown，包含工具名，不记录参数。dispatch 表示交给工具处理，不能推断外部副作用已完成。标准输入 RPC 与 TCP 请求帧上限均为 1 MiB，标准输入超长帧会读到换行后报告错误。
 
-Config 的关键字参数 max_model_requests、max_tool_calls、max_active_seconds、max_parallel_calls 和 security_audit 对应[用户设置和计数语义](../product/manual.md#调用限额与安全记录)。内部存储查询 coding_agent.core.security.security_report(store, session_id) 返回同一个委派组的计数与最近事件副本。查询仅供持有存储访问权的宿主调用。active_ns 表示累计活跃纳秒，parallel 表示当前占用的并发槽数。parallel_limit、time_exhausted 表示拒绝新分发，stop_cancelled、time_cancelled 表示发起在途取消。事件不保存工具参数、输出或异常正文，第三方工具只记录类别。当前不能从事件识别具体审批人。
+Config 的关键字参数 max_model_requests、max_tool_calls、max_active_seconds、max_parallel_calls 和 security_audit 对应[用户设置和计数语义](../product/manual.md#调用限额与安全记录)。内部存储查询 coding_agent.host.security.security_report(store, session_id) 返回同一个委派组的计数与最近事件副本。查询仅供持有存储访问权的宿主调用。active_ns 表示累计活跃纳秒，parallel 表示当前占用的并发槽数。parallel_limit、time_exhausted 表示拒绝新分发，stop_cancelled、time_cancelled 表示发起在途取消。事件不保存工具参数、输出或异常正文，第三方工具只记录类别。当前不能从事件识别具体审批人。
 
 RPC 鉴权帧和普通请求均拒绝重复字段。普通请求只接受命令类型和可选短字符串或整数 id。submit 和 new 另接收 message，旧客户端附带的 permissions 和 approval_policy 被忽略。禁止通过消息指定其他会话、运行标识和审批凭证。未知命令不回显原文。
 

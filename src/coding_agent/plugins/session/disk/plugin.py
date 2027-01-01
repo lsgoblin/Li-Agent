@@ -1,4 +1,4 @@
-from ....core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 def register(ctx):

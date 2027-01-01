@@ -17,8 +17,8 @@ from prompt_toolkit.widgets import Frame, TextArea
 from rich.text import Text
 
 from coding_agent.host.config import Config
-from coding_agent.core.disk import run_disk
-from coding_agent.core.export import redact
+from coding_agent.host.disk import run_disk
+from coding_agent.host.session.export import redact
 
 
 GLYPHS = {

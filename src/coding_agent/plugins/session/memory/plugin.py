@@ -1,4 +1,4 @@
-from ....core.memory_session import MemorySessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
 
 
 def register(ctx):

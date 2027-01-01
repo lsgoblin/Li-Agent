@@ -44,6 +44,6 @@ async def check():
     assert not (await create_bash_tool().execute(command="echo denied", permissions="read-only")).ok
 
 asyncio.run(check())
-blocked = ("coding_agent.builtin", "coding_agent.harness", "coding_agent.plugin_runtime")
+blocked = ("coding_agent.host.catalog", "coding_agent.host.lifecycle", "coding_agent.host.config", "coding_agent.plugin_runtime")
 assert not [name for name in sys.modules if name.startswith(blocked)]
 """], check=True)

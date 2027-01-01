@@ -5,7 +5,7 @@ from collections.abc import Awaitable, Callable
 
 from agent_core.state import AgentState
 
-from ...core.approval import StaleApprovalError
+from coding_agent.host.session.approval import StaleApprovalError
 from .supervisor import DelegationUpdate, supervise
 
 

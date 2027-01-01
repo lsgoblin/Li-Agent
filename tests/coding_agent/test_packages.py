@@ -13,16 +13,16 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli.main import app
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli.skill_view import SkillCache
 from coding_agent.host.config import Config
-from coding_agent.core.packages import (
+from coding_agent.host.packages import (
     PackageError, install, list_packages, pin, remove, resource_dirs, update,
 )
 from coding_agent.core.prompt_templates import discover_prompt_templates
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.core.skill_settings import remember_project_trust
 from coding_agent.core.skills import discover_skills
 
@@ -277,7 +277,7 @@ def test_remove_restores_package_when_index_write_fails(environment, tmp_path, m
     home, _, config = environment
     wheel = make_wheel(tmp_path / "wheels", skills={"alpha": skill_body("alpha")})
     install(wheel, scope="user")
-    from coding_agent.core import packages
+    from coding_agent.host import packages
     monkeypatch.setattr(packages, "_write_index",
                         lambda *args: (_ for _ in ()).throw(RuntimeError("busy")))
     with pytest.raises(PackageError, match="已保留原包"):
@@ -401,7 +401,7 @@ def test_executable_package_update_rolls_back_index_and_files(environment, tmp_p
     v2 = executable_wheel(tmp_path / "v2", log, "2.0")
     invalid = make_wheel(tmp_path / "invalid", name="demo-app", version="3.0",
                          extra={"extensions/extension.py": "def register(:\n"})
-    from coding_agent.core import packages
+    from coding_agent.host import packages
     install(v1, executable=True)
     packages.enable("demo-app")
     root = home / ".coding-agent/packages"
@@ -425,7 +425,7 @@ def test_executable_package_update_rolls_back_index_and_files(environment, tmp_p
 
 def test_run_uses_authorized_package_tool(environment, tmp_path, monkeypatch):
     _, workspace, config = environment
-    from coding_agent.core.packages import enable
+    from coding_agent.host.packages import enable
     log = tmp_path / "package.log"
     install(executable_wheel(tmp_path / "v1", log, "1.0"), executable=True)
     enable("demo-app")
@@ -441,7 +441,7 @@ def test_run_uses_authorized_package_tool(environment, tmp_path, monkeypatch):
             yield StreamEvent(kind="text_delta", text="local")
             yield StreamEvent(kind="done", finish_reason="stop")
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     state = asyncio.run(runtime.run_task("local package test", config))
     assert state.finished
     assert [message["content"] for message in state.messages if message["role"] == "tool"] == ["package echo 1.0"]
@@ -450,7 +450,7 @@ def test_run_uses_authorized_package_tool(environment, tmp_path, monkeypatch):
 
 async def test_template_budget_uses_activated_package_tools_after_fallback(environment, tmp_path, monkeypatch):
     home, workspace, config = environment
-    from coding_agent.core.packages import enable
+    from coding_agent.host.packages import enable
 
     log = tmp_path / "package.log"
     large_description = "local field " * 3000
@@ -476,7 +476,7 @@ async def test_template_budget_uses_activated_package_tools_after_fallback(envir
         yield StreamEvent(kind="text_delta", text="local")
         yield StreamEvent(kind="done", finish_reason="stop")
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     fallback_lifecycle = ["import 2.0", "activate 2.0", "cleanup 2.0", "import 1.0", "activate 1.0", "cleanup 1.0"]
     plain = await runtime.run_task("local plain task", config, store=store)
     assert plain.finished and log.read_text(encoding="utf-8").splitlines() == fallback_lifecycle
@@ -555,8 +555,8 @@ def test_project_scope_cli_uses_workspace_root(environment, tmp_path):
 
 def test_package_activation_cancel_does_not_publish_earlier_tools(environment, tmp_path):
     from agent_core.tools import ToolRegistry
-    from coding_agent.core.extensions import load_workspace_extensions
-    from coding_agent.core.packages import enable
+    from coding_agent.host.extensions import load_workspace_extensions
+    from coding_agent.host.packages import enable
 
     _, workspace, config = environment
     remember_project_trust(workspace, True, extensions=True)
@@ -585,9 +585,9 @@ def register(registry):
 
 @pytest.mark.parametrize("single", [False, True])
 async def test_removed_package_cannot_be_borrowed_or_retained(environment, tmp_path, single):
-    from coding_agent.harness.builder import AgentBuilder
-    from coding_agent.core.extensions import WorkspaceExtensions, can_borrow_extensions, refresh_chat_extension
-    from coding_agent.core.packages import enable
+    from coding_agent.host.builder import AgentBuilder
+    from coding_agent.host.extensions import WorkspaceExtensions, can_borrow_extensions, refresh_chat_extension
+    from coding_agent.host.packages import enable
 
     _, root, config = environment
     remember_project_trust(root, True, extensions=True)
@@ -614,8 +614,8 @@ async def test_removed_package_cannot_be_borrowed_or_retained(environment, tmp_p
 
 
 def test_failed_upgrade_cannot_restore_removed_package(environment, tmp_path):
-    from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension
-    from coding_agent.core.packages import enable
+    from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
+    from coding_agent.host.packages import enable
 
     _, root, config = environment
     remember_project_trust(root, True, extensions=True)
@@ -624,7 +624,7 @@ def test_failed_upgrade_cannot_restore_removed_package(environment, tmp_path):
     enable("demo-app")
     group, _ = refresh_chat_extension(WorkspaceExtensions(), config, root=root, reserved_commands=(), reload=True)
     source = """
-from coding_agent.core.packages import remove
+from coding_agent.host.packages import remove
 
 def activate():
     remove("demo-app")

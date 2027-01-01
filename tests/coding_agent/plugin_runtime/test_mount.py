@@ -6,8 +6,8 @@ import pytest
 from agent_core.tools import Tool
 from coding_agent.host.contributions import contribute
 from coding_agent.host.config import Config
-from coding_agent.core.session_scope import session_state
-from coding_agent.harness.tool_registry import BuiltinTools
+from coding_agent.host.session.session_scope import session_state
+from coding_agent.host.tool_registry import BuiltinTools
 from coding_agent.plugin_runtime.instance import ExtensionRegistry
 from coding_agent.host.extension_access import ExtensionRuntime
 from coding_agent.host.storage import session_operation
@@ -75,7 +75,7 @@ def test_command_cannot_write_or_survive_reclaim(tmp_path):
 
 
 def test_missing_requested_plugin_fails_before_execution(tmp_path):
-    from coding_agent.harness.preset import apply_preset
+    from coding_agent.host.presets import apply_preset
     config = Config("unused", "unused", "unused", workspace=str(tmp_path), enabled_plugins=("builtin.absent",))
     with pytest.raises(ValueError, match="builtin.absent"):
         apply_preset(config)
@@ -119,9 +119,9 @@ def test_static_candidates_reject_changed_entry_and_missing_dependency(tmp_path,
 
 
 async def test_tool_scope_expires_with_its_session_claim(tmp_path):
-    from coding_agent.core.security import Security
-    from coding_agent.core.session import SessionStore
-    from coding_agent.harness.builder import AgentBuilder
+    from coding_agent.host.security import Security
+    from coding_agent.host.session.store import SessionStore
+    from coding_agent.host.builder import AgentBuilder
 
     config = Config("unused", "unused", "unused", workspace=str(tmp_path), preset="minimal")
     store = SessionStore(tmp_path / "sessions")
@@ -165,7 +165,7 @@ def test_installed_command_cannot_replace_host(monkeypatch):
 
 async def test_source_change_after_preparation_cancels_dispatch(tmp_path, monkeypatch):
     from coding_agent.plugin_runtime.inventory import PACKAGES
-    from coding_agent.harness.builder import AgentBuilder
+    from coding_agent.host.builder import AgentBuilder
 
     config = Config("unused", "unused", "unused", workspace=str(tmp_path), preset="minimal")
     agent = await AgentBuilder.build(config)

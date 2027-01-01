@@ -9,11 +9,11 @@ import sys
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.commands import dispatch
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
 from tests.coding_agent.test_delegation import configuration, tool, unexpected_approval
 
 
@@ -43,7 +43,7 @@ async def test_todo_session(host, temporary, monkeypatch):
             yield StreamEvent("text_delta", text="saved")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     state = await app.run_task("track", config, store=store)
     sid = state.session_id
     assert "[done] inspect" in state.messages[2]["content"]
@@ -63,12 +63,12 @@ async def test_todo_session(host, temporary, monkeypatch):
 import sys
 from coding_agent.host.commands import dispatch
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 config = Config(api_key="x", model="x", base_url="x", workspace=sys.argv[1], enabled_plugins=("builtin.todo",))
 print(dispatch("/todo", [], config, SessionStore(sys.argv[2]), sys.argv[3])[1])
 """
         result = subprocess.run([sys.executable, "-c", code, host.workspace, config.session_dir, sid],
-                                env={**os.environ, "PYTHONPATH": str(Path(app.__file__).parents[1])},
+                                env={**os.environ, "PYTHONPATH": str(Path(app.__file__).parents[2])},
                                 text=True, capture_output=True, check=True, timeout=10)
         assert "[in_progress] verify" in result.stdout
 
@@ -93,7 +93,7 @@ async def test_plan_resume_fork_exit_and_approval(host, monkeypatch):
             yield StreamEvent("text_delta", text="plan")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     state = await app.run_task("first", config, choose_child_approval=unexpected_approval)
     sid = state.session_id
     assert state.finished and store.plan_mode(sid)
@@ -139,7 +139,7 @@ async def test_chat_commands(host, monkeypatch, capsys):
             yield StreamEvent("done", finish_reason="stop")
 
     monkeypatch.setattr(chat, "new_prompt", Script)
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     await chat.chat(config)
     out = capsys.readouterr().out
     assert "当前工具权限禁止执行命令" in out and "[pending] check logs" in out
@@ -162,7 +162,7 @@ async def _chat_plan(config, monkeypatch, capsys, commands, **options):
         yield StreamEvent("done", finish_reason="stop")
 
     monkeypatch.setattr(chat, "new_prompt", Script)
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     await chat.chat(config, **options)
     return requests, capsys.readouterr().out
 
@@ -235,7 +235,7 @@ async def test_welcome_preserves_host_plan(host, monkeypatch, commands, capsys):
             yield StreamEvent("done", finish_reason="stop")
 
     monkeypatch.setattr(chat, "new_prompt", Script)
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         pipe.send_text("\r")
         await asyncio.wait_for(chat.chat(replace(host, plan_mode=True), configure_workspace=lambda _: host), 6)

@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core import security
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security, security_report
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host import security
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security, security_report
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from test_approval import paused
 
 
@@ -89,7 +89,7 @@ async def test_stop_cancels_stream_even_without_audit(cfg, monkeypatch, audit):
         finally:
             closed.set()
 
-    monkeypatch.setattr(app, "stream_chat", hanging)
+    monkeypatch.setattr(app.requests, "stream_chat", hanging)
     work = asyncio.create_task(app.run_task("test", cfg, store=store))
     await asyncio.wait_for(ready.wait(), timeout=3)
     (Path.home() / ".coding-agent/STOP").touch()

@@ -7,9 +7,9 @@ import httpx2 as httpx
 import pytest
 
 from agent_ai.native import ProviderError, stream_native
-from coding_agent.app import run_task, session_config, submit_turn, switch_model
+from coding_agent.host.runtime import run_task, session_config, submit_turn, switch_model
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.fixture
@@ -158,7 +158,7 @@ async def test_failures_and_cancel(protocol):
 
 async def test_chat_confirmation_and_image_guard(setup, monkeypatch, capsys):
     from coding_agent.cli import chat as cli
-    from coding_agent.core.images import load_image, ImageCapabilityError
+    from coding_agent.host.images import load_image, ImageCapabilityError
 
     async def offline(self, request):
         assert request.method == "GET" and request.url.path == "/v1/models"

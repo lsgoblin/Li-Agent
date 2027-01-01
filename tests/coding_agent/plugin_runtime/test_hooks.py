@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent import app
-from coding_agent.core.session import SessionStore
+from coding_agent.host import runtime as app
+from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.subagent.api import list_children
 from tests.coding_agent.test_delegation import unexpected_approval
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.plugin_runtime import hooks
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 from tests.coding_agent.test_approval import paused
@@ -331,7 +331,7 @@ async def test_sdk_cancel_survives_guard_swallowing_cancel(host, tmp_path, monke
             return True
     ctx.hooks.register("before_model_request", guard)
 """)
-    monkeypatch.setattr(app, "stream_chat", lambda *a, **kw: pytest.fail("request after cancellation"))
+    monkeypatch.setattr(app.requests, "stream_chat", lambda *a, **kw: pytest.fail("request after cancellation"))
     session = AgentSession(config)
     task = asyncio.create_task(session.submit("cancel"))
     async with asyncio.timeout(3):

@@ -3,9 +3,9 @@ import json
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.convergence import Convergence, delivery_hint
+from coding_agent.host.convergence import Convergence, delivery_hint
 
 
 def add(messages, name, args, content, **extra):
@@ -100,7 +100,7 @@ async def test_real_loop_sends_hint_once_without_mutating_history(tmp_path, monk
         (tmp_path / name).write_text(name)
     sent = []
     if mode == "budget":
-        policy = type(app._context_policy(cfg))
+        policy = type(app.requests.context_policy(cfg))
         original = policy.estimate_with_source
 
         def estimate(self, messages, tools):
@@ -121,7 +121,7 @@ async def test_real_loop_sends_hint_once_without_mutating_history(tmp_path, monk
             yield StreamEvent("text_delta", text="交付")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("检查", cfg)
     assert state.stop_reason == ("no_progress" if mode == "stop" else "done")
     assert sum(sent) == (1 if mode == "on" else 0)
@@ -147,7 +147,7 @@ async def test_delivery_hint_on_tool_view_only(tmp_path, monkeypatch, limit, exp
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("检查", cfg)
     assert state.finished and "本轮" not in str(state.messages)
     assert [i for i, sent in enumerate(seen) if sent] == expected

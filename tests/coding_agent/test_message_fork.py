@@ -11,12 +11,12 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from typer.testing import CliRunner
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli
 from coding_agent.cli.main import app as cli_app
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def history(store, workspace):

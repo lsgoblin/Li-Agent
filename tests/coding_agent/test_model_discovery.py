@@ -9,12 +9,12 @@ import pytest
 from agent_ai.catalog import _allowed_efforts, list_models
 from agent_ai.native import ProviderError
 from agent_ai.responses import response_input, stream_responses
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat
 from coding_agent.cli.model_catalog import ChatModels
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
-from coding_agent.core.convergence import delivery_hint
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.convergence import delivery_hint
 from tests.coding_agent.test_chat import script_input
 from tests.coding_agent.test_providers import sse
 

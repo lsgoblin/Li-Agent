@@ -12,11 +12,11 @@ from prompt_toolkit.document import Document
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli import chat as chat_cli, main as cli
 from coding_agent.host.config import Config
 from coding_agent.core.prompt_templates import discover_prompt_templates, expand_prompt_input
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.fixture
@@ -149,7 +149,7 @@ def test_chat_template_diagnostics_draft_queue_and_one_saved_message(environment
     monkeypatch.setattr(cli, "sys", SimpleNamespace(stdin=tty, stdout=tty))
     monkeypatch.setattr(chat_cli, "new_prompt", Prompt)
     monkeypatch.setattr(chat_cli.RunInput, "run", run_with_followup)
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     result = CliRunner().invoke(cli.app, ["chat", "--trust-project"])
     assert result.exit_code == 0, result.exception
     assert "同名 /prompt:review" in result.output and "缺少第 1 个参数" in result.output
@@ -181,7 +181,7 @@ async def test_invalid_queued_template_stays_unconsumed(environment, monkeypatch
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     store = SessionStore(config.session_dir)
     initial = await runtime.run_task("plain task", config, store=store)
     inputs = chat_cli.RunInput()

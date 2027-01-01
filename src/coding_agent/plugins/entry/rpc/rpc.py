@@ -25,10 +25,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_core.events import RunEvent
-from coding_agent.app import run_task, submit_turn
+from coding_agent.host.runtime import run_task, submit_turn
 from coding_agent.host.config import Config
-from coding_agent.harness.services import open_store
-from coding_agent.core.export import known_keys, redact
+from coding_agent.host.services import open_store
+from coding_agent.host.session.export import known_keys, redact
 from ....cli.delta_guard import DeltaGuard
 
 from ....cli.json_events import _FIXED_STOP_REASONS, encode_line, event_record, neutralize_broken_stdout

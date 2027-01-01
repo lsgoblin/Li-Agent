@@ -82,7 +82,7 @@ def _secret_strings(value):
 
 
 def registration_context(runtime, registry, config):
-    from ..core.export import redact
+    from coding_agent.host.session.export import redact
     descriptor = runtime.descriptor
     settings = deepcopy(runtime.config_snapshot)
     secrets = tuple(_secret_strings((config.api_key, settings)))

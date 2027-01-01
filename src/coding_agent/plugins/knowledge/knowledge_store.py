@@ -10,8 +10,8 @@ import sqlite3
 import stat
 from uuid import uuid4
 
-from ...core.disk import exclusive_file_lock
-from ...core.file_access import open_regular
+from coding_agent.host.disk import exclusive_file_lock
+from coding_agent.host.file_access import open_regular
 from .api import FORMAT, Chunk, Document
 
 

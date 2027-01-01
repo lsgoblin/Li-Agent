@@ -11,7 +11,7 @@ import pytest
 import coding_agent
 from coding_agent.plugin_runtime.inventory import PACKAGES
 from coding_agent.plugin_runtime.providers import ModelTarget
-from coding_agent.harness.services import profile_plan
+from coding_agent.host.services import profile_plan
 from coding_agent.plugin_runtime.official import Installed
 from coding_agent.plugin_runtime.services import installed_services, resolve
 from coding_agent.plugin_runtime.profile import HarnessProfile
@@ -90,7 +90,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, sys.argv[1])
 import coding_agent
-from coding_agent.harness.services import profile_plan
+from coding_agent.host.services import profile_plan
 from coding_agent.plugin_runtime.profile import HarnessProfile
 
 assert Path(coding_agent.__file__).parent.parent == Path(sys.argv[1])

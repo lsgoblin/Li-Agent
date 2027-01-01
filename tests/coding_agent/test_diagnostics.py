@@ -8,14 +8,14 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent, Usage
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import render
 from coding_agent.cli.main import app as cli_app
 from coding_agent.cli.render import render_diagnostics
 from coding_agent.host.config import Config
 from coding_agent.core.context import estimate_prompt_tokens
-from coding_agent.core.session import SessionStore
-from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
 
 
 def request():
@@ -197,7 +197,7 @@ async def test_failed_diagnostic_write_prevents_model_request(tmp_path, monkeypa
             yield
 
     monkeypatch.setattr(store, "record_request", fail)
-    monkeypatch.setattr(app, "stream_chat", forbidden_stream)
+    monkeypatch.setattr(app.requests, "stream_chat", forbidden_stream)
     state = await app.run_task("task", Config(base_url="http://127.0.0.1:1", model="test-model", api_key="unused", workspace=str(tmp_path)), store=store)
     assert state.stop_reason == "model_error:OSError" and not requested
 
@@ -228,7 +228,7 @@ async def test_main_budget_records_prefix_usage_and_reverts_after_missing_usage(
             yield StreamEvent("done", finish_reason="stop")
 
     monkeypatch.setattr(store, "record_request", record)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("read note", config, store=store)
     assert state.finished and state.tokens_in == 500
     next_config = replace(config, model="second", base_url="http://127.0.0.1:2")
@@ -338,7 +338,7 @@ def test_summary_and_main_measurements_stay_separate_on_replay(tmp_path):
                                      "pytest --collect-only", "cat file | pytest", "python -c 'print(1)'"])
 def test_non_check_or_ambiguous_command_is_unknown(command):
     import json
-    from coding_agent.core.diagnostics import check_kind
+    from coding_agent.host.session.diagnostics import check_kind
 
     assert check_kind(json.dumps({"command": command})) is None
 

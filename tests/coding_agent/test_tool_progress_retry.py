@@ -95,7 +95,7 @@ async def test_retry_wait_can_be_cancelled():
 
 
 async def test_failed_bash_log_paths_do_not_hide_no_progress(tmp_path):
-    from coding_agent.harness.tool_registry import build_default_registry
+    from coding_agent.host.tool_registry import build_default_registry
     async def stream(messages, schemas):
         yield StreamEvent(kind="tool_call",tool_call_id="c",tool_name="bash",tool_args_raw='{"command":"printf error; exit 1"}')
         yield StreamEvent(kind="done",finish_reason="tool_calls")
@@ -110,9 +110,9 @@ async def test_output_observer_failure_does_not_repeat_or_stop_process(tmp_path)
 
 
 async def test_retry_after_completed_tool_and_broken_display_keeps_request_step(tmp_path,monkeypatch):
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.host.config import Config
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host.session.store import SessionStore
     attempts=[]
     async def stream(messages, schemas, **kwargs):
         attempts.append(1)

@@ -8,8 +8,8 @@ from threading import Event
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
-from coding_agent.core.session import SessionStore
+from coding_agent.host import runtime as app
+from coding_agent.host.session.store import SessionStore
 from coding_agent.sdk import AgentSession, AgentState, Config, RunEvent
 
 
@@ -32,7 +32,7 @@ async def test_create_follow_up_and_resume_with_isolated_subscriptions(config, m
         yield StreamEvent("text_delta", text=f"answer {calls}")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     session = AgentSession(replace(config, session_dir="sessions"))
     events = []
     broken_events = []
@@ -92,7 +92,7 @@ async def test_invalid_inputs_and_model_failure_are_explainable(config, monkeypa
         yield StreamEvent("text_delta", text="partial synthetic response")
         raise RuntimeError("synthetic stream error")
 
-    monkeypatch.setattr(app, "stream_chat", failing_model)
+    monkeypatch.setattr(app.requests, "stream_chat", failing_model)
     session = AgentSession(config)
     with pytest.raises(ValueError, match="非空字符串"):
         await session.submit("   ")
@@ -132,7 +132,7 @@ async def test_cancel_waits_for_stream_and_lock_then_session_can_resume(config, 
         yield StreamEvent("text_delta", text="complete")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     session = AgentSession(config)
     events = []
     session.subscribe(events.append)
@@ -178,7 +178,7 @@ async def test_repeated_caller_cancellation_waits_for_session_creation(config, m
         yield
 
     monkeypatch.setattr(SessionStore, "new_session", blocked_create)
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     session = AgentSession(config)
     events = []
     session.subscribe(events.append)

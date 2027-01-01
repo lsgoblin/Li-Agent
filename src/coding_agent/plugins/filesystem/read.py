@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from ...core.file_access import open_regular
+from coding_agent.host.file_access import open_regular
 
-from coding_agent.core.disk import run_disk
-from coding_agent.core.safety import Decision, SafetyPolicy, protected
+from coding_agent.host.disk import run_disk
+from coding_agent.host.safety import Decision, SafetyPolicy, protected
 
 from agent_core.tools import Tool, ToolResult
 

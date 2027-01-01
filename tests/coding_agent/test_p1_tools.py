@@ -8,13 +8,13 @@ import sys
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
-from coding_agent.core.safety import project_only
-from coding_agent.core.shell.local_bash import linux_backend
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.safety import project_only
+from coding_agent.host.shell.local_bash import linux_backend
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.tool_registry import build_default_registry
 from coding_agent.plugins.shell.bash import execute
 
 
@@ -135,7 +135,7 @@ async def test_project_only_approval_stays_scoped(tmp_path, monkeypatch):
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("仅在项目内写入。", config, store=store)
     for _ in range(2):
         assert state.stop_reason == "requires_approval"
@@ -149,7 +149,7 @@ async def test_project_only_approval_stays_scoped(tmp_path, monkeypatch):
 @pytest.mark.parametrize("name", ["ls", "custom_list"])
 async def test_scoped_registry_does_not_expose_extension(tmp_path, monkeypatch, name):
     from agent_core.tools import Tool
-    from coding_agent.core.extensions import ExtensionRuntime
+    from coding_agent.host.extensions import ExtensionRuntime
 
     extension = ExtensionRuntime(path=tmp_path / "plugin.py")
     extension.tools.register(Tool(name, "extension ls", {"type": "object"}))
@@ -162,7 +162,7 @@ async def test_scoped_registry_does_not_expose_extension(tmp_path, monkeypatch, 
         yield StreamEvent("text_delta", text="done")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     for task in ("查看文件", "仅在项目内写入"):
         await app.run_task(task, config, store=SessionStore(tmp_path / "sessions"), extension_runtime=extension)
     # Official names remain reserved even when the search plugin is disabled.

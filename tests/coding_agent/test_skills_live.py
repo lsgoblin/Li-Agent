@@ -9,9 +9,9 @@ from uuid import uuid4
 
 import pytest
 
-from coding_agent import app
-from coding_agent.core.export import redact
-from coding_agent.core.session import SessionStore
+from coding_agent.host import runtime as app
+from coding_agent.host.session.export import redact
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.mark.parametrize("explicit", [False, True], ids=["auto", "explicit-hidden"])
@@ -31,12 +31,12 @@ async def test_skills_real_api(api_config, monkeypatch, tmp_path, explicit):
     config = replace(api_config, workspace=str(work), no_skills=True, skill_paths=(str(skill_root),),
                      session_dir=str(evidence / "sessions"), max_steps=12, use_summary=False)
     requests, events = [], []
-    original = app.stream_chat
+    original = app.requests.stream_chat
     async def capture(messages, tools, **kwargs):
         requests.append(deepcopy(messages))
         async for event in original(messages, tools, **kwargs):
             yield event
-    monkeypatch.setattr(app, "stream_chat", capture)
+    monkeypatch.setattr(app.requests, "stream_chat", capture)
     def observe(event):
         if event.kind in ("tool_start", "tool_end", "run_end"):
             events.append({"kind": event.kind, "step": event.step, "data": str(event.data)})

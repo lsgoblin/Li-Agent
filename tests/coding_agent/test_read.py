@@ -1,6 +1,6 @@
 import pytest
 
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.tool_registry import build_default_registry
 
 
 async def test_read_returns_numbered_range(tmp_path):

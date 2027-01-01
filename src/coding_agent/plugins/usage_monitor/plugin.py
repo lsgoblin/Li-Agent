@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from ...core.metrics import usage_totals
+from coding_agent.host.metrics import usage_totals
 from coding_agent.plugin_runtime.catalog import CommandAction
 
 

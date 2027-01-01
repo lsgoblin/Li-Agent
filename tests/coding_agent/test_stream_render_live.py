@@ -6,7 +6,7 @@ from io import StringIO
 
 from rich.console import Console
 
-from coding_agent.app import run_task
+from coding_agent.host.runtime import run_task
 from coding_agent.cli import render
 
 

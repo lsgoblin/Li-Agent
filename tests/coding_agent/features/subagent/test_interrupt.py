@@ -6,10 +6,10 @@ from threading import Event
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host import runtime as app
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent.api import list_children, stop_child
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
@@ -40,7 +40,7 @@ async def test_cancelled_stream_cannot_submit_late_tool(tmp_path, monkeypatch, m
                 closed.set()
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     if mode == "timeout":
         monkeypatch.setattr(app, "DELEGATION_TIMEOUT", .8)
     turn = asyncio.create_task(app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval))
@@ -108,7 +108,7 @@ async def test_cancel_at_tool_boundary(tmp_path, monkeypatch, storage, point):
     monkeypatch.setattr(store, "begin_tools", begin_tools)
     monkeypatch.setattr(store, "append_step", checkpoint)
     monkeypatch.setattr(Security, "record", audit)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     run = asyncio.create_task(app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval))
     try:
         assert await asyncio.to_thread(entered.wait, 5)

@@ -77,7 +77,7 @@ os.environ.update(HOME=str(home), USERPROFILE=str(home), TERM="xterm-256color")
 from typer.testing import CliRunner
 import coding_agent
 from coding_agent.cli import main
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.sdk import AgentSession
 
 if source:

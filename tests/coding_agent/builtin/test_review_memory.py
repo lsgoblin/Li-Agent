@@ -10,12 +10,12 @@ import shutil
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.commands import dispatch
 from coding_agent.cli import chat
 from coding_agent.plugins.memory.commands import manage
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.sdk import AgentSession
 from tests.coding_agent.test_delegation import configuration, tool
 
@@ -26,7 +26,7 @@ def host(tmp_path, monkeypatch):
     (home / ".coding-agent").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
     workspace = tmp_path / "repo"
-    shutil.copytree(Path(app.__file__).parent / "host", workspace / "host",
+    shutil.copytree(Path(app.__file__).parent, workspace / "host",
                     ignore=shutil.ignore_patterns("__pycache__"))
     (workspace / "calc.py").write_text("def ratio(a, b):\n    return a / b\n")
     return replace(configuration(workspace), session_dir=str(tmp_path / "sessions"), discovery_tools=True)
@@ -60,7 +60,7 @@ async def test_review_copy(host, entry, monkeypatch):
             yield StreamEvent("text_delta", text=reports[-1])
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     if entry == "chat":
         class Script:
             commands = iter(["/review calc.py", None, "/exit"])
@@ -142,7 +142,7 @@ async def test_memory_actual_request_and_late_revocation(host, monkeypatch):
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     assert (await app.run_task("remember", config)).finished
     assert (await app.run_task("before confirmation", config)).finished
     assert "build with make" not in seen[-1]

@@ -6,10 +6,10 @@ from dataclasses import replace
 import json
 
 import pytest
-from coding_agent.harness import runtime as harness_runtime
+from coding_agent.host import lifecycle as harness_runtime
 
-from coding_agent import app
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host import runtime as app
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.core.context import group_messages
 
 

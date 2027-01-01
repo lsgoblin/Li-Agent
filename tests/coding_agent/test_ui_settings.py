@@ -8,7 +8,7 @@ import pytest
 from agent_core.state import AgentState
 from coding_agent.host.config import Config
 from coding_agent.core import ui_settings as uis
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from dataclasses import replace
 
 

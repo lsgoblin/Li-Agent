@@ -8,7 +8,7 @@ import re
 import pytest
 
 from agent_core.state import AgentState
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 def snapshot(task="检查文件"):

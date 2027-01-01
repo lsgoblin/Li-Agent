@@ -6,15 +6,15 @@ import sys
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.tool_registry import build_default_registry
 
 
 def test_shared_execution_loads_without_plugins():
     subprocess.run([sys.executable, "-c", """
 import sys
-from coding_agent.core import file_access, output_accumulator
-from coding_agent.core.shell import execution, local_bash
-assert not any(name.startswith(("coding_agent.builtin", "coding_agent.harness")) for name in sys.modules)
+from coding_agent.host import file_access, output_accumulator
+from coding_agent.host.shell import execution, local_bash
+assert not any(name.startswith(("coding_agent.host.catalog", "coding_agent.host.lifecycle", "coding_agent.plugins")) for name in sys.modules)
 """], check=True)
 
 
@@ -44,8 +44,8 @@ async def test_host_fields_cannot_be_supplied_by_model(tmp_path):
 
 def test_legacy_exports_are_canonical_objects():
     from coding_agent.core import tools
-    from coding_agent.core.shell.bash_options import BashOptions
-    from coding_agent.core.shell.local_bash import create_local_bash_operations
+    from coding_agent.host.shell.bash_options import BashOptions
+    from coding_agent.host.shell.local_bash import create_local_bash_operations
     from coding_agent.plugins.shell.bash import create_bash_tool
 
     assert tools.build_default_registry is build_default_registry

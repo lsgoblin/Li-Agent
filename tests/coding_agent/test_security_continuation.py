@@ -10,15 +10,15 @@ from urllib.parse import quote
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.export import OutputFilter, escape
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security, security_report
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.tool_registry import build_default_registry
-from coding_agent.core.shell.bash_options import BashOptions
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.session.export import OutputFilter, escape
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security, security_report
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.tool_registry import build_default_registry
+from coding_agent.host.shell.bash_options import BashOptions
+from coding_agent.host.builder import AgentBuilder
 
 
 @pytest.fixture
@@ -88,7 +88,7 @@ async def test_actual_dispatch_limits_and_audit(config, monkeypatch):
                           tool_args_raw='{"path":"data"}')
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("read twice", config, store=store)
     assert len(requests) == 2 and "[REDACTED]" in repr(requests[1])
     report = security_report(store, state.session_id)
@@ -140,7 +140,7 @@ async def test_audit_write_failure_and_stop(config, monkeypatch, caplog):
     marker = Path.home() / ".coding-agent/STOP"
     marker.parent.mkdir(parents=True, exist_ok=True)
     marker.touch()
-    monkeypatch.setattr(app, "stream_chat", lambda *a, **k: pytest.fail("unexpected request"))
+    monkeypatch.setattr(app.requests, "stream_chat", lambda *a, **k: pytest.fail("unexpected request"))
     state = await app.run_task("hello", replace(config, security_audit=False), store=store)
     assert state.stop_reason != "done"
 
@@ -152,7 +152,7 @@ def test_html_and_bidi():
 async def test_attachment_confirmation_at_local_endpoint(config, tmp_path):
     """Use actual HTTP to count deliveries. The endpoint only acknowledges transport."""
     web = pytest.importorskip("aiohttp.web")
-    from coding_agent.core.images import load_image
+    from coding_agent.host.images import load_image
     from test_image_input import _png
 
     seen = []

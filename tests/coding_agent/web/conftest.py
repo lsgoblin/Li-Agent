@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 
 
 @pytest.fixture

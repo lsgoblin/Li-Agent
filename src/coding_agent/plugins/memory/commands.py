@@ -7,12 +7,12 @@ from secrets import token_hex
 from time import monotonic
 
 from . import project as memory
-from ...core.disk import run_disk
-from ...core.export import redact, safe_text
+from coding_agent.host.disk import run_disk
+from coding_agent.host.session.export import redact, safe_text
 from .notes import NoteError
-from ...core.safety import project_only
+from coding_agent.host.safety import project_only
 from .api import Proposal, extract, forget, propose, recall, resolve
-from ...harness.preset import apply_preset
+from coding_agent.host.presets import apply_preset
 from ...plugin_runtime.discovery import configured
 
 USAGE = """项目长期记忆用法（需启用 builtin.memory 并授权当前项目，先打开持久会话）

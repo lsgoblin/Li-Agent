@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from platform import system
 
-from ..core.shell.local_bash import resolve_bash
+from coding_agent.host.shell.local_bash import resolve_bash
 
 
 @dataclass(frozen=True)

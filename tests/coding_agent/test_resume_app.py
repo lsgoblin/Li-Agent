@@ -12,12 +12,12 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
-from coding_agent import app
-from coding_agent.app import resume_task, run_task
+from coding_agent.host import runtime as app
+from coding_agent.host.runtime import resume_task, run_task
 from coding_agent.cli.main import app as cli
 from coding_agent.host.config import Config
 from coding_agent.core.context import estimate_prompt_tokens, group_messages
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.fixture
@@ -69,7 +69,7 @@ def test_cli_context_recovery_preserves_pairs_and_usage(recovery_session, monkey
         yield StreamEvent("usage", usage=Usage(30, 5))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     runner = CliRunner()
     args = [saved.session_id, "--sessions-dir", str(store.root)]
     directory = store.root.name if relative else str(store.root)
@@ -109,7 +109,7 @@ def test_diagnose_omits_recovery_hint_for_oversize_arguments(recovery_session, t
         )
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     runner = CliRunner()
     with monkeypatch.context() as run_env:
         run_env.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "16000")
@@ -134,7 +134,7 @@ def test_diagnose_omits_recovery_hint_for_oversize_arguments(recovery_session, t
 def test_cli_context_recovery_can_still_overflow(recovery_session, monkeypatch):
     store, saved = recovery_session
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "36001")
-    monkeypatch.setattr(app, "stream_chat", lambda *args, **kwargs: pytest.fail("over-budget request"))
+    monkeypatch.setattr(app.requests, "stream_chat", lambda *args, **kwargs: pytest.fail("over-budget request"))
     result = CliRunner().invoke(cli, [
         "resume", saved.session_id, "--sessions-dir", str(store.root),
         "--no-skills", "--no-stream", "--recover-context",

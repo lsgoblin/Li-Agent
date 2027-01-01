@@ -4,8 +4,8 @@ import os
 import pytest
 
 from coding_agent.plugins.shell import bash
-from coding_agent.core.shell import local_bash
-from coding_agent.core.shell.bash_options import BashOptions, context_binding, resolve_context
+from coding_agent.host.shell import local_bash
+from coding_agent.host.shell.bash_options import BashOptions, context_binding, resolve_context
 
 
 @pytest.mark.parametrize("field", ["sandbox_tmp_bytes", "sandbox_file_bytes", "sandbox_max_processes"])

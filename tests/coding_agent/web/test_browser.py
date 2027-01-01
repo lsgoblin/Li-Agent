@@ -7,10 +7,10 @@ import re
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.plugins.browser.browser import Browser, ARGUMENTS
-from coding_agent.core.images import validate_tool_images
-from coding_agent.core.session import SessionStore
+from coding_agent.host.images import validate_tool_images
+from coding_agent.host.session.store import SessionStore
 from .conftest import build
 
 pw = pytest.importorskip("playwright.async_api")
@@ -141,7 +141,7 @@ async def test_three_tools_and_screenshot_loop(host, sites, monkeypatch):
             yield StreamEvent("text_delta", text="ok")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("inspect", host, on_event=events.append)
     assert state.finished and len(calls) == 5
     assert "[1] Title  " + url + "/article" in calls[1][-1]["content"]

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from agent_ai.tokenization import FLASH, FlashCounter, _assets
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, compact
 from evals.token_baseline import TOOLS, cases, history
@@ -31,12 +31,12 @@ def policy():
 def test_opt_in_and_invalid_files(monkeypatch, tmp_path):
     config = Config(api_key="test", base_url="https://example.invalid", model=FLASH)
     monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
-    assert app._context_policy(config).counter is None
+    assert app.requests.context_policy(config).counter is None
     monkeypatch.setenv("AGENT_DEEPSEEK_TOKENIZER_DIR", str(tmp_path))
-    assert app._context_policy(replace(config, model=FLASH + "-other")).counter is None
+    assert app.requests.context_policy(replace(config, model=FLASH + "-other")).counter is None
     for file in ("chat_template.jinja", "tokenizer.json"):
         (tmp_path / file).write_text("invalid")
-        policy = app._context_policy(config)
+        policy = app.requests.context_policy(config)
         assert policy.counter is not None
         assert policy.estimate_with_source([TASK], TOOLS) == BASE.estimate_with_source([TASK], TOOLS)
 

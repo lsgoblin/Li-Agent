@@ -13,11 +13,11 @@ from agent_core.loop import run, tool_message
 from agent_core.tools import Tool, ToolPersistenceError, ToolRegistry, ToolResult, current_tool_call_id
 from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.runner import run_turn
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.runner import run_turn
 from coding_agent.host.events import PluginEvents
 
 

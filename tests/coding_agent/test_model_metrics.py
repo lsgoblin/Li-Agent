@@ -12,11 +12,11 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from agent_ai.openai_compatible import parse_usage
-from coding_agent.app import run_task, resume_task, switch_model, session_config
+from coding_agent.host.runtime import run_task, resume_task, switch_model, session_config
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
-from coding_agent.core.metrics import usage_totals
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.metrics import usage_totals
 from coding_agent.cli.chat import check_open, new_prompt
 from coding_agent.cli.status import ChatStatus, metrics_text
 from prompt_toolkit.utils import get_cwidth

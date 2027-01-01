@@ -1,7 +1,7 @@
 import json
 
 from agent_core.tools import Tool, ToolResult
-from ...core.disk import run_disk
+from coding_agent.host.disk import run_disk
 from .notes import MAX_TEXT, NoteError, checked_text, decode
 
 

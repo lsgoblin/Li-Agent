@@ -68,7 +68,7 @@ class Network:
 
     def check_payload(self, value):
         """Reject known host credentials before DNS or transmitting tool-controlled data."""
-        from coding_agent.core.export import known_keys, _variants
+        from coding_agent.host.session.export import known_keys, _variants
 
         names = ("AGENT_API_KEY", "AGENT_RPC_TOKEN", "LI_AGENT_TAVILY_SEARCH_KEY", "LI_AGENT_DEEPSEEK_SEARCH_KEY")
         keys = [*known_keys(self.config), *(os.environ.get(name, "").strip() for name in names)]

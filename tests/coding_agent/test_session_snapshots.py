@@ -2,11 +2,11 @@
 
 import pytest
 
-from coding_agent import app
-from coding_agent.harness import builder
+from coding_agent.host import runtime as app
+from coding_agent.host import builder
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from test_session_recovery import tool_state
 
 

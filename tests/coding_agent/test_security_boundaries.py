@@ -8,14 +8,14 @@ import sys
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.approval import StaleApprovalError
-from coding_agent.core.safety import Decision, SafetyPolicy
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.session.approval import StaleApprovalError
+from coding_agent.host.safety import Decision, SafetyPolicy
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.tool_registry import build_default_registry
 from coding_agent.plugins.shell import bash
-from coding_agent.core.shell import local_bash
-from coding_agent.core import file_access
-from coding_agent.core.shell.bash_options import BashOptions
+from coding_agent.host.shell import local_bash
+from coding_agent.host import file_access
+from coding_agent.host.shell.bash_options import BashOptions
 from test_approval import paused
 
 
@@ -177,7 +177,7 @@ def test_private_session_creation_and_redirect(tmp_path):
 def test_export_encodings_and_terminal():
     from base64 import b64encode
     from urllib.parse import quote
-    from coding_agent.core.export import redact
+    from coding_agent.host.session.export import redact
     from coding_agent.cli.render import terminal_text
     from coding_agent.cli.transcript import safe_text
 
@@ -200,7 +200,7 @@ async def test_budget_reaps_late_writer(tmp_path):
 
 
 def test_wheel_replaced_between_inspection_and_extract(tmp_path, monkeypatch):
-    from coding_agent.core import packages
+    from coding_agent.host import packages
     from test_packages import make_wheel
 
     monkeypatch.setenv("HOME", str(tmp_path))
@@ -233,7 +233,7 @@ async def test_stdio_frame_limits(tmp_path):
 
 
 async def test_prepared_call_is_single_use(tmp_path):
-    from coding_agent.harness.builder import AgentBuilder
+    from coding_agent.host.builder import AgentBuilder
 
     config = Config("synthetic", "https://example.invalid", "test", workspace=str(tmp_path))
     runtime = await AgentBuilder.build(config)
@@ -246,7 +246,7 @@ async def test_prepared_call_is_single_use(tmp_path):
 
 
 async def test_stop_marker_revokes_prepared_operation(tmp_path, monkeypatch, caplog):
-    from coding_agent.harness.builder import AgentBuilder
+    from coding_agent.host.builder import AgentBuilder
 
     monkeypatch.setenv("HOME", str(tmp_path))
     marker = tmp_path / ".coding-agent/STOP"

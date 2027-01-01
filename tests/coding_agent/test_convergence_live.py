@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 
 
 async def test_convergence_live_delivery(api_config, tmp_path, monkeypatch):
@@ -12,14 +12,14 @@ async def test_convergence_live_delivery(api_config, tmp_path, monkeypatch):
     for n in range(1, 17):
         (tmp_path / f"{n}.txt").write_text(f"批次 {n} 金额 {n} 元", encoding="utf-8")
     requests = []
-    stream = app.stream_chat
+    stream = app.requests.stream_chat
 
     async def observe(messages, schemas, **kwargs):
         requests.append("运行提示：" in messages[-1]["content"])
         async for event in stream(messages, [s for s in schemas if s["function"]["name"] == "read"], **kwargs):
             yield event
 
-    monkeypatch.setattr(app, "stream_chat", observe)
+    monkeypatch.setattr(app.requests, "stream_chat", observe)
     state = await app.run_task(
         "执行逐批审计。严格每轮只调用一次 read，只传 path。先依次读 1.txt 到 16.txt 共16份文件，"
         "第17轮和第18轮各再读一次 16.txt，要求末笔必须有三次独立读取记录。"

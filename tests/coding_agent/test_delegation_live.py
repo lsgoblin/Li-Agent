@@ -8,10 +8,10 @@ from uuid import uuid4
 
 import pytest
 
-from coding_agent import app
-from coding_agent.core.security import security_report
-from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.core.shell.bash_options import BashOptions
+from coding_agent.host import runtime as app
+from coding_agent.host.security import security_report
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
+from coding_agent.host.shell.bash_options import BashOptions
 from coding_agent.plugins.subagent.api import list_children, stop_child
 
 

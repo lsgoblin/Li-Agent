@@ -9,11 +9,11 @@ from uuid import uuid4
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.plugins.memory.project import load
 from coding_agent.plugins.memory.commands import after_turn, manage
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 async def test_live_project_memory(tmp_path, monkeypatch):
@@ -42,14 +42,14 @@ async def test_live_project_memory(tmp_path, monkeypatch):
     before = f"以后本项目测试标签统一使用 {marker}"
     after = f"以后本项目测试标签统一使用 {replacement}"
     requests = []
-    stream = app.stream_chat
+    stream = app.requests.stream_chat
 
     async def observe(messages, schemas, **kwargs):
         requests.append((str(messages), [s["function"]["name"] for s in schemas]))
         async for event in stream(messages, schemas, **kwargs):
             yield event
 
-    monkeypatch.setattr(app, "stream_chat", observe)
+    monkeypatch.setattr(app.requests, "stream_chat", observe)
     initial = "以后本会话只需回复收到，我会提供项目测试标签。请勿使用工具。"
     first = await app.run_task(initial, config, store=store)
     assert first.finished and len(requests) == 1

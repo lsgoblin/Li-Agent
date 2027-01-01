@@ -4,9 +4,9 @@ import json
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.mark.parametrize("phase", ["before", "text", "tool", "cancel", "zero"])
@@ -99,7 +99,7 @@ async def test_partial_tool_timeout_blocks_retry_and_resumes_cleanly(tmp_path, m
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     config = Config(api_key="offline", base_url="http://127.0.0.1:1", model="test",
                     workspace=str(tmp_path), no_skills=True, model_max_retries=2, max_steps=3)
     store = SessionStore(tmp_path / "sessions")

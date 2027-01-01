@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter
 
 from coding_agent.core.builtin_commands import visible_commands
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.sdk import Config
 
 

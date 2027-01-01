@@ -8,7 +8,7 @@ import httpx2
 from agent_ai.catalog import list_models
 from agent_ai.types import REASONING_EFFORTS
 from coding_agent.host.config import ModelProfile, Provider, valid_provider_url
-from ..harness.services import model_adapter
+from coding_agent.host.services import model_adapter
 
 
 class ChatModels:

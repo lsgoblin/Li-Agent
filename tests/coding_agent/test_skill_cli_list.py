@@ -9,7 +9,7 @@ from coding_agent.cli import chat as chat_module
 from coding_agent.cli.chat import COMMANDS, CommandCompleter
 from coding_agent.cli.skill_view import SkillCache, format_skill_list
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.core.skills import Skill, SkillCatalog, SkillDiagnostic, discover_skills
 from tests.coding_agent.test_chat import script_input
 from tests.coding_agent.test_skills import skill_file

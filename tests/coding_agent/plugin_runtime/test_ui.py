@@ -14,11 +14,11 @@ from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 from agent_core.tools import ToolResult
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat
 from coding_agent.cli.plugin_ui import ChatPluginUI
 from coding_agent.cli.status import ChatStatus
-from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension
+from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
 from coding_agent.core.ui_settings import DEFAULT_UI
 from coding_agent.sdk import AgentSession, Config
 from tests.coding_agent.test_rpc import make_server, records, text_stream
@@ -53,7 +53,7 @@ def register(ctx):
     ctx.commands.register("askui", "ask", ask)
     ctx.events.on("agent_start", ask)
 """)
-    monkeypatch.setattr(app, "stream_chat", text_stream("ok"))
+    monkeypatch.setattr(app.requests, "stream_chat", text_stream("ok"))
     config = Config(api_key="secret", base_url="http://127.0.0.1:1", model="test", workspace=str(tmp_path),
                     session_dir=str(tmp_path / "sessions"), plugin_grants={"user:demo": grants},
                     trust_project_extensions=True)

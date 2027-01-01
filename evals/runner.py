@@ -13,10 +13,10 @@ import shutil
 import tempfile
 from typing import Any
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
-from coding_agent.core.shell.execution import execute as execute_command
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.shell.execution import execute as execute_command
 
 
 EVAL_ROOT = Path(__file__).resolve().parent

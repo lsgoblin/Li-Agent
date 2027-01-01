@@ -13,10 +13,10 @@ from rich.console import Console
 
 from agent_ai.types import StreamEvent
 from agent_core.tools import ToolRegistry
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 @pytest.mark.parametrize("full_screen", [False, True])
@@ -54,7 +54,7 @@ async def test_chat_step_limit_preserves_other_stops(monkeypatch, tmp_path, full
         tool = get_tool(registry, name)
         return replace(tool, execute=interrupt) if name == "write" else tool
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     monkeypatch.setattr(ToolRegistry, "get", get)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         task = asyncio.create_task(cli.chat(config, full_screen=full_screen))

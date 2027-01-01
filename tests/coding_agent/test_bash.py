@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.harness.tool_registry import build_default_registry
-from coding_agent.core.shell import execution as bash_module
+from coding_agent.host.tool_registry import build_default_registry
+from coding_agent.host.shell import execution as bash_module
 
 
 def python_command(tmp_path, source, name="run.py"):
@@ -52,7 +52,7 @@ async def test_bash_decodes_native_chinese_output(tmp_path):
 
 
 def test_truncated_utf8_keeps_character_boundaries():
-    from coding_agent.core.output_accumulator import truncate_tail
+    from coding_agent.host.output_accumulator import truncate_tail
     output = truncate_tail("中文" * 8, max_bytes=10)
     assert output["content"] == "文中文"
     assert output["last_line_partial"]
@@ -168,7 +168,7 @@ def child_command(tmp_path):
 
 @pytest.mark.parametrize("omitted", [True, False])
 async def test_bash_timeout_kills_child_tree(tmp_path, monkeypatch, omitted):
-    monkeypatch.setattr("coding_agent.core.shell.execution.DEFAULT_TIMEOUT", 2)
+    monkeypatch.setattr("coding_agent.host.shell.execution.DEFAULT_TIMEOUT", 2)
     command = child_command(tmp_path)
     bash = build_default_registry(str(tmp_path)).get("bash")
 

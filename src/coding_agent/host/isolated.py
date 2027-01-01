@@ -10,8 +10,8 @@ import re
 from agent_core import tools as api
 from coding_agent.host.catalog import RESERVED_TOOLS
 from coding_agent.host.config import read_settings
-from coding_agent.core.disk import run_disk
-from coding_agent.core.shell.local_bash import linux_backend
+from coding_agent.host.disk import run_disk
+from coding_agent.host.shell.local_bash import linux_backend
 from coding_agent.plugin_runtime.discovery import discover
 
 
@@ -109,7 +109,7 @@ async def _exchange(argv, payload):
 async def _call(config, item, pin, name, /, **arguments):
     try:
         argv = await run_disk(_prepare, config, item, pin)
-        from coding_agent.core.export import known_keys, mask_known
+        from coding_agent.host.session.export import known_keys, mask_known
         keys = (*known_keys(config), *await run_disk(config.export_secrets_from_env))
         packed = json.dumps(arguments, ensure_ascii=False, allow_nan=False)
         if mask_known(packed, keys) != packed or mask_known(arguments, keys) != arguments:

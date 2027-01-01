@@ -9,8 +9,8 @@ from time import monotonic
 
 from agent_core.tools import ToolResult
 
-from ...core.approval import StaleApprovalError
-from ...core.disk import run_disk
+from coding_agent.host.session.approval import StaleApprovalError
+from coding_agent.host.disk import run_disk
 from ...plugin_runtime.diagnostics import ExtensionDiagnostic
 from coding_agent.plugin_runtime.catalog import ToolInfo
 from .tools import create_mcp_tool, digest, render_response
@@ -174,7 +174,7 @@ async def prepare_approved(config, stack, request, counts):
         consumed = True
         result = await connection._call_approved(key, args)
         if connection.stop.is_set():
-            from ...core.session import UncertainSessionError
+            from coding_agent.host.session.store import UncertainSessionError
             raise UncertainSessionError(result.content + " 已保留未决记录，禁止重放。")
         return result
 

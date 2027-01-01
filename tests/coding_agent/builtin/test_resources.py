@@ -6,7 +6,7 @@ import pytest
 from coding_agent.host.config import Config
 from coding_agent.core.prompt_templates import discover_prompt_templates, expand_prompt_input
 from coding_agent.core.skills import discover_skills, expand_skill_input
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 
 
 async def test_resources_are_independent_and_disabled_catalog_cannot_be_borrowed(tmp_path, monkeypatch):

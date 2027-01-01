@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from .images import strip_image_payloads
+from coding_agent.host.images import strip_image_payloads
 
 
 SOURCE_POLICY = (

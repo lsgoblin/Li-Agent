@@ -13,8 +13,8 @@ from typer.testing import CliRunner
 from agent_core.state import AgentState
 from coding_agent.cli import chat as chat_cli, main as cli
 from coding_agent.host.config import Config, StartupEnv
-from coding_agent.core.disk import exclusive_file_lock
-from coding_agent.core.session import SessionStore
+from coding_agent.host.disk import exclusive_file_lock
+from coding_agent.host.session.store import SessionStore
 from coding_agent.core.skill_settings import remember_project_trust, resolve_skill_settings
 
 

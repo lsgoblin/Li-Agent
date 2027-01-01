@@ -9,7 +9,7 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.theme import Theme
 
-from coding_agent.core.export import mcp_arguments, safe_text, redact
+from coding_agent.host.session.export import mcp_arguments, safe_text, redact
 from coding_agent.host.config import Config
 from coding_agent.core.ui_settings import DEFAULT_UI
 from .edit_diff import EditDiff
@@ -97,7 +97,7 @@ class Transcript:
         self._stable_cache = None
 
     def restore_history(self, messages):
-        from coding_agent.core.skill_message import display_user_message
+        from coding_agent.host.session.input_history import display_user_message
 
         pending = {}
         secrets = Config.export_secrets_from_env()
@@ -143,7 +143,7 @@ class Transcript:
     def user(self, text, images=None):
         suffix = ""
         if images:
-            from coding_agent.core.images import display_marker
+            from coding_agent.host.images import display_marker
             suffix = "\n" + display_marker(images)
         self.blocks.append({"kind": "user", "text": f"你 > {text}{suffix}"})
         self.version += 1

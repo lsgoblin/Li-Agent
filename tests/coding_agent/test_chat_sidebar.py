@@ -9,7 +9,7 @@ from prompt_toolkit.output import DummyOutput
 from agent_core.tools import ToolResult
 from coding_agent.cli.chat import new_prompt
 from coding_agent.core.context import CompactPolicy, PROMPT_CATEGORIES, prompt_breakdown
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 class ResizableOutput(DummyOutput):

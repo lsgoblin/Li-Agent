@@ -5,8 +5,8 @@ from dataclasses import replace
 from functools import partial
 
 from agent_core.tools import Tool
-from ...core.shell.bash_input import DEFAULT_TIMEOUT, MAX_TIMEOUT
-from ...core.shell.execution import execute
+from coding_agent.host.shell.bash_input import DEFAULT_TIMEOUT, MAX_TIMEOUT
+from coding_agent.host.shell.execution import execute
 
 SCHEMA = {
     "type": "object",

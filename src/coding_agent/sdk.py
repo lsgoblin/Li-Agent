@@ -13,9 +13,9 @@ from typing import Any
 from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState
 
-from .app import resume_task, run_task, submit_turn
+from coding_agent.host.runtime import resume_task, run_task, submit_turn
 from coding_agent.host.config import Config
-from .harness.services import open_store
+from coding_agent.host.services import open_store
 from coding_agent.plugin_runtime.profile import HarnessProfile, Service
 
 __all__ = ["AgentSession", "AgentState", "Config", "RunEvent", "HarnessProfile", "Service"]

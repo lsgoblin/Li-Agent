@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from .project_rules import RULE_NAMES, project_rules
+from coding_agent.host.project_rules import RULE_NAMES, project_rules
 
 __all__ = ["RULE_NAMES", "project_rules", "build_system_prompt", "build_prompt_sections"]
 

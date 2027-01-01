@@ -13,8 +13,8 @@ from rich.text import Text
 import coding_agent.cli.chat as chat_cli
 from coding_agent.cli import welcome
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 class ResizableOutput(DummyOutput):

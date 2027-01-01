@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.core.skills import discover_skills, SkillCatalog
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.tool_registry import build_default_registry
 from coding_agent.plugins.filesystem.read import execute
 from coding_agent.plugins.filesystem.write import execute as write
 from tests.coding_agent.test_skill_discovery import environment, write as make_skill

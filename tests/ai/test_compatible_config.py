@@ -4,7 +4,7 @@ import pytest
 
 from agent_ai.openai_compatible import stream_chat
 from coding_agent.host.config import Config
-from coding_agent.core.export import redact
+from coding_agent.host.session.export import redact
 
 
 @pytest.fixture(autouse=True)

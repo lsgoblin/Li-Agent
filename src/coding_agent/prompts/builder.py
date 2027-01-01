@@ -6,7 +6,7 @@ from coding_agent.host.contributions import register_prompts
 from coding_agent.host.policy import selected
 from coding_agent.plugin_runtime.inventory import OPERATIONS
 from coding_agent.host.catalog import TOOL_GROUPS
-from ..core.project_rules import project_rules
+from coding_agent.host.project_rules import project_rules
 from .registry import PromptRegistry
 from .runtime import Environment
 
@@ -90,7 +90,7 @@ def build_preview(workspace, tool_names, bash_path, input_budget, catalog=None, 
     if scoped:
         registry.add("host", "scope", "用户限定仅在工作区内写入。脚本、重定向、缓存、临时文件和清理也必须在工作区内，禁止写入 /tmp。",
                      order=40)
-    from ..core.extensions import extensions_authorized
+    from coding_agent.host.extensions import extensions_authorized
     if extensions is not None and extensions_authorized(extensions, config):
         for runtime in extensions._runtimes():
             for prompt in tuple(runtime.prompts.values()):

@@ -12,14 +12,14 @@ from pathlib import Path
 import typer
 
 from coding_agent.host.version import __version__
-from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
+from coding_agent.host.runtime import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
 from coding_agent.host.config import Config, StartupEnv, load_model_prices, project_root, startup_profile
-from coding_agent.core.images import load_images
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.services import open_store, profile_plan
+from coding_agent.host.images import load_images
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.services import open_store, profile_plan
 from coding_agent.host.profiles import read_profile, requested_profile
-from coding_agent.core.export import redact
-from coding_agent.core.approval import StaleApprovalError
+from coding_agent.host.session.export import redact
+from coding_agent.host.session.approval import StaleApprovalError
 from .approval_choice import choose_approval
 from .render import approval_text, terminal_text
 
@@ -617,7 +617,7 @@ def diagnose_command(session_id: str, sessions_dir: str | None = _SESSIONS_DIR,
     with _offline_store(sessions_dir) as store:
         if security:
             import json
-            from coding_agent.core.security import security_report
+            from coding_agent.host.security import security_report
             typer.echo(json.dumps(security_report(store, session_id), separators=(",", ":")))
             return
         render_diagnostics(store.diagnostics(session_id), sessions_dir=store.root if sessions_dir is not None else None)
@@ -772,7 +772,7 @@ def packages_install(
     executable: bool = typer.Option(False, "--executable", help="同时提取扩展入口，安装时不运行"),
 ) -> None:
     """安装或升级本地 wheel。"""
-    from coding_agent.core.packages import install
+    from coding_agent.host.packages import install
     with _command_errors(OSError, ValueError):
         info = install(wheel, scope=scope, workspace=workspace, executable=executable, expected_sha256=digest,
                        public_key=public_key, signature=signature)
@@ -791,7 +791,7 @@ def packages_update(
     executable: bool = typer.Option(False, "--executable", help="同时提取新版扩展入口"),
 ) -> None:
     """安装新版本；失败时保留原版本。"""
-    from coding_agent.core.packages import update
+    from coding_agent.host.packages import update
     with _command_errors(OSError, ValueError):
         info = update(name, wheel, scope=scope, workspace=workspace, executable=executable, expected_sha256=digest,
                        public_key=public_key, signature=signature)
@@ -805,7 +805,7 @@ def packages_enable(
     workspace: str = _PACKAGE_WORKSPACE,
 ) -> None:
     """选择启用包的扩展入口，加载仍需项目扩展授权。"""
-    from coding_agent.core.packages import enable
+    from coding_agent.host.packages import enable
     with _command_errors(OSError, ValueError):
         info = enable(name, scope=scope, workspace=workspace)
     console.print(f"已启用 {info.name} {info.active}（{info.scope}）；项目必须另获扩展授权。", markup=False)
@@ -819,7 +819,7 @@ def packages_pin(
     workspace: str = _PACKAGE_WORKSPACE,
 ) -> None:
     """把活动版本固定为已安装的指定版本。"""
-    from coding_agent.core.packages import pin
+    from coding_agent.host.packages import pin
     with _command_errors(OSError, ValueError):
         info = pin(name, version, scope=scope, workspace=workspace)
     console.print(f"已固定 {info.name} {info.active}（{info.scope}）", markup=False)
@@ -831,7 +831,7 @@ def packages_list(
     workspace: str = _PACKAGE_WORKSPACE,
 ) -> None:
     """列出包名、活动版本、来源与已安装版本。"""
-    from coding_agent.core.packages import list_packages
+    from coding_agent.host.packages import list_packages
     with _command_errors(OSError, ValueError):
         packages = list_packages(scope=scope, workspace=workspace)
     if not packages:
@@ -860,7 +860,7 @@ def packages_remove(
     workspace: str = _PACKAGE_WORKSPACE,
 ) -> None:
     """移除包及其全部版本；其他包与用户数据不受影响。"""
-    from coding_agent.core.packages import remove
+    from coding_agent.host.packages import remove
     with _command_errors(OSError, ValueError):
         info = remove(name, scope=scope, workspace=workspace)
     console.print(f"已移除 {info.name}（{info.scope}）", markup=False)

@@ -4,7 +4,7 @@ from dataclasses import replace
 from uuid import uuid4
 
 from agent_core.events import RunEvent
-from coding_agent.core.disk import run_disk
+from coding_agent.host.disk import run_disk
 from coding_agent.plugin_runtime.hooks import decide
 from coding_agent.host.storage import end_turn_state
 
@@ -18,7 +18,7 @@ class PluginEvents:
         self.failed = False
 
     async def authorized(self):
-        from coding_agent.core.extensions import can_borrow_extensions, sources_current
+        from coding_agent.host.extensions import can_borrow_extensions, sources_current
         return not self.extensions.active or (
             await run_disk(can_borrow_extensions, self.extensions, self.config)
             and await run_disk(sources_current, self.extensions)

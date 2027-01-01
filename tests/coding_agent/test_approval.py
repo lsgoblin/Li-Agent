@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from coding_agent import app
+from coding_agent.host import approvals, runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.plugins.shell.bash import BASH, execute
-from coding_agent.core.shell.local_bash import resolve_bash
+from coding_agent.host.shell.local_bash import resolve_bash
 from coding_agent.core.context import CompactPolicy, SummaryContext
 
 
@@ -376,7 +376,7 @@ async def test_empty_stop_after_approval_does_not_repeat_command(tmp_path, monke
             yield StreamEvent("text_delta", text="命令执行完毕")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     details = await app.approval_details(sid, config, store=store)
     state = await app.decide_approval(sid, details["token"], "approve", config, store=store)
     assert requests == [True, False]
@@ -396,7 +396,7 @@ async def test_approval_rechecks_installed_source_after_notification(tmp_path, m
     async def observe(event):
         events.append(event.kind)
         if event.kind == "tool_start":
-            monkeypatch.setattr(app, "source_current", lambda _: False)
+            monkeypatch.setattr(approvals, "source_current", lambda _: False)
 
     async def inspect(task, actual_config, actual_store, initial, **kwargs):
         return initial

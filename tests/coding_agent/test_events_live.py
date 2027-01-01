@@ -5,8 +5,8 @@ from dataclasses import replace
 
 import pytest
 
-from coding_agent.app import run_task
-from coding_agent.core.session import SessionStore
+from coding_agent.host.runtime import run_task
+from coding_agent.host.session.store import SessionStore
 
 
 async def test_live_events_match_messages_and_tool_storage(api_config, tmp_path):

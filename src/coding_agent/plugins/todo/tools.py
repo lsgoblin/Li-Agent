@@ -1,7 +1,7 @@
 from copy import deepcopy
 
 from agent_core.tools import Tool, ToolResult
-from ...core.disk import run_disk
+from coding_agent.host.disk import run_disk
 
 STATES = ("pending", "in_progress", "done")
 SCHEMA = {"type": "object", "additionalProperties": False, "properties": {

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.host.catalog import BUILTINS
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.host.storage import builtin_value
 from tests.coding_agent.test_delegation import configuration
 
@@ -66,9 +66,9 @@ async def test_shared_guidance(host, names):
 
 
 async def test_child_binding(host, monkeypatch):
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.cli.plugin_view import inspect_turn
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host.session.store import SessionStore
     from agent_ai.types import StreamEvent
 
     store = SessionStore(host.session_dir)
@@ -82,7 +82,7 @@ async def test_child_binding(host, monkeypatch):
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", capture)
+    monkeypatch.setattr(app.requests, "stream_chat", capture)
     for key in (child, parent):
         assert ("delegated · host" in await inspect_turn("/prompt", host, None, store, key)) == (key == child)
         await app.resume_task(key, host, store=store)
@@ -105,8 +105,8 @@ async def test_snapshot(host):
 
 @pytest.mark.parametrize("index", [0, 1])
 async def test_sent_attribution(host, index, monkeypatch):
-    from coding_agent import app
-    from coding_agent.core.session import SessionStore
+    from coding_agent.host import runtime as app
+    from coding_agent.host.session.store import SessionStore
     from agent_ai.types import StreamEvent
 
     repo = Path(host.workspace)
@@ -125,7 +125,7 @@ def register(registry):
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", capture)
+    monkeypatch.setattr(app.requests, "stream_chat", capture)
     store = SessionStore(host.session_dir)
     state = await app.run_task("check", replace(host, trust_project_extensions=True), store=store)
     request = store.last_request(state.session_id)
@@ -140,7 +140,7 @@ def register(registry):
 
 async def test_entries_and_redaction(host, monkeypatch, capsys):
     from agent_ai.types import StreamEvent
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.cli.plugin_view import inspect_turn
     from coding_agent.sdk import AgentSession
     import asyncio
@@ -159,7 +159,7 @@ async def test_entries_and_redaction(host, monkeypatch, capsys):
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", capture)
+    monkeypatch.setattr(app.requests, "stream_chat", capture)
     assert "note-sentinel" not in await script(config, monkeypatch, capsys, "check")
     await AgentSession(config).submit("check")
     out = io.BytesIO()

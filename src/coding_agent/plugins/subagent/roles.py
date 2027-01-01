@@ -9,8 +9,8 @@ from agent_ai.types import REASONING_EFFORTS
 
 from coding_agent.host.catalog import TOOL_GROUPS
 from coding_agent.host.permissions import READ_ONLY
-from ...harness.delegation import LOCAL_TOOLS
-from ...harness.preset import preset_roots, read_preset
+from coding_agent.host.delegation import LOCAL_TOOLS
+from coding_agent.host.presets import preset_roots, read_preset
 
 
 @dataclass(frozen=True)

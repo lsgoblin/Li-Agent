@@ -9,7 +9,7 @@ import yaml
 
 from coding_agent.host.config import Config, project_resource_trust, project_root, read_settings
 
-from ...core.packages import resource_dirs
+from coding_agent.host.packages import resource_dirs
 from ...core.skills import split_skill
 
 PROMPT_PREFIX = "/prompt:"

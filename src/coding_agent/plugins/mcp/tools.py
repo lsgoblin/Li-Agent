@@ -4,7 +4,7 @@ from hashlib import sha256
 import json
 
 from agent_core.tools import Tool, ToolResult
-from ...core.export import redact
+from coding_agent.host.session.export import redact
 from coding_agent.host.web_output import Output, clean, render
 
 

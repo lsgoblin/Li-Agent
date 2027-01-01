@@ -7,10 +7,10 @@ from types import SimpleNamespace
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security, security_report
-from coding_agent.core.session import SessionStore
-from coding_agent.core.session_scope import current_session
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security, security_report
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.session.session_scope import current_session
 
 
 @pytest.fixture(params=[SessionStore, MemorySessionStore])

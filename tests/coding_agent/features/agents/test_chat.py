@@ -12,9 +12,9 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.console import Console
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from tests.coding_agent.test_delegation import configuration, user_task
 
 
@@ -42,7 +42,7 @@ async def test_chat_group_with_spaces_and_running_commands(tmp_path, monkeypatch
             while text not in screen.getvalue() and text not in history.getvalue():
                 await asyncio.sleep(.02)
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=terminal):
         chat = asyncio.create_task(cli.chat(cfg, full_screen=full_screen))
         try:

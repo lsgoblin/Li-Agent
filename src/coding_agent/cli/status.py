@@ -3,7 +3,7 @@
 from time import monotonic
 from prompt_toolkit.utils import get_cwidth
 
-from coding_agent.core.metrics import usage_totals
+from coding_agent.host.metrics import usage_totals
 
 
 def number(value):

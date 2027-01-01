@@ -3,7 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat
 from coding_agent.plugins.usage_monitor.plugin import report
 from tests.coding_agent.harness.test_presets import host
@@ -53,14 +53,14 @@ def register(ctx):
 """, capabilities=grants)
     config = replace(host, trust_project_extensions=True, plugin_grants={"project:demo": grants})
     requests = []
-    original = app.stream_chat
+    original = app.requests.stream_chat
 
     async def capture(messages, tools, **kwargs):
         requests.append((messages[0]["content"], [s["function"]["name"] for s in tools]))
         async for event in original(messages, tools, **kwargs):
             yield event
 
-    monkeypatch.setattr(app, "stream_chat", capture)
+    monkeypatch.setattr(app.requests, "stream_chat", capture)
     text = await script(config, monkeypatch, capsys, "/plugins", "/plugins info demo", "/plugins reload",
                         "/plugins disable demo", "/plugins enable demo", "/plugins reload", "/echo",
                         "/plugins disable builtin.shell", "/plugins doctor", "/tools", "/prompt sections",

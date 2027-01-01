@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 from inspect import isawaitable
 
-from coding_agent.core.disk import run_disk
+from coding_agent.host.disk import run_disk
 
 from agent_core.tools import ToolResult
 
@@ -46,7 +46,7 @@ def source_current(name):
 
 
 async def check_tool(config, extensions, name, arguments=None):
-    from coding_agent.core.extensions import can_borrow_extensions, sources_current
+    from coding_agent.host.extensions import can_borrow_extensions, sources_current
     config.check_workspace_binding()
     if not await run_disk(source_current, name):
         return False
@@ -96,7 +96,7 @@ class ToolScope:
         """预览、已释放或已绑定的轮次不能领取新的会话执行权限。"""
         if not self._available() or self.security is not None or security.config is not self.config:
             raise PermissionError("当前轮次不能绑定会话")
-        from coding_agent.core.session_scope import claim_active, current_session
+        from coding_agent.host.session.session_scope import claim_active, current_session
         try:
             root, session, _ = current_session()
         except PermissionError:
@@ -110,7 +110,7 @@ class ToolScope:
 
     async def prepare(self, bound, arguments):
         """在 tool_start 前决策，通知后仍由宿主检查当前授权。"""
-        from coding_agent.core.extensions import can_borrow_extensions, sources_current
+        from coding_agent.host.extensions import can_borrow_extensions, sources_current
         if not self._available() or bound not in self._bindings:
             return None
         name, execute, on_result = self._bindings[bound]
@@ -137,7 +137,7 @@ class ToolScope:
                 await self._record(name, "revoked", request)
                 audit.info("tool=%r phase=revoked", name)
                 return ToolResult(False, "轮次已结束或授权已失效")
-            from coding_agent.core.export import known_keys, mask_known
+            from coding_agent.host.session.export import known_keys, mask_known
             keys = known_keys(self.config)
 
             def clean(item):

@@ -35,7 +35,7 @@ sys.path.insert(0, sys.argv[1])
 from coding_agent.plugin_runtime.inventory import PACKAGES
 from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import visible_commands, COMMAND_NAMES
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.plugin_runtime.profile import HarnessProfile
 import coding_agent
 

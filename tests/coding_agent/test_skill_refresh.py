@@ -3,14 +3,14 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from coding_agent.harness import builder as harness_builder
+from coding_agent.host import builder as harness_builder
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as chat_module
 from coding_agent.cli.run_input import RunInput
 from coding_agent.cli.skill_view import SkillCache, catalog_diff, format_skill_list
 from coding_agent.core import skills as skills_module
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.core.skills import SkillCatalog, discover_skills, expand_skill_input
 from tests.coding_agent.test_skill_discovery import environment, write
 
@@ -82,7 +82,7 @@ async def test_chat_refresh_reports_diff_without_model(environment, monkeypatch,
         raise AssertionError("查看与刷新技能不得请求模型")
         yield
 
-    monkeypatch.setattr(app, "stream_chat", fail_stream)
+    monkeypatch.setattr(app.requests, "stream_chat", fail_stream)
     monkeypatch.setattr(chat_module, "new_prompt", Script)
     await chat_module.chat(config)
     output = capsys.readouterr().out

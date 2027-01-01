@@ -8,11 +8,11 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from agent_core.tools import ToolPersistenceError
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat
 from coding_agent.cli.subagents import manage
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent.api import list_children, stop_child
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
@@ -51,7 +51,7 @@ async def test_stop_one_and_reopen(host, monkeypatch):
         if event.kind == "tool_update":
             ids[event.session_id] = event.data["result"].meta["child_session_id"]
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     options = dict(store=store, on_event=observe, choose_child_approval=unexpected_approval)
     turn = asyncio.create_task(app.run_task("A", cfg, **options))
     try:
@@ -118,7 +118,7 @@ async def test_delivery_after_interruption(host, monkeypatch, point):
             raise asyncio.CancelledError
 
     monkeypatch.setattr(store, "record_delegation", record)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     with pytest.raises(asyncio.CancelledError):
         await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval, on_event=interrupt)
     monkeypatch.setattr(store, "record_delegation", original)
@@ -177,7 +177,7 @@ async def test_redaction_preserves_schema_and_session_ids(host, monkeypatch, pla
             yield StreamEvent("text_delta", text=placeholder + " sk-hidden")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("parent", cfg, store=store, on_event=events.append,
                                choose_child_approval=unexpected_approval)
     parent = state.session_id
@@ -213,7 +213,7 @@ async def test_failed_journal_blocks_parent_and_preserves_pending(host, monkeypa
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     monkeypatch.setattr(store, "record_delegation", fail)
     with pytest.raises(ToolPersistenceError) as error:
         await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)
@@ -242,7 +242,7 @@ async def test_long_result_paging_and_stable_readback(host, monkeypatch):
             yield StreamEvent("text_delta", text=body)
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     parent = (await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)).session_id
     child, = set(store.list_sessions()) - {parent}
     args = store, parent, cfg, None
@@ -284,7 +284,7 @@ async def test_interrupted_child_needs_explicit_resume_before_delivery(host, mon
             yield StreamEvent("done", finish_reason="stop")
 
     monkeypatch.setattr(store, "record_delegation", lose_worker)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     with pytest.raises(asyncio.CancelledError):
         await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)
     monkeypatch.setattr(store, "record_delegation", original)

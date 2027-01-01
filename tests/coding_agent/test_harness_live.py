@@ -10,10 +10,10 @@ from uuid import uuid4
 import pytest
 from typer.testing import CliRunner
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.main import app as cli
 from coding_agent.cli.rpc import RpcServer, _Writer
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.plugin_runtime.profile import HarnessProfile
 from coding_agent.host.profiles import read_profile
 from coding_agent.sdk import AgentSession
@@ -35,13 +35,13 @@ def test_live_minimal_reopen_and_missing_model(api_config, tmp_path, monkeypatch
     if api_config.protocol != "openai":
         pytest.skip("此用例观察兼容协议的工具声明")
     requests = []
-    transmit = app.stream_chat
+    transmit = app.requests.stream_chat
 
     def observed(messages, tools, **kwargs):
         requests.append([tool["function"]["name"] for tool in tools])
         return transmit(messages, tools, **kwargs)
 
-    monkeypatch.setattr(app, "stream_chat", observed)
+    monkeypatch.setattr(app.requests, "stream_chat", observed)
     first = CliRunner().invoke(cli, [
         "--profile", "terminal", "run", "--json", "--max-steps", "3", "--no-skills",
         "-w", str(root), "请先用 read 读取 id.txt，只调用这一次工具。最后只回复文件里的完整标记。",

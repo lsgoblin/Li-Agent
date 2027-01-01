@@ -13,10 +13,10 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.console import Console
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.subagent.api import list_children
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
@@ -39,7 +39,7 @@ def setup(tmp_path, monkeypatch):
         yield StreamEvent("text_delta", text="ROLE_RESULT")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     return cfg, path, seen
 
 

@@ -9,8 +9,8 @@ from coding_agent.host.config import (
     Config, PROJECT_EXTENSION_TRUST, PROJECT_RESOURCE_TRUST, project_extension_decisions,
     project_resource_decisions, project_resource_trust, project_root, read_settings,
 )
-from .disk import exclusive_file_lock, staged_write
-from .packages import resource_dirs
+from coding_agent.host.disk import exclusive_file_lock, staged_write
+from coding_agent.host.packages import resource_dirs
 from .skills import SkillDiagnostic
 
 

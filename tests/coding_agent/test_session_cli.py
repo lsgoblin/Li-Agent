@@ -12,12 +12,12 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli import main as cli
 from coding_agent.cli.main import app
 from coding_agent.host.config import Config
 from coding_agent.core.context import SummaryResult
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from test_approval import paused
 from test_manual_compact import session
 
@@ -136,7 +136,7 @@ def test_step_limit_counts_past_200_and_resumes_saved_tool_results(monkeypatch, 
                               tool_args_raw=f'{{"path":"progress.txt","content":"{number}"}}')
             yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     options = [] if limit is None else ["--max-steps", str(limit)]
     result = runner.invoke(app, ["run", "task", "--workspace", str(tmp_path), "--no-skills", "--no-stream", *options])
     assert result.exit_code == (0 if limit is None else 1), result.output
@@ -271,7 +271,7 @@ def test_view_and_cancel_approval_ignore_model_and_runtime_settings(monkeypatch,
     store = SessionStore(tmp_path / "sessions")
     sid = paused(store, tmp_path)
     before = store.load(sid)
-    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **kw: pytest.fail("offline approval must not request a model"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", lambda *a, **kw: pytest.fail("offline approval must not request a model"))
 
     viewed = runner.invoke(app, ["approval", sid])
     assert viewed.exit_code == 0, viewed.output
@@ -316,7 +316,7 @@ def test_compact_request_over_budget_preserves_saved_session(monkeypatch, tmp_pa
     def no_model(*args, **kwargs):
         pytest.fail("摘要超过输入预算时不应调用模型")
 
-    monkeypatch.setattr(runtime, "stream_chat", no_model)
+    monkeypatch.setattr(runtime.requests, "stream_chat", no_model)
     result = runner.invoke(app, ["compact", sid])
     assert log.read_bytes().startswith(before)
     saved = store.load(sid)

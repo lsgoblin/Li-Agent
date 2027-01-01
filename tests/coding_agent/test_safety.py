@@ -1,4 +1,4 @@
-from coding_agent.core.safety import Decision, SafetyPolicy
+from coding_agent.host.safety import Decision, SafetyPolicy
 
 import pytest
 

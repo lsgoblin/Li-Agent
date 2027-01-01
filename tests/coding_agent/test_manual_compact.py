@@ -4,10 +4,10 @@ from dataclasses import replace
 import pytest
 
 from agent_ai.types import Usage
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 from coding_agent.core.context import SummaryResult, SummaryContext, CompactPolicy
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 def session(store, workspace):

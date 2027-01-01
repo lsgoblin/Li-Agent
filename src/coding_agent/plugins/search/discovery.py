@@ -12,8 +12,8 @@ from tempfile import TemporaryFile
 
 from agent_core.tools import Tool, ToolResult
 from coding_agent.host.settings import credential_env_names
-from coding_agent.core.disk import run_disk
-from coding_agent.core.safety import Decision, SafetyPolicy, PROTECTED_NAMES, protected
+from coding_agent.host.disk import run_disk
+from coding_agent.host.safety import Decision, SafetyPolicy, PROTECTED_NAMES, protected
 
 
 MAX_BYTES = 12_000

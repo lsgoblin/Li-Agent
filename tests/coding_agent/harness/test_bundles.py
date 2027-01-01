@@ -12,13 +12,13 @@ from coding_agent.plugin_runtime.inventory import PACKAGES
 from coding_agent.host.policy import selected
 from coding_agent.cli import main
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.core.builtin_commands import visible_commands
 from coding_agent.cli.rpc import RpcServer
 from coding_agent.sdk import AgentSession
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.preset import apply_preset, session_binding
-from coding_agent.harness.services import open_store, plan, profile_plan
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.presets import apply_preset, session_binding
+from coding_agent.host.services import open_store, plan, profile_plan
 from coding_agent.plugin_runtime.profile import HarnessProfile, Service
 from coding_agent.host.profiles import read_profile
 

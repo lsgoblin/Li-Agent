@@ -11,14 +11,14 @@ from test_delegation import configuration, results, tool, unexpected_approval, u
 
 from agent_ai.types import StreamEvent
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security, security_report
-from coding_agent.core.session import SessionStore, UncertainSessionError
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security, security_report
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.host.storage import builtin_value
-from coding_agent.harness.delegation import capture
+from coding_agent.host.delegation import capture
 from coding_agent.host.permissions import permits
 
 
@@ -106,7 +106,7 @@ async def test_revocation_during_two_active_delegations(tmp_path, monkeypatch, s
             yield tool("write", path="ok", content="B")
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     turns = [asyncio.create_task(app.run_task(name, cfg, store=store, choose_child_approval=unexpected_approval))
              for name in ("A", "B")]
     try:
@@ -192,7 +192,7 @@ async def test_reopen_from_another_project_checks_outgoing_request(tmp_path, mon
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.resume_task(child, cfg, store=store, choose_child_approval=unexpected_approval)
     assert state.finished and len(seen) == 2
     assert all(names == {"read"} and "private-B" not in text and "project-B" not in text for text, names in seen)
@@ -227,7 +227,7 @@ async def test_stop_while_waiting_rejects_late_approval(tmp_path, monkeypatch, m
         except asyncio.CancelledError:
             return "approve"  # 面板在取消时递交了迟到的选择
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     if mode == "timeout":
         monkeypatch.setattr(app, "DELEGATION_TIMEOUT", .8)
     turn = asyncio.create_task(app.run_task("root", cfg, store=store, choose_child_approval=choose))
@@ -252,7 +252,7 @@ async def test_stop_while_waiting_rejects_late_approval(tmp_path, monkeypatch, m
                 yield tool("bash", command="echo bad > next # rm")
                 yield StreamEvent("done", finish_reason="tool_calls")
 
-            monkeypatch.setattr(app, "stream_chat", next_command)
+            monkeypatch.setattr(app.requests, "stream_chat", next_command)
             state = await app.resume_task(child, cfg, store=store)
             assert state.stop_reason == "requires_approval"
             details = await app.approval_details(child, cfg, store=store)

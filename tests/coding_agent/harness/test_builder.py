@@ -9,15 +9,15 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.main import app as cli
 from coding_agent.host.config import Config, PROJECT_RESOURCE_TRUST
 from coding_agent.core.context import SummaryResult
-from coding_agent.core.extensions import ExtensionRuntime, WorkspaceExtensions
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.runtime import AgentRuntime
-from coding_agent.harness.workspace import bind_workspace
+from coding_agent.host.extensions import ExtensionRuntime, WorkspaceExtensions
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.lifecycle import AgentRuntime
+from coding_agent.host.workspace import bind_workspace
 from coding_agent.sdk import AgentSession
 from tests.coding_agent.test_rpc import make_server
 
@@ -280,7 +280,7 @@ async def test_old_runtime_rejects_changed_project_before_loading_extensions(wor
 
 @pytest.mark.parametrize("single", [False, True])
 async def test_disabled_legacy_refresh_and_borrow(workspace, local_extension, single):
-    from coding_agent.core.extensions import can_borrow_extensions, refresh_chat_extension
+    from coding_agent.host.extensions import can_borrow_extensions, refresh_chat_extension
 
     _, log = local_extension
     config = Config.from_env(workspace=str(workspace), trust_project_extensions=True)

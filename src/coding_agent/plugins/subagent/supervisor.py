@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from agent_core.tools import ToolPersistenceError
 
-from ...core.disk import run_disk
+from coding_agent.host.disk import run_disk
 
 
 @dataclass(frozen=True)

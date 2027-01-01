@@ -10,12 +10,12 @@ from types import SimpleNamespace
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host import approvals, runtime as app
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.mcp.policy import ID, servers
 from coding_agent.plugins.mcp import client
 from coding_agent.plugins.mcp.tools import _content
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.test_plugin_commands import script
 
@@ -41,16 +41,16 @@ def sdk():
 
 async def pause(config, monkeypatch, tool="lookup", args=None, service="demo"):
     name = f"mcp__{service}__{tool}"
-    original = app.stream_chat
+    original = app.requests.stream_chat
 
     async def stream(messages, tools, **kwargs):
         assert name in [item["function"]["name"] for item in tools]
         yield StreamEvent("tool_call", tool_name=name, tool_call_id="call1", tool_args_raw=json.dumps(args or {}))
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("fixture", config)
-    monkeypatch.setattr(app, "stream_chat", original)
+    monkeypatch.setattr(app.requests, "stream_chat", original)
     assert state.stop_reason == "requires_approval"
     request = await app.approval_details(state.session_id, config)
     return state.session_id, request["token"]
@@ -81,7 +81,7 @@ async def test_sdk_stdio_discovery_and_call(host, capfd, monkeypatch):
     assert state.finished and result.ok and result.meta["untrusted"] and "INJECT_RESULT" in result.content
     assert json.loads(result.content.split("> ", 1)[1].splitlines()[0])["has_key"] is False
     assert events().count("lookup 42") == 1 and events()[-1] == "stop"
-    from coding_agent.core.security import security_report
+    from coding_agent.host.security import security_report
     audit = security_report(SessionStore(config.session_dir), sid)["events"]
     assert [e["phase"] for e in audit if e["source"] == "mcp"] == ["dispatch", "success"]
     assert "private test stderr" not in capfd.readouterr().err
@@ -226,7 +226,7 @@ async def test_main_loop_pairs_mcp_call_with_history(host, monkeypatch):
             yield StreamEvent("text_delta", text="ok")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("inspect ticket 29", config, on_event=emitted.append)
     assert state.stop_reason == "requires_approval" and len(requests) == 1
     assert events()[1:] == ["stop"]
@@ -300,7 +300,7 @@ async def test_cancel_reject_and_resume_no_business_calls(host, monkeypatch):
     assert await app.resume_task(sid, config, offer_approval=True) == state
     with pytest.raises(ValueError, match="requires_approval"):
         await app.resume_task(sid, config)
-    monkeypatch.setattr(app, "resolve_bash", lambda *_: pytest.fail("unexpected Bash dependency"))
+    monkeypatch.setattr(approvals, "resolve_bash", lambda *_: pytest.fail("unexpected Bash dependency"))
     assert await app.decide_approval(sid, token, "cancel", config) == state
     assert (await app.approval_details(sid, config))["token"] == token
     assert events() == before
@@ -352,7 +352,7 @@ async def test_multiple_requests_and_budget_survive_approval(host, monkeypatch):
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("fixture", config)
     sid = state.session_id
     for step in (1, 2):
@@ -434,7 +434,7 @@ def test_cli_json_pause_offline_inspection_and_one_shot_approval(host, monkeypat
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     runner = CliRunner()
     run = runner.invoke(cli, ["run", "fixture", "--json"])
     assert run.exit_code == 1 and "requires_approval" in run.output, run.output

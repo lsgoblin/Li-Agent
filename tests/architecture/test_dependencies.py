@@ -17,7 +17,7 @@ def graph():
     assert {"agent_ai", "agent_core", "coding_agent.sdk", "coding_agent.__main__",
             "coding_agent.plugin_runtime.official", "coding_agent.plugins.entry.rpc.plugin"} <= files.keys()
     assert {"coding_agent.host.requests", "coding_agent.host.permissions", "coding_agent.plugin_runtime.batch"} <= files.keys()
-    assert {"coding_agent.app", "coding_agent.host.runtime"} & files.keys()
+    assert {"coding_agent.host.runtime", "coding_agent.host.lifecycle", "coding_agent.host.runner"} <= files.keys()
     imports = {}
     for name, path in files.items():
         package = name if path.name == "__init__.py" else name.rpartition(".")[0]
@@ -53,9 +53,9 @@ def reachable(graph, name):
 @pytest.mark.parametrize("package,forbidden", [
     ("agent_ai", ("agent_core", "coding_agent")),
     ("agent_core", ("coding_agent",)),
-    ("coding_agent.plugins.knowledge", ("coding_agent.app", "coding_agent.host.runtime", "coding_agent.cli")),
-    ("coding_agent.harness", ("coding_agent.app", "coding_agent.cli", "coding_agent.sdk")),
-    ("coding_agent.plugin_runtime", ("coding_agent.app", "coding_agent.cli", "coding_agent.plugins",
+    ("coding_agent.plugins.knowledge", ("coding_agent.host.runtime", "coding_agent.cli")),
+    ("coding_agent.host", ("coding_agent.cli", "coding_agent.sdk", "coding_agent.plugins")),
+    ("coding_agent.plugin_runtime", ("coding_agent.host.runtime", "coding_agent.cli", "coding_agent.plugins",
                                      "coding_agent.host", "coding_agent.core", "coding_agent.harness")),
 ])
 def test_dependency_direction(graph, package, forbidden):
@@ -68,20 +68,21 @@ def test_dependency_direction(graph, package, forbidden):
 
 def test_no_cycle_through_composition_or_plugin_loading(graph):
     for name in graph:
-        if name.startswith(("coding_agent.plugin_runtime.", "coding_agent.harness.", "coding_agent.builtin.",
-                            "coding_agent.plugins.", "coding_agent.core.extensions")):
+        if name.startswith(("coding_agent.plugin_runtime.", "coding_agent.host.",
+                            "coding_agent.plugins.", "coding_agent.host.extensions")):
             assert name not in reachable(graph, name), name
 
 
 def test_session_storage_and_replay_do_not_load_plugins(graph):
-    forbidden = ("coding_agent.builtin", "coding_agent.plugin_runtime", "coding_agent.harness",
-                 "coding_agent.plugins", "coding_agent.app", "coding_agent.cli")
-    for module in ("session", "memory_session", "session_log", "security_log", "session_scope"):
-        source = "coding_agent.core." + module
+    forbidden = ("coding_agent.host.lifecycle", "coding_agent.plugin_runtime", "coding_agent.host.builder",
+                 "coding_agent.plugins", "coding_agent.host.runtime", "coding_agent.cli")
+    for source in ("coding_agent.host.session.store", "coding_agent.plugins.session.memory.store",
+                   "coding_agent.host.session.session_log", "coding_agent.host.session.security_log",
+                   "coding_agent.host.session.session_scope"):
         for target in reachable(graph, source):
             assert not any(target == name or target.startswith(name + ".") for name in forbidden), (source, target)
-    replay_dependencies = reachable(graph, "coding_agent.core.session_log")
-    assert not replay_dependencies & {"coding_agent.core.session", "coding_agent.core.memory_session"}
+    replay_dependencies = reachable(graph, "coding_agent.host.session.session_log")
+    assert not replay_dependencies & {"coding_agent.host.session.store", "coding_agent.plugins.session.memory.store"}
 
 
 def test_static_discovery_and_registration_do_not_load_implementations(graph):
@@ -89,7 +90,7 @@ def test_static_discovery_and_registration_do_not_load_implementations(graph):
                  "coding_agent.host.catalog", "coding_agent.host.policy"):
         for target in reachable(graph, name):
             assert not target.startswith(("coding_agent.plugins.", "coding_agent.host.contributions",
-                                          "coding_agent.core.extensions")), (name, target)
+                                          "coding_agent.host.extensions")), (name, target)
 
 
 def test_retired_implementation_paths_have_no_importers():

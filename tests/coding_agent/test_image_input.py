@@ -15,19 +15,19 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli.main import app
 from coding_agent.cli.render import render_diagnostics, render_state
 from coding_agent.host.config import Config
 from coding_agent.core.context import (
     CompactPolicy, SummaryContext, estimate_prompt_tokens, should_compact, summarize,
 )
-from coding_agent.core.images import (
+from coding_agent.host.images import (
     IMAGE_TOKEN_ESTIMATE, ImageAttachment, ImageCapabilityError, image_token_estimate,
     load_image, load_images, require_image_support, sniff_mime, strip_image_payloads,
     to_wire_messages, validate_image_records,
 )
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 runner = CliRunner()
 
@@ -178,7 +178,7 @@ def test_session_rejects_images_on_non_user(env):
 def test_run_image_unsupported_reports_and_creates_no_session(env, monkeypatch):
     monkeypatch.setenv("AGENT_IMAGE_MODELS", "vision-only")
     called = []
-    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
     result = runner.invoke(app, ["run", "--json", "--image", str(_png(env)), "describe"])
     assert result.exit_code == 2
     assert "未确认支持图片输入" in result.stderr
@@ -189,7 +189,7 @@ def test_run_image_unsupported_reports_and_creates_no_session(env, monkeypatch):
 def test_run_image_supported_sends_multimodal_and_saves(env, monkeypatch):
     monkeypatch.setenv("AGENT_IMAGE_MODELS", "test-model")
     calls = []
-    monkeypatch.setattr(runtime, "stream_chat", _capture_stream(calls))
+    monkeypatch.setattr(runtime.requests, "stream_chat", _capture_stream(calls))
     result = runner.invoke(app, ["run", "--json", "--image", str(_png(env)), "describe"])
     assert result.exit_code == 0, result.stderr
     # 请求里包含 image_url 数据 URL
@@ -350,7 +350,7 @@ async def test_resume_rejects_unsupported_image_model_without_request(env, monke
     before = (env / "sessions" / f"{sid}.jsonl").read_bytes()
     config = Config(api_key="k", base_url="http://127.0.0.1:1", model="test-model",
                     workspace=str(env), session_dir=str(env / "sessions"), image_models=())
-    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
     with pytest.raises(ImageCapabilityError, match="未确认支持图片"):
         await runtime.resume_task(sid, config, store=store)
     assert (env / "sessions" / f"{sid}.jsonl").read_bytes() == before
@@ -363,7 +363,7 @@ async def test_resume_with_supported_image_model_continues(env, monkeypatch):
                     workspace=str(env), session_dir=str(env / "sessions"),
                     image_models=("test-model",))
     calls = []
-    monkeypatch.setattr(runtime, "stream_chat", _capture_stream(calls))
+    monkeypatch.setattr(runtime.requests, "stream_chat", _capture_stream(calls))
     state = await runtime.resume_task(sid, config, store=store)
     assert state.finished and state.stop_reason == "done"
     user = next(m for m in calls[0] if m["role"] == "user")
@@ -380,7 +380,7 @@ async def test_submit_turn_attaches_images_to_followup(env, monkeypatch):
                     workspace=str(env), session_dir=str(env / "sessions"),
                     image_models=("test-model",))
     calls = []
-    monkeypatch.setattr(runtime, "stream_chat", _capture_stream(calls))
+    monkeypatch.setattr(runtime.requests, "stream_chat", _capture_stream(calls))
     await runtime.submit_turn(sid, "看这张", config, store=store,
                               images=[load_image(_png(env))])
     user = [m for m in store.load(sid).messages if m["role"] == "user"][-1]
@@ -395,7 +395,7 @@ async def test_submit_turn_rejects_unsupported_image_model_before_persisting(env
     before = (env / "sessions" / f"{sid}.jsonl").read_bytes()
     config = Config(api_key="k", base_url="http://127.0.0.1:1", model="test-model",
                     workspace=str(env), session_dir=str(env / "sessions"), image_models=())
-    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
     saved = []
     with pytest.raises(ImageCapabilityError, match="未确认支持图片"):
         await runtime.submit_turn(sid, "继续", config, store=store,
@@ -418,7 +418,7 @@ def test_run_image_over_budget_reports_image_hint(env, monkeypatch):
     monkeypatch.setenv("AGENT_CONTEXT_TOKEN_BUDGET", "1000")
     monkeypatch.setenv("AGENT_MAX_OUTPUT_TOKENS", "100")
     monkeypatch.setenv("AGENT_CONTEXT_SAFETY_MARGIN", "100")
-    monkeypatch.setattr(runtime, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", lambda *a, **k: pytest.fail("不应请求模型"))
     result = runner.invoke(app, ["run", "--image", str(_large_png(env)), "describe"])
     assert result.exit_code == 1
     assert "图片" in result.output and "AGENT_CONTEXT_TOKEN_BUDGET" in result.output

@@ -3,10 +3,10 @@
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.render import render_state
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 @pytest.mark.parametrize("answer", ["已读取", ""])
@@ -28,7 +28,7 @@ async def test_answer_only_request_after_read(tmp_path, monkeypatch, capsys, ans
             yield StreamEvent("text_delta", text=answer)
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("读取文件", config, store=store)
     saved = store.load(state.session_id)
     assert saved == state and saved.finished == bool(answer)

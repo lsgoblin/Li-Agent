@@ -8,8 +8,8 @@ from pathlib import Path
 import stat
 from time import sleep
 
-from coding_agent.core.disk import exclusive_file_lock, run_disk, staged_write
-from coding_agent.core.session_scope import current_session, session_state as session_state
+from coding_agent.host.disk import exclusive_file_lock, run_disk, staged_write
+from coding_agent.host.session.session_scope import current_session, session_state as session_state
 from coding_agent.plugin_runtime.types import PluginSource
 
 _turn = ContextVar("plugin_turn", default=None)
@@ -232,7 +232,7 @@ def tool_access(config, name, allowed):
 def session_operation(config, owner, key, *, read_only=False):
     """An opaque operation bound to one owner and one key. Commands can only read."""
     from coding_agent.host.catalog import TOOL_GROUPS
-    from coding_agent.core.session_scope import claim_active
+    from coding_agent.host.session.session_scope import claim_active
 
     def access(*, default=None, value=_MISSING):
         if read_only:

@@ -10,12 +10,12 @@ import pytest
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.main import app as cli
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.runtime import AgentRuntime
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.lifecycle import AgentRuntime
 from coding_agent.sdk import AgentSession
 
 
@@ -34,7 +34,7 @@ def host(tmp_path, monkeypatch):
         yield StreamEvent("text_delta", text="done")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     return Config.from_env(workspace=str(tmp_path))
 
 
@@ -177,7 +177,7 @@ async def test_shell_and_model_write_are_blocked(host, name, monkeypatch, capsys
             yield StreamEvent("text_delta", text="done")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     state = await app.run_task("probe", host)
     assert state.finished and state.messages[2]["tool_call_id"] == "blocked"
     assert not Path("changed").exists()

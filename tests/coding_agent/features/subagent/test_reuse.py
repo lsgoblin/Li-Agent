@@ -8,11 +8,11 @@ from threading import Event
 import pytest
 
 from agent_ai.types import StreamEvent, Usage
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.subagents import manage
 from coding_agent.core.context import SummaryResult
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent.api import list_children, queue_steering
 from tests.coding_agent.test_delegation import configuration, tool, unexpected_approval, user_task
 
@@ -45,7 +45,7 @@ async def chat(request, tmp_path, monkeypatch):
             yield StreamEvent("text_delta", text="reply-" + prompt)
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)
     parent = state.session_id
     child, = set(store.list_sessions()) - {parent}

@@ -13,10 +13,10 @@ from pathlib import Path
 import pytest
 
 from agent_core.state import AgentState
-from coding_agent.core import session_log
-from coding_agent.core.approval import approval_request
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session import session_log
+from coding_agent.host.session.approval import approval_request
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def _sample(name):

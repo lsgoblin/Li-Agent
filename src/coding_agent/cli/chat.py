@@ -25,32 +25,32 @@ from .plugin_ui import ChatPluginUI
 from . import plugin_view
 
 from agent_core.state import AgentState
-from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
+from coding_agent.host.runtime import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
 from coding_agent.host.config import Config, PERMISSIONS, project_root
-from coding_agent.app import new_delegation_parent, refresh_efforts, send_child, session_config
+from coding_agent.host.runtime import new_delegation_parent, refresh_efforts, send_child, session_config
 from coding_agent.plugin_runtime.interfaces import interface
-from coding_agent.core.safety import project_only
-from coding_agent.core.approval import StaleApprovalError
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.services import open_store
+from coding_agent.host.safety import project_only
+from coding_agent.host.session.approval import StaleApprovalError
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.services import open_store
 from coding_agent.host.catalog import PLUGIN_COMMANDS
 from coding_agent.host.policy import AGENTS_ID, selected as plugin_selected
 from coding_agent.plugin_runtime.discovery import configured as plugin_configured
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, LOCAL_COMMANDS, PROJECT_COMMANDS, visible_commands
-from coding_agent.core.disk import run_disk
-from coding_agent.core.export import export_text, known_keys, mask_known, redact
-from coding_agent.harness.preset import apply_preset, check_required
-from coding_agent.harness.workspace import shell_path
-from coding_agent.core.extensions import (
+from coding_agent.host.disk import run_disk
+from coding_agent.host.session.export import export_text, known_keys, mask_known, redact
+from coding_agent.host.presets import apply_preset, check_required
+from coding_agent.host.workspace import shell_path
+from coding_agent.host.extensions import (
     sources_current,
     ExtensionCommandContext, WorkspaceExtensions, format_extension_diagnostic, refresh_chat_extension,
 )
-from coding_agent.core.file_references import FileReferenceError, complete_workspace_files
-from coding_agent.core.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
+from coding_agent.host.file_references import FileReferenceError, complete_workspace_files
+from coding_agent.host.images import ImageAttachment, ImageCapabilityError, MAX_IMAGE_COUNT, load_image
 from coding_agent.core.prompt_templates import PROMPT_PREFIX, discover_prompt_templates
-from coding_agent.core.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
-from coding_agent.core.shell.execution import execute as execute_bash
-from coding_agent.core.shell.local_bash import resolve_bash
+from coding_agent.host.shell_shortcuts import add_shell_entry, format_shell_context, parse_shell_shortcut
+from coding_agent.host.shell.execution import execute as execute_bash
+from coding_agent.host.shell.local_bash import resolve_bash
 from coding_agent.core.ui_settings import DEFAULT_UI, resolve_ui_settings
 
 from .approval_choice import choose_approval
@@ -546,7 +546,7 @@ async def _chat(
         nonlocal config, session_id
         try:
             if args[:2] == ["group", "start"]:
-                from ..app import send_group
+                from coding_agent.host.runtime import send_group
                 from .subagents import group_items, group_summary
 
                 if running:
@@ -765,7 +765,7 @@ async def _chat(
         """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
         from coding_agent.host.permissions import check_tool
         from coding_agent.plugin_runtime.hooks import decide
-        from coding_agent.core.extensions import can_borrow_extensions
+        from coding_agent.host.extensions import can_borrow_extensions
         try:
             refresh_extensions()
         except (OSError, RuntimeError, ValueError) as exc:

@@ -2,9 +2,9 @@ from dataclasses import replace
 from pathlib import Path
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 
 
@@ -41,7 +41,7 @@ def register(ctx):
         yield StreamEvent("text_delta", text="done")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     await app.run_task("check", config)
     assert calls == [preview.text]
     agent = await AgentBuilder.build(replace(config, disabled_plugins=("demo", "builtin.coding")))

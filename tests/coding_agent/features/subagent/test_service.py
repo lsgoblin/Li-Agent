@@ -5,7 +5,7 @@ import asyncio
 import pytest
 
 from agent_core.state import AgentState
-from coding_agent.core.approval import StaleApprovalError
+from coding_agent.host.session.approval import StaleApprovalError
 from coding_agent.plugins.subagent.api import run_delegation
 
 

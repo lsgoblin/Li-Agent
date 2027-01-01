@@ -21,18 +21,18 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent
 from agent_core.events import RunEvent
 from agent_core.state import AgentState
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli import main as cli
 from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
-from coding_agent.core.extensions import (
+from coding_agent.host.extensions import (
     ExtensionCommandContext, ExtensionRuntime, WorkspaceExtensions, load_project_extensions,
     refresh_chat_extension,
 )
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from coding_agent.core.skill_settings import remember_project_trust
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.tool_registry import build_default_registry
 
 SOURCE = '''
 from pathlib import Path
@@ -385,7 +385,7 @@ def test_chat_reload_swaps_one_instance_and_rolls_back_failures(monkeypatch, tmp
 
     modules_before = set(sys.modules)
     monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     config = config_for(workspace, session_dir=str(tmp_path / "sessions"),
                         trust_project_extensions=True, use_summary=False)
     asyncio.run(chat_cli.chat(config))
@@ -583,7 +583,7 @@ async def test_chat_defers_hot_reload_during_a_running_turn(monkeypatch, tmp_pat
             rejected.set()
             await asyncio.Event().wait()
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=DummyOutput()):
         monkeypatch.setattr(chat_cli, "new_prompt", lambda ui=None: Prompt())
         await chat_cli.chat(config_for(workspace, session_dir=str(tmp_path / "sessions"),

@@ -2,9 +2,9 @@
 
 from dataclasses import replace
 
-from coding_agent.harness import delegation, subagent_roles
-from coding_agent.harness.preset import apply_preset
-from coding_agent.harness.workspace import bind_workspace
+from coding_agent.host import delegation, subagent_roles
+from coding_agent.host.presets import apply_preset
+from coding_agent.host.workspace import bind_workspace
 from .config import Config
 
 

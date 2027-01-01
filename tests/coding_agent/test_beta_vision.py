@@ -10,12 +10,12 @@ import pytest
 from PIL import Image
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.plugin_view import inspect_turn
-from coding_agent.core.images import MAX_IMAGE_BYTES, image_token_estimate, to_wire_messages
-from coding_agent.core.session import SessionStore
+from coding_agent.host.images import MAX_IMAGE_BYTES, image_token_estimate, to_wire_messages
+from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.filesystem import read_image
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from tests.coding_agent.test_delegation import configuration
 
 
@@ -109,7 +109,7 @@ async def test_feedback_and_text_followup(vision, monkeypatch):
             yield StreamEvent("text_delta", text="ok")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("inspect", vision)
     assert state.finished and css.read_text() == "color: red;"
     assert "read_image" in calls[0][1]
@@ -227,7 +227,7 @@ async def test_resume_after_screenshot(vision, monkeypatch, model):
             yield StreamEvent("text_delta", text="ok")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("inspect", replace(vision, max_steps=1))
     assert state.stop_reason == "max_steps"
     (Path(vision.workspace) / "shot.png").unlink()
@@ -250,7 +250,7 @@ async def test_chat_inspection_matches_request(vision, preset, monkeypatch, caps
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", capture)
+    monkeypatch.setattr(app.requests, "stream_chat", capture)
     output = await script(cfg, monkeypatch, capsys, "/plugins", "/tools", "/prompt sections",
                           "/capabilities", "check")
     names, = requests
@@ -288,7 +288,7 @@ async def test_denied_screenshot_batch_can_recover(vision, monkeypatch):
             return
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("inspect", vision)
     assert state.finished and len(requests) == 3
     assert ".li-checks/" in requests[0][0]["content"]
@@ -310,7 +310,7 @@ async def test_repeated_denied_batch_across_resume(vision, monkeypatch):
                               tool_name="read_image", tool_args_raw=json.dumps({"path": f"../{name}.png"}))
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("inspect", replace(vision, max_steps=2))
     assert state.stop_reason == "max_steps"
     resumed = await app.resume_task(state.session_id, replace(vision, max_steps=4))

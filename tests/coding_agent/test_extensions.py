@@ -13,12 +13,12 @@ from typer.testing import CliRunner
 
 from agent_core.events import RunEvent
 from agent_core.state import AgentState
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli import main as cli
 from coding_agent.host.config import Config
-from coding_agent.core.extensions import load_project_extensions
+from coding_agent.host.extensions import load_project_extensions
 from coding_agent.core.skill_settings import remember_project_trust
-from coding_agent.harness.tool_registry import build_default_registry
+from coding_agent.host.tool_registry import build_default_registry
 
 SOURCE = '''
 from pathlib import Path
@@ -280,7 +280,7 @@ async def test_run_task_wires_extensions_and_reports_diagnostics(monkeypatch, tm
         if False:
             yield
 
-    monkeypatch.setattr(runtime, "stream_chat", stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", stream)
     state = await runtime.run_task("task", config, on_event=events.append)
 
     assert state.finished

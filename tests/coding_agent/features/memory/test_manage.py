@@ -12,8 +12,8 @@ import pytest
 
 from coding_agent.plugins.memory import project as memory
 from coding_agent.plugins.memory import commands as cli
-from coding_agent.core.session import SessionStore
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.host import storage
 from tests.coding_agent.test_delegation import configuration
 

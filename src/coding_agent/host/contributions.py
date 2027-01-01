@@ -57,7 +57,7 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
             return dict(workspace=workspace_root, catalog=skill_catalog,
                         bind=partial(_bind, full_access=mode == "full-access" and not scoped))
         if grant == "shell":
-            from coding_agent.core.export import known_keys
+            from coding_agent.host.session.export import known_keys
             return dict(workspace=workspace_root, options=bash_options, path=bash_path, encoding=bash_fallback_encoding,
                         bind=partial(_bind, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
                                      approval_policy=config.approval_policy if config else "ask"))

@@ -6,7 +6,7 @@ from typer.testing import CliRunner
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli.main import app
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def completed(store, workspace, task="原任务"):

@@ -17,13 +17,13 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 import pytest
 from rich.console import Console
 
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host import requests
 from coding_agent.cli import chat
 from coding_agent.cli.run_input import RunInput
 from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import COMMAND_NAMES
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from tests.coding_agent.harness.test_presets import host
 from tests.coding_agent.test_chat import script_input
 
@@ -186,7 +186,7 @@ async def test_forget_after_assembly_blocks_request(host, monkeypatch, after_rec
 
         monkeypatch.setattr(store, "record_request", delete_before_transport)
 
-    monkeypatch.setattr(app, "stream_chat", lambda *_a, **_kw: pytest.fail("不应发送已遗忘的笔记"))
+    monkeypatch.setattr(app.requests, "stream_chat", lambda *_a, **_kw: pytest.fail("不应发送已遗忘的笔记"))
     result = await app.run_task("检查", config, store=store, on_event=observe)
     assert deleted and result.session_id != editor
     assert result.stop_reason == ("model_error:PermissionError" if after_record else "plugin_denied")
@@ -210,7 +210,7 @@ async def test_live_chat_keeps_local_search_out_of_memory_proposal(tmp_path, mon
     store = SessionStore(config.session_dir)
     parent = app.new_delegation_parent(config, store)
     (root / "guide.md").write_text("发布回退代号 LOCAL_ONLY_738。", encoding="utf-8")
-    original = app.stream_chat
+    original = app.requests.stream_chat
     prompt = "以后本项目使用 uv 运行测试，请仅回复收到且不调用工具"
     requests = []
 
@@ -231,7 +231,7 @@ async def test_live_chat_keeps_local_search_out_of_memory_proposal(tmp_path, mon
                 return command
             return re.search(r"/knowledge index [0-9a-f]{8}", capsys.readouterr().out)[0]
 
-    monkeypatch.setattr(app, "stream_chat", observe)
+    monkeypatch.setattr(app.requests, "stream_chat", observe)
     monkeypatch.setattr(chat, "new_prompt", Script)
     await chat.chat(config, session_id=parent)
     output = capsys.readouterr().out

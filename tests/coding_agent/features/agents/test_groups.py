@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 from agent_ai.types import StreamEvent, Usage
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.run_input import subagent_args
 from coding_agent.cli.subagents import group_items, manage
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import security_report
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import security_report
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent import api as subagent
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
@@ -44,7 +44,7 @@ def reopen(cfg, store):
 
 async def test_resume_detached_turn_keeps_delivered_group_evidence(host, monkeypatch):
     cfg, store, parent = host
-    monkeypatch.setattr(app, "stream_chat", ok)
+    monkeypatch.setattr(app.requests, "stream_chat", ok)
     group = await app.send_group(parent, ITEMS[:1], cfg, store=store)
     child = group["items"][0]["child_session_id"]
 
@@ -52,11 +52,11 @@ async def test_resume_detached_turn_keeps_delivered_group_evidence(host, monkeyp
         yield tool("read", path="missing.txt")
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", read_once)
+    monkeypatch.setattr(app.requests, "stream_chat", read_once)
     state = await app.submit_turn(child, "independent", replace(cfg, max_steps=1), store=store)
     assert state.stop_reason == "max_steps"
     store = reopen(cfg, store)
-    monkeypatch.setattr(app, "stream_chat", ok)
+    monkeypatch.setattr(app.requests, "stream_chat", ok)
     resumed = await app.resume_task(child, replace(cfg, max_steps=5), store=store)
     assert resumed.finished
     await app.submit_turn(child, "another turn", cfg, store=store)
@@ -75,7 +75,7 @@ async def test_groups_on_existing_parent_do_not_recount_child_usage(host, monkey
         yield StreamEvent("usage", usage=Usage(prompt_tokens=11, completion_tokens=7))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     parent = (await app.run_task("original", cfg, store=store)).session_id
     first = await app.send_group(parent, ITEMS[:2], cfg, store=store)
     second = await app.send_group(parent, ITEMS[:2], cfg, store=store)
@@ -118,7 +118,7 @@ async def test_bounded_reverse_completion_and_reuse(host, monkeypatch):
         async for part in ok(messages, schemas):
             yield part
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     items = [ITEMS[0], dict(ITEMS[1], model="other"), ITEMS[2]]
     group = await asyncio.wait_for(app.send_group(parent, items, cfg, store=store), 8)
     gid = group["group_id"]
@@ -137,7 +137,7 @@ async def test_bounded_reverse_completion_and_reuse(host, monkeypatch):
     assert report["tool"] == report["model"] == 3 and report["parallel"] == 0
     assert all(report["children"][i["child_session_id"]] == {"model": 1, "tool": 0} for i in group["items"])
     child = group["items"][0]["child_session_id"]
-    monkeypatch.setattr(app, "stream_chat", ok)
+    monkeypatch.setattr(app.requests, "stream_chat", ok)
     follow = await app.send_child(parent, child, "continue", cfg, store=store, on_update=lambda _: None,
                                   choose_child_approval=unexpected_approval)
     assert follow.ok and follow.meta["delegation_turn"] == 2
@@ -188,7 +188,7 @@ async def test_stop_one_of_two_active_parents_and_keep_finished_evidence(host, m
         async for part in ok(messages, schemas):
             yield part
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     turns = [asyncio.create_task(app.send_group(pid, ITEMS[:2], cfg, store=store)) for pid in (parent, other)]
     try:
         async with asyncio.timeout(8):
@@ -223,7 +223,7 @@ async def test_only_one_slot_or_reservation(host, monkeypatch, limit):
         async for part in ok(messages, schemas):
             yield part
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     group = await app.send_group(parent, ITEMS, cfg, store=store)
     unlimited = limit == "max_parallel_calls"
     assert requests == (["map", "risk", "docs"] if unlimited else ["map"])
@@ -258,7 +258,7 @@ async def test_stop_scope_and_cleanup(host, monkeypatch, mode):
         async for part in ok(messages, schemas):
             yield part
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     if mode == "timeout":
         monkeypatch.setattr(app, "DELEGATION_TIMEOUT", .55)
     turn = asyncio.create_task(app.send_group(parent, ITEMS, cfg, store=store))

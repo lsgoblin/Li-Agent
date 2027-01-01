@@ -6,9 +6,9 @@ from contextlib import aclosing, asynccontextmanager
 from agent_ai.native import stream_native
 from agent_ai.openai_compatible import stream_chat
 from agent_ai.responses import stream_responses
-from coding_agent.core.security import Security
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.services import context_provider, model_adapter
+from coding_agent.host.security import Security
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.services import context_provider, model_adapter
 from coding_agent.plugin_runtime.providers import ModelTarget
 
 from .config import Config
@@ -19,9 +19,9 @@ def context_policy(config):
     return context_provider(config).policy(config)
 
 
-def configured_stream(config: Config, services=None, *, transports=None):
+def configured_stream(config: Config, services=None):
     adapter = model_adapter(config, services=services)
-    return adapter.bind(ModelTarget.from_config(config), transports or {
+    return adapter.bind(ModelTarget.from_config(config), {
         "openai": stream_chat, "responses": stream_responses, "native": stream_native,
     })
 
@@ -41,8 +41,8 @@ class PrivateRequestError(ValueError):
 async def private_answer(bound, store, session_id, agent, header, sent, compose, verified):
     """Send a checked, tool-free view without attaching the dialogue history."""
     from agent_ai.types import StreamResponse
-    from coding_agent.core.disk import run_disk
-    from coding_agent.core.metrics import measured_stream
+    from coding_agent.host.disk import run_disk
+    from coding_agent.host.metrics import measured_stream
 
     request = compose(sent)
 

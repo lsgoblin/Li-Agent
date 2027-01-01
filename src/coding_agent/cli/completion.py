@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 from typer.completion import completion_init, get_completion_script
 
-from coding_agent.core.disk import staged_write
+from coding_agent.host.disk import staged_write
 
 
 def completion(shell: str | None, install: bool) -> None:

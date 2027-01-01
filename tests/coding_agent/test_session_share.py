@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli import clipboard_text
 from coding_agent.host.config import Config
-from coding_agent.core.export import export_text
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.export import export_text
+from coding_agent.host.session.store import SessionStore
 
 
 def config_for(workspace):
@@ -72,7 +72,7 @@ async def test_persisted_preview_and_copy_match_redacted_html_export(tmp_path, m
 
     monkeypatch.setattr(chat_cli.console, "print", visible)
     monkeypatch.setattr(chat_cli, "copy_text", copy)
-    monkeypatch.setattr(app, "stream_chat", forbidden_model)
+    monkeypatch.setattr(app.requests, "stream_chat", forbidden_model)
     script(monkeypatch, "/share copy", "/share extra", "/share", "/share copy", "/share", "/new", "/share copy",
            f"/open {sid}", "/share", "/share copy", "/share copy", "/share copy", "/exit")
 
@@ -100,7 +100,7 @@ async def test_share_new_temporary_chat_uses_only_local_transient_state(tmp_path
         yield StreamEvent("text_delta", text="临时合成回复")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", model)
+    monkeypatch.setattr(app.requests, "stream_chat", model)
     monkeypatch.setattr(chat_cli, "copy_text", copies.append)
     script(monkeypatch, "/share", "临时合成问题", "/share", "/share copy", "/exit")
     await chat_cli.chat(config, temporary=True)

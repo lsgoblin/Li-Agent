@@ -8,8 +8,8 @@ import sys
 import pytest
 
 from coding_agent.host.config import Config
-from coding_agent.core.shell.local_bash import linux_backend
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.shell.local_bash import linux_backend
+from coding_agent.host.builder import AgentBuilder
 from coding_agent.host import isolated
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 
@@ -124,7 +124,7 @@ async def test_child_cannot_borrow_tools_or_host_callbacks(installed):
     cfg, _, entry = installed
     async with (await AgentBuilder.build(cfg)).turn([], delegated=True) as turn:
         assert "sample" not in turn.registry.names()
-    from coding_agent.core.extensions import ExtensionRuntime
+    from coding_agent.host.extensions import ExtensionRuntime
     from agent_core.tools import Tool
     cfg = replace(cfg, isolate_plugins=False)
     host = ExtensionRuntime(root=cfg._bound_root, active=True)

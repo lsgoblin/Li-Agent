@@ -14,15 +14,15 @@ from prompt_toolkit.output import DummyOutput
 from typer.testing import CliRunner
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli, main as entrypoint
 from coding_agent.cli.run_input import RunInput
 from coding_agent.host.config import Config
-from coding_agent.core import file_references as refs
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
-from coding_agent.core.skill_message import display_text, parse_skill_message
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host import file_references as refs
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
+from coding_agent.host.session.input_history import display_text, parse_skill_message
+from coding_agent.host.builder import AgentBuilder
 
 
 def test_references_are_bounded_and_resolved_once(tmp_path, monkeypatch):
@@ -172,7 +172,7 @@ def test_chat_cli_keeps_invalid_input_and_consumes_queue_once(tmp_path, monkeypa
         yield StreamEvent("text_delta", text="完成")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     result = CliRunner().invoke(entrypoint.app, ["chat", "-w", str(work), "--sessions-dir", str(sessions)])
     assert result.exit_code == 0, result.output
     assert result.output.count("不存在；原始输入未提交") == 2
@@ -205,7 +205,7 @@ async def test_resume_and_fork_keep_snapshot_until_explicit_submission(tmp_path,
         yield StreamEvent("text_delta", text="完成")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     final = await app.resume_task(initial.session_id, config, store=store)
     assert final.finished and "original-snapshot" in request[1]["content"]
     assert "new-snapshot" not in request[1]["content"]
@@ -306,7 +306,7 @@ def test_chat_reference_preflight_counts_branch_summary(tmp_path, monkeypatch, m
         yield StreamEvent("text_delta", text="完成")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     result = CliRunner().invoke(entrypoint.app, ["chat", "--session", child, "--sessions-dir", str(store.root)])
     assert result.exit_code == 0, (result.exception, result.output)
     assert ("超过上下文预算" in result.output) == summary

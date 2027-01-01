@@ -8,13 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.core.shell import execution as bash, local_bash
-from coding_agent.core.shell.bash_input import MAX_TIMEOUT, execution_arguments
-from coding_agent.core.shell.local_bash import execute_local, shell_command
-from coding_agent.core.output_accumulator import OutputAccumulator, truncate_tail
-from coding_agent.core import output_accumulator as module
-from coding_agent.core.approval import approval_request
-from coding_agent.core.session import SessionStore
+from coding_agent.host.shell import execution as bash, local_bash
+from coding_agent.host.shell.bash_input import MAX_TIMEOUT, execution_arguments
+from coding_agent.host.shell.local_bash import execute_local, shell_command
+from coding_agent.host.output_accumulator import OutputAccumulator, truncate_tail
+from coding_agent.host import output_accumulator as module
+from coding_agent.host.session.approval import approval_request
+from coding_agent.host.session.store import SessionStore
 from tests.coding_agent.test_approval import paused
 
 
@@ -232,7 +232,7 @@ def test_bom_raw_threshold_and_rolling_unicode_line_boundary():
 async def test_varied_commands_require_stable_failure_evidence(tmp_path, mode):
     from agent_ai.types import StreamEvent
     from agent_core.loop import run
-    from coding_agent.harness.tool_registry import build_default_registry
+    from coding_agent.host.tool_registry import build_default_registry
     tools = build_default_registry(str(tmp_path))
 
     async def stream(messages, schemas):
@@ -260,7 +260,7 @@ async def test_varied_commands_require_stable_failure_evidence(tmp_path, mode):
 async def test_new_ask_contract_survives_store_export_and_request_view(tmp_path):
     from agent_ai.types import StreamEvent
     from agent_core.loop import run
-    from coding_agent.harness.tool_registry import build_default_registry
+    from coding_agent.host.tool_registry import build_default_registry
     from coding_agent.core.context import CompactPolicy, SummaryContext
     async def stream(messages, schemas):
         yield StreamEvent(kind="tool_call", tool_call_id="ask", tool_name="bash",

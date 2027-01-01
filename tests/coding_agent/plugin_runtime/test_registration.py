@@ -5,7 +5,7 @@ import pytest
 
 from agent_core.events import RunEvent
 from coding_agent.host.config import Config
-from coding_agent.harness.builder import AgentBuilder
+from coding_agent.host.builder import AgentBuilder
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 
 CAPS = ("tools", "commands", "prompts", "events", "hooks", "lifecycle", "context", "resources")
@@ -109,7 +109,7 @@ async def test_resource_link_rejected(registered):
 
 
 async def test_idle_reload_reuse_guard_failure_rollback_and_revoke(registered):
-    from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension
+    from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension
 
     config, entry, log = registered
     entry.write_text(entry.read_text().replace('lambda name: name != "write"', 'lambda name: 1/0'))
@@ -171,7 +171,7 @@ async def test_single_plugin_cannot_bypass_revocation(registered):
 async def test_final_authority_after_later_plugin(registered, chat, revoke, monkeypatch):
     import json
     from agent_core.tools import ToolRegistry
-    from coding_agent.core.extensions import WorkspaceExtensions, refresh_chat_extension, load_workspace_extensions
+    from coding_agent.host.extensions import WorkspaceExtensions, refresh_chat_extension, load_workspace_extensions
     from coding_agent.core.skill_settings import remember_project_trust
 
     config, entry, log = registered
@@ -223,7 +223,7 @@ def register(ctx):
 @pytest.mark.parametrize("change", [{"plugin_grants": {}}, {"disabled_plugins": ("demo",)},
                                     {"trust_project_extensions": False}])
 async def test_recheck_borrowed_instance_and_bound_tool(registered, single, change):
-    from coding_agent.core.extensions import can_borrow_extensions
+    from coding_agent.host.extensions import can_borrow_extensions
 
     config, _, log = registered
     agent = await AgentBuilder.build(config)
@@ -245,13 +245,13 @@ async def test_recheck_borrowed_instance_and_bound_tool(registered, single, chan
 
 
 def _reload(group, config):
-    from coding_agent.core.extensions import refresh_chat_extension
+    from coding_agent.host.extensions import refresh_chat_extension
     return refresh_chat_extension(group, config, root=Path(config.workspace), reserved_commands=(), reload=True)
 
 
 @pytest.mark.parametrize("in_place", [False, True])
 def test_reload_declared_values_only(registered, in_place):
-    from coding_agent.core.extensions import WorkspaceExtensions
+    from coding_agent.host.extensions import WorkspaceExtensions
 
     config, entry, log = registered
     entry.write_text(entry.read_text().replace('lambda command: ctx.descriptor.id',
@@ -280,7 +280,7 @@ def test_reload_declared_values_only(registered, in_place):
 
 
 async def test_nested_config_invalidates_borrow_and_failed_reload(registered):
-    from coding_agent.core.extensions import WorkspaceExtensions, can_borrow_extensions
+    from coding_agent.host.extensions import WorkspaceExtensions, can_borrow_extensions
 
     config, entry, log = registered
     config = replace(config, plugin_config={"demo": {"key": {"items": ["old"]}}})
@@ -324,7 +324,7 @@ def register(ctx):
 
 async def test_batch_revocation_detaches_previous_events(registered):
     import json
-    from coding_agent.core.extensions import WorkspaceExtensions
+    from coding_agent.host.extensions import WorkspaceExtensions
     from coding_agent.core.skill_settings import remember_project_trust
 
     config, entry, log = registered
@@ -352,7 +352,7 @@ def register(ctx):
 
 @pytest.mark.parametrize("settings", [{"key": "changed"}, {}])
 def test_failed_candidate_cannot_restore_stale_settings(registered, settings):
-    from coding_agent.core.extensions import WorkspaceExtensions
+    from coding_agent.host.extensions import WorkspaceExtensions
 
     config, entry, log = registered
     group, _ = _reload(WorkspaceExtensions(), config)
@@ -365,7 +365,7 @@ def test_failed_candidate_cannot_restore_stale_settings(registered, settings):
 
 
 def test_config_snapshot_is_typed_and_separate_from_plugin_copy(registered):
-    from coding_agent.core.extensions import WorkspaceExtensions
+    from coding_agent.host.extensions import WorkspaceExtensions
 
     config, entry, _ = registered
     config = replace(config, plugin_config={"demo": {"key": {"items": [True]}}})
@@ -388,7 +388,7 @@ def register(ctx):
 
 
 def test_batch_config_change_drops_prior_contributions(registered, monkeypatch):
-    from coding_agent.core.extensions import WorkspaceExtensions
+    from coding_agent.host.extensions import WorkspaceExtensions
     from coding_agent.host import permissions
 
     config, entry, log = registered
@@ -422,7 +422,7 @@ async def test_inspection_keeps_schema_but_denies_all_execution(registered, tmp_
 @pytest.mark.parametrize("single", [False, True])
 @pytest.mark.parametrize("outcome", ["broken", "revoked_before", "revoked_during", "success"])
 async def test_preview_cannot_supply_executable_instances(registered, single, outcome):
-    from coding_agent.core.extensions import can_borrow_extensions
+    from coding_agent.host.extensions import can_borrow_extensions
 
     config, entry, log = registered
     if outcome == "broken":

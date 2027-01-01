@@ -7,16 +7,16 @@ from pathlib import Path
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli.run_input import subagent_args
 from coding_agent.cli.subagents import manage
 from coding_agent.host.config import Config, ModelProfile, Provider
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.security import Security, security_report
-from coding_agent.core.session import SessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.security import Security, security_report
+from coding_agent.host.session.store import SessionStore
 from coding_agent.plugins.subagent.api import list_children
-from coding_agent.harness.builder import AgentBuilder
-from coding_agent.harness.subagent_roles import load_role, role_names
+from coding_agent.host.builder import AgentBuilder
+from coding_agent.host.subagent_roles import load_role, role_names
 from tests.coding_agent.test_delegation import configuration, results, tool, unexpected_approval, user_task
 
 
@@ -102,7 +102,7 @@ async def test_model_tool_role_selection_and_parent_unchanged(settings, monkeypa
         yield StreamEvent("text_delta", text="ok")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)
     assert state.finished and [s[0] for s in seen] == [cfg.model, "second", cfg.model]
     assert seen[1][1:3] == ("high", {"read"}) and "PRIVATE_RULE" in seen[1][-1]
@@ -143,7 +143,7 @@ async def test_model_only_and_disabled_role_not_advertised(settings, monkeypatch
         yield StreamEvent("text_delta", text="done")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("parent", cfg, store=store, choose_child_approval=unexpected_approval)
     row, = await list_children(store, state.session_id)
     assert row["role"] is None and row["model"] == "second" and row["reusable"]
@@ -165,7 +165,7 @@ async def test_cross_provider_is_opt_in(settings, monkeypatch):
         yield StreamEvent("text_delta", text="secret-two")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     for authorized in (False, True):
         current = replace(cfg, subagent_models=("@two/same",)) if authorized else cfg
         result = await app.send_child(parent, None, "check", current, role="review", model="@two/same", **options)
@@ -197,7 +197,7 @@ async def test_child_budget_persists_without_charging_siblings(settings, store_t
         yield StreamEvent("text_delta", text="done")
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     opts = dict(choose_child_approval=unexpected_approval, on_update=lambda _: None)
     for _ in range(2):
         assert (await app.send_child(parent, None, "task", cfg, role="review", store=store, **opts)).ok

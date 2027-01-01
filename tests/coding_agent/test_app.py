@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 
 from agent_core.state import AgentState
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.host.config import Config
 
 
@@ -28,7 +28,7 @@ async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None
         if False:
             yield
 
-    monkeypatch.setattr(app, "stream_chat", capture_request)
+    monkeypatch.setattr(app.requests, "stream_chat", capture_request)
 
     async def fake_run(task, *, stream, tools, max_steps, max_retries, no_progress_limit, prepare_messages,
                        initial_state, on_checkpoint, before_tools, on_event):

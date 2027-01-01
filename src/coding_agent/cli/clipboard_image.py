@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from coding_agent.core.images import ImageAttachment, load_image
+from coding_agent.host.images import ImageAttachment, load_image
 
 _SCRIPT = """Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing

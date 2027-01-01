@@ -8,11 +8,11 @@ from dataclasses import replace
 import pytest
 
 from agent_ai.types import StreamEvent, Usage
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
 from test_extension_runtime import SOURCE, write_extension
 from test_message_fork import history
 
@@ -70,7 +70,7 @@ async def test_switch_both_ways_uses_only_active_history_and_needed_summary(bran
         yield StreamEvent("usage", usage=Usage(7, 2))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     scripted_prompt(monkeypatch, [f"/open {b} --summary", "continue B", f"/open {a} --summary",
                                   "continue A", f"/open {b}", "/exit"])
     await cli.chat(config, session_id=a)
@@ -130,7 +130,7 @@ async def test_switch_summary_budget_uses_retained_extension(branches, monkeypat
         yield StreamEvent("done", finish_reason="stop")
 
     monkeypatch.setattr(app.SummaryContext, "__call__", observe_budget)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     def restore_and_switch():
         entry.write_bytes(original)
         return f"/open {b if target == 'id' else 'last'} --summary"
@@ -164,7 +164,7 @@ async def test_unsuccessful_switch_keeps_current_branch_usable(branches, monkeyp
         yield StreamEvent("text_delta", text="reply" if tools else "oversized " * 4000)
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     scripted_prompt(monkeypatch, [f"/open {b} --summary", "still on A", "/exit"])
     await cli.chat(config, session_id=a)
     assert store.load(a).messages[-2]["content"] == "still on A"
@@ -194,7 +194,7 @@ async def test_repeat_switch_reuses_or_replaces_summary_and_preserves_fork_plan(
         yield StreamEvent("usage", usage=Usage(7, 2))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     first = await app.summarize_branch(b, config, store=store, leaving=a)
     assert await app.summarize_branch(b, config, store=store, leaving=a) == first
     assert len(calls) == 1
@@ -220,7 +220,7 @@ async def test_same_history_cross_workspace_and_lock_do_not_request_model(branch
     def unexpected(*args, **kwargs):
         pytest.fail("should not call a model")
 
-    monkeypatch.setattr(app, "stream_chat", unexpected)
+    monkeypatch.setattr(app.requests, "stream_chat", unexpected)
     assert not (await app.summarize_branch(b, config, store=store, leaving=a))["text"]
     with pytest.raises(ValueError, match="同一工作区"):
         await app.summarize_branch(c, config, store=store, leaving=a)
@@ -245,7 +245,7 @@ async def test_candidate_budget_excludes_covered_fork_summary(branches, monkeypa
         yield StreamEvent("usage", usage=Usage(8, 3))
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     current = await app.summarize_branch(b, config, store=store, leaving=a)
     assert not current["error"]
     assert store.branch_info(b) == {"source": old["source"], "result": old, "summaries": [current]}

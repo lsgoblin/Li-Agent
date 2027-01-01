@@ -12,9 +12,9 @@ from typer.testing import CliRunner
 
 from agent_core.state import AgentState
 from coding_agent.cli.main import app
-from coding_agent.core import session
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session import store as session
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore
 
 runner = CliRunner()
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -216,7 +216,7 @@ def test_prune_partial_failure_keeps_failed_session_intact(tmp_path, monkeypatch
             raise OSError("injected move failure")
         return real_replace(source, target)
 
-    monkeypatch.setattr("coding_agent.core.session.os.replace", fail_one)
+    monkeypatch.setattr("coding_agent.host.session.store.os.replace", fail_one)
     result = runner.invoke(app, ["prune", "--older-than", "30", "--sessions-dir", str(root)])
     assert result.exit_code == 1, result.output
     assert failing in store.list_sessions()

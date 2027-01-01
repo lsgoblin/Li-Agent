@@ -11,9 +11,9 @@ from agent_ai.openai_compatible import stream_chat
 from agent_core.loop import run
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
-from coding_agent.app import submit_turn
+from coding_agent.host.runtime import submit_turn
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def completed(store, workspace):
@@ -121,7 +121,7 @@ async def test_submit_respects_lock_and_pending_tools(tmp_path):
 
 
 async def test_new_request_is_saved_before_execution(tmp_path, monkeypatch):
-    from coding_agent import app
+    from coding_agent.host import runtime as app
 
     store = SessionStore(tmp_path / "sessions")
     first = completed(store, tmp_path)

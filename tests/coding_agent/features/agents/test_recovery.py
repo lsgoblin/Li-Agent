@@ -10,9 +10,9 @@ from threading import Event
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.host import runtime as app
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 from coding_agent.plugins.subagent import api as subagent
 from tests.coding_agent.test_delegation import configuration, results, tool, user_task
 
@@ -32,7 +32,7 @@ def setup(tmp_path, monkeypatch):
         yield StreamEvent("text_delta", text="private-" + name)
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     return cfg, requests
 
 
@@ -115,7 +115,7 @@ async def test_stop_with_pending_child_waits_for_disk_and_keeps_batch(setup, mon
         yield StreamEvent("done", finish_reason="tool_calls")
 
     monkeypatch.setattr(store, "begin_tools", pause)
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     turn = asyncio.create_task(app.send_group(parent, ITEMS, cfg, store=store))
     try:
         assert await asyncio.to_thread(entered.wait, 5)

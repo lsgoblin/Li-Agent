@@ -24,11 +24,11 @@ from queue import Empty, Queue
 import pytest
 
 from agent_ai.types import StreamEvent
-from coding_agent import app as runtime
+from coding_agent.host import runtime as runtime
 from coding_agent.cli.rpc import RpcServer, _Writer
 from coding_agent.plugins.entry.rpc import rpc_tcp
 from coding_agent.host.config import Config
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 RPC_TOKEN = "synthetic_rpc_token_for_tests_0123456789"
@@ -72,7 +72,7 @@ def text_stream(text: str):
 
 
 async def test_submit_response_pairing_and_events(env, monkeypatch):
-    monkeypatch.setattr(runtime, "stream_chat", text_stream("hello"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", text_stream("hello"))
     server, out = make_server(env)
 
     await server._handle_line(b'{"id":7,"type":"submit","message":"do it"}\n')
@@ -96,7 +96,7 @@ async def test_submit_response_pairing_and_events(env, monkeypatch):
 
 
 async def test_status_subscribe_and_unsubscribe(env, monkeypatch):
-    monkeypatch.setattr(runtime, "stream_chat", text_stream("hi"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", text_stream("hi"))
     server, out = make_server(env)
 
     await server._dispatch({"id": 1, "type": "status"})
@@ -120,7 +120,7 @@ async def test_busy_rejection_and_stop(env, monkeypatch):
         await release.wait()
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(runtime, "stream_chat", slow_stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", slow_stream)
     server, out = make_server(env)
 
     await server._handle_line(b'{"id":1,"type":"submit","message":"slow"}\n')
@@ -175,7 +175,7 @@ async def test_malformed_unknown_and_crlf(env):
 
 
 async def test_persistent_session_second_submit(env, monkeypatch):
-    monkeypatch.setattr(runtime, "stream_chat", text_stream("answer"))
+    monkeypatch.setattr(runtime.requests, "stream_chat", text_stream("answer"))
     server, out = make_server(env)
 
     await server._handle_line(b'{"id":1,"type":"submit","message":"first"}\n')
@@ -253,7 +253,7 @@ async def _await_running_model(state, server):
 async def test_new_starts_independent_session_after_stop(env, monkeypatch):
     """停止后在同一连接用 new 启动独立新会话：新 session_id/run_id，旧会话不重放。"""
     state = {"calls": 0, "release": asyncio.Event()}
-    monkeypatch.setattr(runtime, "stream_chat", _controllable_stream(state))
+    monkeypatch.setattr(runtime.requests, "stream_chat", _controllable_stream(state))
     server, out = make_server(env)
 
     await server._handle_line(b'{"id":1,"type":"submit","message":"first task"}\n')
@@ -296,7 +296,7 @@ async def test_new_starts_independent_session_after_stop(env, monkeypatch):
 async def test_new_rejected_while_busy(env, monkeypatch):
     """运行中 new 与 submit 一样被忙碌拒绝，避免重叠运行。"""
     state = {"calls": 0, "release": asyncio.Event()}
-    monkeypatch.setattr(runtime, "stream_chat", _controllable_stream(state))
+    monkeypatch.setattr(runtime.requests, "stream_chat", _controllable_stream(state))
     server, out = make_server(env)
 
     await server._handle_line(b'{"id":1,"type":"submit","message":"slow"}\n')
@@ -312,7 +312,7 @@ async def test_new_rejected_while_busy(env, monkeypatch):
 async def test_plain_submit_after_cancel_is_rejected(env, monkeypatch):
     """取消后普通 submit 不绕过守卫、不自动重放旧轮：返回失败，会话不变。"""
     state = {"calls": 0, "release": asyncio.Event()}
-    monkeypatch.setattr(runtime, "stream_chat", _controllable_stream(state))
+    monkeypatch.setattr(runtime.requests, "stream_chat", _controllable_stream(state))
     server, out = make_server(env)
 
     await server._handle_line(b'{"id":1,"type":"submit","message":"first"}\n')
@@ -567,7 +567,7 @@ async def test_tcp_client_run_subscription_stop_and_disconnect_are_isolated(env,
         yield StreamEvent("text_delta", text=RPC_TOKEN)
         await asyncio.Future()
 
-    monkeypatch.setattr(runtime, "stream_chat", slow_stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", slow_stream)
     config = Config.from_env(workspace=str(env))
     async with rpc_tcp.listen_rpc(config, 0, RPC_TOKEN) as server:
         address = server.sockets[0].getsockname()
@@ -617,7 +617,7 @@ async def test_tcp_listener_cancellation_saves_run_before_exit(env, monkeypatch)
         yield StreamEvent("text_delta", text="partial")
         await asyncio.Future()
 
-    monkeypatch.setattr(runtime, "stream_chat", slow_stream)
+    monkeypatch.setattr(runtime.requests, "stream_chat", slow_stream)
     ready = asyncio.Queue()
     monkeypatch.setattr(rpc_tcp, "print", lambda message, **kwargs: ready.put_nowait(message),
                         raising=False)
@@ -675,7 +675,7 @@ async def test_tcp_cancels_run_before_start_on_disconnect(env, monkeypatch, disc
         pytest.fail("cancelled preflight must not call the model")
 
     monkeypatch.setattr(runtime, "_expand_user_input", preflight)
-    monkeypatch.setattr(runtime, "stream_chat", unexpected_model)
+    monkeypatch.setattr(runtime.requests, "stream_chat", unexpected_model)
     ready = asyncio.Queue()
     monkeypatch.setattr(rpc_tcp, "print", lambda message, **kwargs: ready.put_nowait(message),
                         raising=False)

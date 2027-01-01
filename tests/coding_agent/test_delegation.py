@@ -13,11 +13,11 @@ from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.console import Console
 
 from agent_ai.types import StreamEvent
-from coding_agent import app
+from coding_agent.host import runtime as app
 from coding_agent.cli import chat as cli
 from coding_agent.host.config import Config
-from coding_agent.core.memory_session import MemorySessionStore
-from coding_agent.core.session import SessionStore, UncertainSessionError
+from coding_agent.plugins.session.memory.store import MemorySessionStore
+from coding_agent.host.session.store import SessionStore, UncertainSessionError
 
 
 def tool(name, **arguments):
@@ -71,7 +71,7 @@ async def test_chat_lists_and_stops_only_the_active_child(tmp_path, monkeypatch,
             while text not in screen.getvalue() and text not in scrollback.getvalue():
                 await asyncio.sleep(.02)
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         chat = asyncio.create_task(cli.chat(cfg, full_screen=full_screen))
         try:
@@ -131,7 +131,7 @@ async def test_delegation_uses_isolated_session_and_returns_actual_tool_output(t
             yield StreamEvent("text_delta", text=history[-1])
         yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("检查 README，父会话私有信息", config, store=store,
                                choose_child_approval=unexpected_approval, on_event=events.append)
     child, = set(store.list_sessions()) - {state.session_id}
@@ -174,7 +174,7 @@ async def test_chat_direct_child_messages_and_history(tmp_path, monkeypatch, ful
             while text not in screen.getvalue() and text not in scrollback.getvalue():
                 await asyncio.sleep(.02)
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):
         chat = asyncio.create_task(cli.chat(cfg, full_screen=full_screen))
         try:
@@ -229,7 +229,7 @@ async def test_delegation_failure_timeout_and_parent_stop(tmp_path, monkeypatch,
             yield StreamEvent("text_delta", text="已处理子任务结果")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     if outcome == "timed_out":
         monkeypatch.setattr(app, "DELEGATION_TIMEOUT", 0.5)
     turn = asyncio.create_task(app.run_task("主任务", config, store=store, on_event=events.append,
@@ -265,7 +265,7 @@ async def test_stopping_parent_terminates_the_child_bash_process(tmp_path, monke
             yield tool("bash", command='printf "%s" "$$" > active.pid; while :; do sleep 1; done')
         yield StreamEvent("done", finish_reason="tool_calls")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     turn = asyncio.create_task(app.run_task("主任务", config, store=store, choose_child_approval=unexpected_approval))
     try:
         async with asyncio.timeout(5):
@@ -318,7 +318,7 @@ async def test_chat_uses_current_terminal_for_child_approval(tmp_path, monkeypat
             while text not in screen.getvalue() and text not in scrollback.getvalue():
                 await asyncio.sleep(0.02)
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     if choice == "timeout":
         monkeypatch.setattr(app, "DELEGATION_TIMEOUT", 1)
     with create_pipe_input() as pipe, create_app_session(input=pipe, output=output):

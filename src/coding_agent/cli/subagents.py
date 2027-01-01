@@ -3,10 +3,10 @@
 import json
 
 from coding_agent.plugin_runtime.interfaces import interface
-from ..app import deliver_child, deliver_group, list_groups, stop_group
-from ..core.export import known_keys, redact
-from ..core.disk import run_disk
-from ..harness.subagent_roles import check_model, load_role, role_names
+from coding_agent.host.runtime import deliver_child, deliver_group, list_groups, stop_group
+from coding_agent.host.session.export import known_keys, redact
+from coding_agent.host.disk import run_disk
+from coding_agent.host.subagent_roles import check_model, load_role, role_names
 
 PAGE_SIZE = 1600
 ROLE_LABELS = {"explore": "检索代码", "plan": "规划方案", "review": "审查代码",

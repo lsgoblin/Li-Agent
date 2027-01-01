@@ -7,7 +7,7 @@ import pytest
 
 from agent_ai.types import StreamEvent, Usage
 from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from evals.token_baseline import history, TOOLS
 
 
@@ -31,15 +31,15 @@ def checkpoint(tmp_path, policy, messages, tokens):
 def test_restored_measurement_requires_original_scope_and_prefix(tmp_path, monkeypatch):
     monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
     messages = history("code", 0)
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.host.config import Config, ModelProfile
 
     config = Config(model=FLASH, api_key="offline", base_url="http://127.0.0.1:1")
-    policy = app._context_policy(config)
+    policy = app.requests.context_policy(config)
     changed = replace(config, model_profiles={FLASH: ModelProfile(reasoning_effort="high")})
     _, state = checkpoint(tmp_path, policy, messages, 123)
     for candidate in (policy, replace(policy, model="other"), replace(policy, endpoint_digest=b"2"),
-                      app._context_policy(changed)):
+                      app.requests.context_policy(changed)):
         restored = SummaryContext(candidate, None)
         restored.restore(state)
         source = restored.main_policy.estimate_with_source
@@ -122,7 +122,7 @@ async def test_same_history_budget_and_summary_cache(tmp_path):
 
 
 async def test_app_resume_reuses_only_confirmed_prompt(tmp_path, monkeypatch):
-    from coding_agent import app
+    from coding_agent.host import runtime as app
     from coding_agent.host.config import Config
 
     monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
@@ -142,7 +142,7 @@ async def test_app_resume_reuses_only_confirmed_prompt(tmp_path, monkeypatch):
             yield StreamEvent("text_delta", text="OK")
             yield StreamEvent("done", finish_reason="stop")
 
-    monkeypatch.setattr(app, "stream_chat", stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     state = await app.run_task("read note.txt", config, store=store)
     assert state.stop_reason == "max_steps"
     reopened = SessionStore(tmp_path / "sessions")
@@ -154,11 +154,11 @@ async def test_app_resume_reuses_only_confirmed_prompt(tmp_path, monkeypatch):
 async def test_live_prefix_cache_comparison(api_config, tmp_path):
     """Explicit opt-in only. No tools executed, no content printed."""
     import os
-    from coding_agent import app
+    from coding_agent.host import runtime as app
 
     if os.getenv("LI_RUN_CACHE_PROBE") != "1" or api_config.model != FLASH:
         pytest.skip("requires opt-in and Flash")
-    raw = app._configured_stream(replace(api_config, max_output_tokens=2048))
+    raw = app.requests.configured_stream(replace(api_config, max_output_tokens=2048))
 
     async def measured(label, messages, tools):
         usage = None
@@ -211,7 +211,7 @@ def test_new_interpreter_reads_sample(tmp_path):
 import sys
 FLASH = "DeepSeek-V4.1-Flash"
 from coding_agent.core.context import CompactPolicy, SummaryContext
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 from evals.token_baseline import TOOLS
 state = SessionStore(sys.argv[1]).load(sys.argv[2])
 ctx = SummaryContext(CompactPolicy(model=FLASH), None)

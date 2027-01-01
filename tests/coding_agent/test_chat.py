@@ -19,7 +19,7 @@ from agent_core.tools import ToolResult
 from coding_agent.cli import chat as cli
 from coding_agent.cli.main import app
 from coding_agent.host.config import Config, ModelProfile
-from coding_agent.core.session import SessionStore
+from coding_agent.host.session.store import SessionStore
 
 
 def script_input(monkeypatch, *messages):
@@ -248,7 +248,7 @@ async def test_ctrl_c_waits_for_turn_cleanup_and_restores_signal_handler():
 async def test_live_chat_interrupts_model_and_bash_then_returns_to_input(api_config, tmp_path, monkeypatch, capsys):
     # Direct .venv/bin/python invocations need not have python on Bash's PATH.
     import os
-    from coding_agent.core.shell.bash_options import BashOptions
+    from coding_agent.host.shell.bash_options import BashOptions
 
     def fixture_context(context):
         if context["command"] != "python job.py":
