@@ -180,6 +180,9 @@
 | [FIX-161](#fix-161) | 缺陷 | 定向追问首次声明仅项目内写入时仍能委派 | 2026-12-30 | 已修 |
 | [FIX-162](#fix-162) | 缺陷 | 子任务结束后的独立追问可混入上一轮变更证据 | 2026-12-30 | 已修 |
 | [FIX-163](#fix-163) | 缺陷 | 补交时插件屏蔽结果后仍可查询正文并复用 | 2026-12-30 | 已修 |
+| [FIX-164](#fix-164) | 优化项 | 单次审查在首次委派前调用 104 次工具并创建持久配置 | 2026-12-30 | 待修 |
+| [FIX-165](#fix-165) | 已知限制 | 默认模式下文件工具拒绝区外写入后 Bash 仍可写入同一目标 | 2026-12-30 | 已知限制 |
+| [FIX-166](#fix-166) | 缺陷 | 插件诊断测试在 80 列终端因换行而失败 | 2026-12-31 | 当前未复现 |
 | [FIX-167](#fix-167) | 缺陷 | 组成员单独追问后无法恢复且原组状态变化 | 2027-01-01 | 已修 |
 | [FIX-168](#fix-168) | 缺陷 | 多文件扫描期间来源变化或停用执行后仍可传出旧片段 | 2027-01-01 | 已修 |
 | [FIX-169](#fix-169) | 缺陷 | 知识库预览与请求对宿主凭据的处理不一致 | 2027-01-01 | 已修 |
@@ -542,7 +545,7 @@
 
 ## FIX-032 普通 Chat 重复显示工具卡片，最终答复滚出可视区
 
-- 2026-12-21。普通 Chat 将完整记录写入终端历史后，又在输入框上方显示相同工具卡片。见 [Chat 收尾](../../src/coding_agent/cli/chat.py)的 `commit_pending`、[历史记录](../../src/coding_agent/cli/transcript.py)的 `visible_blocks` 与 `commit`，以及本地台账 `20261221-11`。状态为已修。
+- 2026-12-21。普通 Chat 将完整记录写入终端历史后，又在输入框上方显示相同工具卡片。见 [Chat 收尾](../../src/coding_agent/plugins/entry/terminal.py)的 `commit_pending`、[历史记录](../../src/coding_agent/host/console/transcript.py)的 `visible_blocks` 与 `commit`，以及本地台账 `20261221-11`。状态为已修。
 - 普通模式提交后移除输入区的卡片副本，F7 仍可查看和展开历史工具。见[102×52 双卡片回归](../../tests/coding_agent/test_transcript.py)和[长答复回归](../../tests/coding_agent/test_chat.py)。
 
 
@@ -914,7 +917,7 @@
 ## FIX-088 审批后继续执行 Bash 时扩展收不到工具事件
 
 - 2026-12-05，已修。原审核的 N2 记录显示，批准后执行 Bash 的事件没有传给扩展回调，导致扩展观察到的执行记录不完整。2026-12-23 在隔离副本中复验，活动扩展依次收到 `run_start`、`tool_start`、`tool_end`、`run_end`。
-- 证据见[原始观察](../history/log-20261205-ext032-rework.md)和[审批事件派发](../../src/coding_agent/app.py)。
+- 证据见[原始观察](../history/log-20261205-ext032-rework.md)和[审批事件派发](../../src/coding_agent/host/approvals.py)。
 
 <a id="fix-089"></a>
 
@@ -1321,7 +1324,7 @@
 ## FIX-146 自动摘要失败后，后续轮次未扩大摘要覆盖范围
 
 - 2026-12-24，已修。输入预算 32,000 时，`sound-change-cascade` 第 35 步部分成功后出现 `response_error`，随后 616 轮记录 `already_attempted`，覆盖边界停在 43。`production-planning` 第 12 步出现同类错误，随后 2,304 轮同样记录 `already_attempted`，覆盖边界仍为 0。
-- 位置为[自动摘要](../../src/coding_agent/core/context.py)的 `SummaryContext._fail` 和 `__call__`。见[事件核对与离线回归](../history/log-20261226-summary-retry.md)。首次响应失败的原因及其与任务超时的关系未确认。
+- 位置为[自动摘要](../../src/coding_agent/plugins/context/summary/strategy.py)的 `SummaryContext._fail` 和 `__call__`。见[事件核对与离线回归](../history/log-20261226-summary-retry.md)。首次响应失败的原因及其与任务超时的关系未确认。
 
 <a id="fix-147"></a>
 
@@ -1335,7 +1338,7 @@
 ## FIX-148 Bash 省略超时参数时，单条命令可阻塞主循环数小时
 
 - 2026-12-24，已修。`session-window-debug` 的一条 Bash 命令扫描 /proc，未传 timeout，耗时 7,462.57 秒，约占总用时 68%。
-- 位置为[Bash 执行入口](../../src/coding_agent/core/shell/execution.py)和[本地进程](../../src/coding_agent/core/shell/local_bash.py)。见[超时与清理验证](../history/log-20261226-runtime-checks.md)。
+- 位置为[Bash 执行入口](../../src/coding_agent/host/shell/execution.py)和[本地进程](../../src/coding_agent/host/shell/local_bash.py)。见[超时与清理验证](../history/log-20261226-runtime-checks.md)。
 
 <a id="fix-149"></a>
 
@@ -1357,7 +1360,7 @@
 
 - 2026-12-26，已修待验证。原先启动聊天时只加载本地配置的模型，`/model` 没有 `/model refresh` 刷新命令。中转站新增模型后，用户需要手动更新本地目录才能选择。
 - 实测中转站的 `/v1/models` 返回 12 个模型，`/model` 起初只列出该服务商的 1 个模型。手动补入其余 11 个后，新会话才列出全部 12 个。见本地台账 `20261226-10`。
-- 位置为[模型目录](../../src/coding_agent/config.py)的 `Config.model_catalog` 和[聊天命令](../../src/coding_agent/cli/chat.py)的 `/model` 分支。见[目录离线核验](../history/log-20261226-model-catalog.md)，真实服务商未复验。
+- 位置为[模型目录](../../src/coding_agent/host/config.py)的 `Config.model_catalog` 和[聊天命令](../../src/coding_agent/plugins/entry/terminal.py)的 `/model` 分支。见[目录离线核验](../history/log-20261226-model-catalog.md)，真实服务商未复验。
 
 <a id="fix-152"></a>
 
@@ -1365,7 +1368,7 @@
 
 - 2026-12-26，已修待验证。原先 Li-Agent 的 `openai` 服务商固定使用 Chat Completions，无法按服务商选择 `/v1/responses`。仅提供 Responses API 的端点无法通过该适配器接入。
 - 同一网关的 `/v1/responses` 独立文本请求成功。用 Li-Agent 本地拦截 `gpt-6.1-sol` 的请求时，默认推理强度和显式 `high` 两种情况均为 `POST /v1/chat/completions`。见本地台账 `20261226-09`、`20261226-12`。
-- 位置为[服务商配置校验](../../src/coding_agent/config.py)的 `_providers`、[请求分派](../../src/coding_agent/app.py)的 `_configured_stream` 和 [OpenAI 兼容适配器](../../src/agent_ai/openai_compatible.py)的 `stream_chat`。见[双协议离线核验](../history/log-20261226-model-catalog.md)，未核对真实网关。
+- 位置为[服务商配置校验](../../src/coding_agent/host/config.py)的 `_providers`、[请求分派](../../src/coding_agent/host/requests.py)的 `configured_stream` 和 [OpenAI 兼容适配器](../../src/agent_ai/openai_compatible.py)的 `stream_chat`。见[双协议离线核验](../history/log-20261226-model-catalog.md)，未核对真实网关。
 
 <a id="fix-153"></a>
 
@@ -1373,7 +1376,7 @@
 
 - 2026-12-26，已修待验证。原先 `/model` 显示本地配置的推理级别或“沿用端点默认”。聊天中无法直接调整当前模型的思考强度，也无法查看该服务商为此模型开放的档位。
 - 两个中转站的模型目录均未列出推理档位。实测传入无效值时，两个端点返回的允许列表不同。例如，`gpt-6.1-sol` 的列表包含 `medium`，`DeepSeek-V4.1-Flash` 的列表不含该值。见本地台账 `20261226-14`。
-- 位置为[聊天命令](../../src/coding_agent/cli/chat.py)的 `/model` 分支和[模型配置](../../src/coding_agent/config.py)的 `_model_profiles`、`Config.reasoning_effort`。见[档位离线核验](../history/log-20261226-model-catalog.md)，真实档位映射仍未知。
+- 位置为[聊天命令](../../src/coding_agent/plugins/entry/terminal.py)的 `/model` 分支和[模型配置](../../src/coding_agent/host/config.py)的 `_model_profiles`、`Config.reasoning_effort`。见[档位离线核验](../history/log-20261226-model-catalog.md)，真实档位映射仍未知。
 - 2026-12-26，`@deepseek/deepseek-flash` 的界面显示已选 high、可用档位未知，本地未声明列表。见[手动刷新离线核验](../history/log-20261226-effort-refresh.md)，该端点实际返回值未复验。
 
 <a id="fix-154"></a>
@@ -1381,38 +1384,38 @@
 ## FIX-154 子任务等待审批时撤权无响应，取消后迟到选择仍能执行
 
 - 2026-12-29，已修。委派审批等待期间设置父级 STOP 后 3 秒仍未结束。超时或取消时面板捕获取消并返回批准，临时文件被写入。复验见[离线回归](../history/log-20261229-subagent.md)。
-- 位置为 [Security.guard](../../src/coding_agent/core/security.py) 与[委派审批](../../src/coding_agent/plugins/subagent/service.py)。见 [test_stop_while_waiting_rejects_late_approval](../../tests/coding_agent/test_child_limits.py)。
+- 位置为 [Security.guard](../../src/coding_agent/host/security.py) 与[委派审批](../../src/coding_agent/plugins/subagent/service.py)。见 [test_stop_while_waiting_rejects_late_approval](../../tests/coding_agent/test_child_limits.py)。
 
 <a id="fix-155"></a>
 
 ## FIX-155 短占位凭据会破坏委派结果字段和查询标识
 
 - 2026-12-29，已修。使用本地模型常见的短占位配置时，[委派结果与查询](../../src/coding_agent/plugins/subagent/tasks.py)会改写 `tests` 等键名或会话 ID。结果写入失败，详情查询可触发 KeyError。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。
-- 复审时另在 [Chat](../../src/coding_agent/cli/chat.py) 复现列表及详情中的子会话 ID 被替换，无法直接复制。见[界面回归](../../tests/coding_agent/test_chat.py)。
+- 复审时另在 [Chat](../../src/coding_agent/plugins/entry/terminal.py) 复现列表及详情中的子会话 ID 被替换，无法直接复制。见[界面回归](../../tests/coding_agent/test_chat.py)。
 
 <a id="fix-156"></a>
 
 ## FIX-156 模型流吞掉取消后，迟到的子任务工具仍可执行
 
-- 2026-12-29，已修。[请求流](../../src/coding_agent/core/metrics.py)在取消后继续返回写入指令时，临时文件被写入，子快照完成但管理状态显示已取消。见[中止回归](../../tests/coding_agent/features/subagent/test_interrupt.py)。
+- 2026-12-29，已修。[请求流](../../src/coding_agent/host/metrics.py)在取消后继续返回写入指令时，临时文件被写入，子快照完成但管理状态显示已取消。见[中止回归](../../tests/coding_agent/features/subagent/test_interrupt.py)。
 
 <a id="fix-157"></a>
 
 ## FIX-157 插件屏蔽的委派正文仍出现在父级记录与查询
 
-- 2026-12-29，已修。[应用委派](../../src/coding_agent/app.py)在 after_tool_call 拒绝后仍可从事件元数据、父会话日志和子任务详情读取正文。见[插件回归](../../tests/coding_agent/plugin_runtime/test_hooks.py)。
+- 2026-12-29，已修。[应用委派](../../src/coding_agent/host/children.py)在 after_tool_call 拒绝后仍可从事件元数据、父会话日志和子任务详情读取正文。见[插件回归](../../tests/coding_agent/plugin_runtime/test_hooks.py)。
 
 <a id="fix-158"></a>
 
 ## FIX-158 委派结果未能写入时父会话仍继续请求模型
 
-- 2026-12-29，已修。[委派落盘](../../src/coding_agent/app.py)出现 OSError 后，父模型收到错误文本，查询却显示已交付，无法补回原结果。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。
+- 2026-12-29，已修。[委派落盘](../../src/coding_agent/host/children.py)出现 OSError 后，父模型收到错误文本，查询却显示已交付，无法补回原结果。见[管理回归](../../tests/coding_agent/features/subagent/test_management.py)。
 
 <a id="fix-159"></a>
 
 ## FIX-159 手动定向追问中断后可能交给父模型或补交后无法继续
 
-- 2026-12-30，已修。内存与磁盘独立复现，[手动委派](../../src/coding_agent/app.py)开始工具前写入失败后，普通恢复会将命令交给父模型。父快照前中断后，补交成功却无法继续发送。
+- 2026-12-30，已修。内存与磁盘独立复现，[手动委派](../../src/coding_agent/host/children.py)开始工具前写入失败后，普通恢复会将命令交给父模型。父快照前中断后，补交成功却无法继续发送。
 
 <a id="fix-160"></a>
 
@@ -1424,19 +1427,38 @@
 
 ## FIX-161 定向追问首次声明仅项目内写入时仍能委派
 
-- 2026-12-30，已修。内存和磁盘均复现，[定向发送](../../src/coding_agent/app.py)本次提出仅项目内写入时仍分发子模型请求，再次发消息时才拒绝。
+- 2026-12-30，已修。内存和磁盘均复现，[定向发送](../../src/coding_agent/host/children.py)本次提出仅项目内写入时仍分发子模型请求，再次发消息时才拒绝。
 
 <a id="fix-162"></a>
 
 ## FIX-162 子任务结束后的独立追问可混入上一轮变更证据
 
-- 2026-12-30，已修。内存和磁盘均在[委派收尾](../../src/coding_agent/app.py)阶段复现。子锁释放后立即独立追问写文件，父级结果的变更及证据节点取自独立追问。
+- 2026-12-30，已修。内存和磁盘均在[委派收尾](../../src/coding_agent/host/children.py)阶段复现。子锁释放后立即独立追问写文件，父级结果的变更及证据节点取自独立追问。
 
 <a id="fix-163"></a>
 
 ## FIX-163 补交时插件屏蔽结果后仍可查询正文并复用
 
-- 2026-12-30，已修。内存和磁盘均复现。父级结果先于最终快照保存，中断后[补交](../../src/coding_agent/app.py)时插件拒绝结果，父工具消息已隐藏，但查询仍可见原正文并显示可续聊。
+- 2026-12-30，已修。内存和磁盘均复现。父级结果先于最终快照保存，中断后[补交](../../src/coding_agent/host/children.py)时插件拒绝结果，父工具消息已隐藏，但查询仍可见原正文并显示可续聊。
+
+<a id="fix-164"></a>
+
+## FIX-164 单次审查在首次委派前调用 104 次工具并创建持久配置
+
+- 2026-12-30，待修。[Issue #26](https://github.com/lsgoblin/Li-Agent/issues/26)。macOS Chat 真实会话首轮请求创建子 Agent 审查项目文件。主会话在第 59 步首次调用 [delegate_task](../../src/coding_agent/plugins/subagent/tools.py)，此前已有 104 次工具调用，涉及其他客户端配置、历史和用户级技能创建。主会话首轮共 61 步、449 秒，含子会话 4 步、18 秒。未计后续追问。
+
+<a id="fix-165"></a>
+
+## FIX-165 默认模式下文件工具拒绝区外写入后 Bash 仍可写入同一目标
+
+- 2026-12-30，已知限制。[Issue #27](https://github.com/lsgoblin/Li-Agent/issues/27)。同一真实会话首轮使用 [default 与 ask](../product/manual.md#权限模式与审批)。主会话第 56 步写入工作区外的技能文件遭拒，第 57 步经 Bash 写入同一目标，退出码为 0，已核对文件内容，无审批记录。未启用项目内写入限制，区别于 [FIX-022](#fix-022)。
+
+<a id="fix-166"></a>
+
+## FIX-166 插件诊断测试在 80 列终端因换行而失败
+
+- 2026-12-31，原基线复现。共同基线 `7a83d18` 上，[插件诊断测试](../../tests/coding_agent/test_plugin_commands.py) `test_hook_error_has_source_without_exception_body` 在 80 列下将“决策 Hook”和“before_model_request”分成两行，连续文本断言失败。诊断内容仍可见，240 列单项通过。见当日台账 08。
+- 2027-01-01，在 `4274bef` 隔离副本以 80 和 240 列复测均通过，80 列另换四种临时目录长度也通过。未确认触发差异的具体原因。
 
 <a id="fix-167"></a>
 

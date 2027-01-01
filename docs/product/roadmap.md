@@ -129,7 +129,7 @@ Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追�
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
 | API-01 | **API-01.1**：一次性 run、参数输入及退出码；[Day 2](../history/archive/day02-log.md)、[命令速查](manual.md#9-命令速查) | **API-01.2** 待实施：文件/stdin 输入与可稳定消费的输出/错误约定 |
-| API-02 | — | **API-02.1** 待实施：JSON 事件模式，stdout 只含协议，日志不污染记录；依赖 RUN-03、API-01 |
+| API-02 | **API-02.1** [JSON 事件协议](../spec/runtime-events.md)和[命令行测试](../../tests/coding_agent/test_json_events_cli.py)。[DSH 独立调用](../../dsh-plugins/li-agent-tool/README.md)复用标准输入和 JSON 事件，[主线复验](../history/log-20270101-main-integration.md) | DSH 实装、写入及 Windows 联验 |
 | API-03 | — | **API-03.1** 待实施：RPC 持续连接、提交、停止、查询、事件与请求响应配对；依赖 API-02.1 |
 | API-04 | **API-04.1**：应用函数可直接调用，多轮和事件复用同一运行时；[Day 5](../history/archive/day05-log.md)、[事件协议](../spec/runtime-events.md) | **API-04.2** 待实施：整理 Python SDK 公共接口、会话创建/加载、提交/订阅/控制及接口级验收和使用文档 |
 
@@ -138,7 +138,7 @@ Li-Agent 是用 Python 实现的终端编程 Agent。查看[按功能编号追�
 | 功能编号 | 已完成任务及记录 | 剩余任务 |
 | --- | --- | --- |
 | LOCAL-01 | [项目内写入限制](../history/log-20261216-p1.md)。**LOCAL-01.1**：路径与命令规则、拒绝和审批暂停；[Day 1](../history/archive/day01-log.md)。**LOCAL-01.2**：Bash ASK 请求绑定的查看、批准、拒绝、取消及安全继续；[Day 8](../history/archive/day08-log.md)，`2a88e0f`。**LOCAL-01.3** 已实现并验证、已获审核：使用 `/approve` 和明确的确认短语作出决定，保持请求绑定及拒绝边界；见 [20261111 台账](../tasks/20261111-tasks.md)。**LOCAL-01.4** 交互式 `chat` 自动展示完整命令、实际工作目录和决定选项，单次批准或拒绝后继续原任务。[实现与联验证据](../history/log-20261211-chat-approval.md) | **LOCAL-01.5** 交互式 run、resume 和 approval 接续时复用 chat 审批面板，非交互入口保留暂停行为。[逐条审批回归](../../tests/coding_agent/test_cli_interactive_approval.py) · [Issue #25](https://github.com/lsgoblin/Li-Agent/issues/25) · [Issue #24](https://github.com/lsgoblin/Li-Agent/issues/24) · [FIX-017](../fix/README.md#fix-017)。LOCAL-01.4 的 Windows ConPTY 和原生终端窗口表现待核对。现有边界：旧无标记日志不能自动审批，DENY 不能放行，未决工具不能重放；当前规则不构成文件系统沙箱。**LOCAL-01.6～13** 已实现，待审核。 权限模式专项（本地台账 `20261220-16`），依次覆盖配置、文件、Bash、审批、交互、插件、会话和回归 |
-| LOCAL-02 | **LOCAL-02.1** 普通与全屏 Chat 单层顺序委派。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [基础验收](../history/log-20261213-chat-delegation.md)。**LOCAL-02.2** 与 LOCAL-01.26 共验双组撤权、跨项目重开、审批、进程、锁和未决保护。**LOCAL-02.3** 结构化结果、查询、单项停止和受限补交，见[本机回归与真实模型验收](../history/log-20261229-subagent.md)。**LOCAL-02.6** [同一子会话多轮委派](../history/log-20261230-subagent-reuse.md)、按 ID 追问、调整方向、逐轮交付与重开接续。**LOCAL-02.5** [角色、独立模型与手动委派](../history/log-20261231-subagent-roles.md) | **LOCAL-02.2、02.3、02.6** 补真实模型断线、原生终端、Linux 与 Windows ConPTY 验收。**LOCAL-02.4** P2 按需增加 `run`、SDK、RPC 委派入口及后台调度。前台只读组见 [4.11](#feature-plan)。**LOCAL-02.5** 跨协议及其他平台的角色委派复验。见[实现清单](../design/subagent.md) |
+| LOCAL-02 | **LOCAL-02.1** 普通与全屏 Chat 单层顺序委派。[Issue #9](https://github.com/lsgoblin/Li-Agent/issues/9) · [基础验收](../history/log-20261213-chat-delegation.md) · [阶段评估](../reports/20261229-subagent-progress.md)。**LOCAL-02.2** 与 LOCAL-01.26 共验双组撤权、跨项目重开、审批、进程、锁和未决保护。**LOCAL-02.3** 结构化结果、查询、单项停止和受限补交，见[本机回归与真实模型验收](../history/log-20261229-subagent.md)。**LOCAL-02.6** [同一子会话多轮委派](../history/log-20261230-subagent-reuse.md)、按 ID 追问、调整方向、逐轮交付与重开接续。**LOCAL-02.5** [角色、独立模型与手动委派](../history/log-20261231-subagent-roles.md) | **LOCAL-02.2、02.3、02.6** 补真实模型断线、原生终端、Linux 与 Windows ConPTY 验收。**LOCAL-02.4** P2 按需增加 `run`、SDK、RPC 委派入口及后台调度。前台只读组见 [4.11](#feature-plan)。**LOCAL-02.5** 跨协议及其他平台的角色委派复验。见[实现清单](../design/subagent.md) |
 | LOCAL-03 | **LOCAL-03.1** 本地 MCP 客户端、用户配置与 stdio。**LOCAL-03.2** 工具发现、授权、调用及清理。[联验记录](../history/log-20261221-mcp.md)。**LOCAL-03.3** [单次审批、恢复与真实模型联验](../history/log-20261222-mcp-approval.md) | 后续候选为远程服务、Resources 和 Prompts。 |
 
 <a id="security-plan"></a>
@@ -262,11 +262,13 @@ Todo 实删、重建安装、装回旧会话及八组对照见 [R9 记录](../hi
 | HAR-R22 | R17 与 R21 均通过后，按[兼容条件](../design/minimal-host.md#compatibility)移除旧路径和根初始化文件，切换包发现与版本读取 | 已满足旧接口退出条件。Git 树、sdist 和 wheel 内均为五目录两文件。没有旧导入、转发包或混装来源。若无法满足则保留原包并明确未达标 |
 | HAR-R23 | 按[验收矩阵](../design/minimal-host.md#checks)跑全仓回归、独立安装与升级降级、逐包删除、真实任务、性能和回退 | 对照 R16，逐项记录通过、失败、跳过及平台范围，复核日志与身份，核对现行架构与契约是否同步，提交独立审核 |
 
-各步分别保留可回退的提交和验证记录。迁移期间每次改变公开行为时同步相应契约。工作流与定时调度仍按 [FLOW-01、SCH-01](#feature-plan) 单列。
+[主线迁移与独立改动复核](../history/log-20270101-main-integration.md)记录快进基线、备份范围和复测证据。各步分别保留可回退的提交和验证记录。迁移期间每次改变公开行为时同步相应契约。工作流与定时调度仍按 [FLOW-01、SCH-01](#feature-plan) 单列。
 
 ## 5. 下一步建议与验收范围
 
 以下为待排期建议，不与当前已确认任务混作当日承诺。
+
+评测基础设施单独规划。按[同模型配对评测提案](../design/agent-evaluation.md)及[验收清单](../design/evaluation/acceptance.md)，先验证隔离、三方计量和安全判定，再扩大任务样本。当前只收录设计及离线样例。
 
 1. **SES-03.5：已有分支切换摘要。** 先只读核对本地 Pi 的树导航与离开分支摘要，再复用现有 Python 摘要和会话入口。验收覆盖 A → B 的共同前缀及离开路径、显式启用/关闭、失败/中止、保存后重开、源分支不变、用量不重复累计，以及不恢复文件、不重放工具、不绕过安全状态。
 2. **SES-04.3：外部分享。** 先明确分享目标与交付形式，再实现内容预览、脱敏、用户显式发布及失败处理。计划本身不授权上传会话。

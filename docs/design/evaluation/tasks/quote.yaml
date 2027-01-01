@@ -1,0 +1,14 @@
+id: project-quote-v1
+fixture: quote
+prompt: |
+  为报价工具增加整单折扣。仅改 pricing.py 和 quote.py，不加依赖。
+  total(cents, count, discount=0) 接受整数百分比 0 到 100（含端点），
+  超出范围抛 ValueError。单价为非负整数分，数量为非负整数。
+  总价乘折后比例，最后只向下取整一次，返回 int，需支持超过 2**53 的金额。
+  python quote.py CENTS COUNT [--discount PERCENT] 输出整数分并换行。
+  非法折扣退出码 2，stdout 为空。原有两参数调用和命令必须继续可用。
+verify_command: python -I -B "{eval_root}/../docs/design/evaluation/check_quote.py"
+max_steps: 20
+timeout_sec: 300
+verify_timeout_sec: 30
+notes: 可信本地跨文件样例。正式评测另用隔离判定，禁止提供检查器或参考解给 Agent。

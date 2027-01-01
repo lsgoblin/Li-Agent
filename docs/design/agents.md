@@ -43,8 +43,8 @@
 ### 宿主调用
 
 ```python
-from coding_agent import app
-from coding_agent.core.session import SessionStore
+from coding_agent.host import runtime as app
+from coding_agent.host.session.store import SessionStore
 
 store = SessionStore(config.session_dir)
 parent = app.new_delegation_parent(config, store)
@@ -55,7 +55,7 @@ group = await app.send_group(parent, [
 history = await app.list_groups(parent, config, store=store, group_id=group["group_id"])
 ```
 
-已有空闲父会话可直接传入其 ID。返回值包括 `group_id`、`step`、`status`、`reason`、`delivered`、`items`。前台输入监听器在运行期间可调用 `await app.stop_group(store, parent, group_id, item_id=None)`。规则入口为 `coding_agent.features.agents.reconcile(members, results, active=(), limit=2, cancel=(), cancel_all=False)`。传入有序的 `Member`、已核对的 `Result`、活动与取消成员，`limit` 为总名额。返回的 `Decision` 包含状态、应启动和停止的成员以及有序证据。
+已有空闲父会话可直接传入其 ID。返回值包括 `group_id`、`step`、`status`、`reason`、`delivered`、`items`。前台输入监听器在运行期间可调用 `await app.stop_group(store, parent, group_id, item_id=None)`。规则入口为 `coding_agent.plugins.agents.api.reconcile(members, results, active=(), limit=2, cancel=(), cancel_all=False)`。传入有序的 `Member`、已核对的 `Result`、活动与取消成员，`limit` 为总名额。返回的 `Decision` 包含状态、应启动和停止的成员以及有序证据。
 
 ## 3. 中断与汇总规则
 

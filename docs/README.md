@@ -43,9 +43,19 @@
 3. 实现契约变更只改 `spec/`，其他文档用链接指向，不复制细节。
 4. 按日过程只写进 `tasks/YYYYMMDD-tasks.md`；`history/` 与 `reports/` 写完不改。
 
+<a id="design-maintenance"></a>
+
+### 如何核对设计文档
+
+以 [项目架构](design/architecture.md) 为现状入口，设计提案标明基线和未实施范围。维护时用 `git diff <基线> -- src/ pyproject.toml` 和 `git status --short` 核对变更，再沿调用路径检查实现和测试。[决策](design/decisions.md)按编号追加，注明保留或取代的内容。
+
+<a id="design-archive"></a>
+
+旧版整份草稿可在本地 `design/archive/` 保存。历史快照里的路径按当时提交查阅，例如 `git show cd5f6c5:docs/design/plugin-harness.md`。已收录且仍有链接的设计文件保留在 Git，避免其他工作树依赖本地副本。
+
 ### 哪些文件随仓库发布
 
-- 新增的每日台账、交接快照和 `docs/Notes/` 下的个人笔记默认留在本地。已收录的历史记录仍可从 Git 查阅。本地材料在导航中用路径标注。
+- 本地设计归档、新增的每日台账、交接快照和 `docs/Notes/` 下的个人笔记默认留在本地。已收录的历史记录仍可从 Git 查阅。本地材料在导航中用路径标注。
 - 默认会话目录 `.agent-sessions/` 和已安装的项目包 `.coding-agent/packages/` 已忽略。自定义 `AGENT_SESSION_DIR` 或导出会话时，建议放在仓库外或根目录的 `output/` 下。修改会话路径不会自动更新 Git 规则。
 - 评测副本放在 `evals/results/`，未整理的报告放在 `docs/reports/local/`。公开报告的原始数据可放在 `docs/reports/<主题>/raw/`。已有本地实验的路径见[忽略规则](../.gitignore)。
 - 公开报告与必要的图片、脚本、脱敏统计放在 `docs/reports/<主题>/`。提交前用 `git add --dry-run --all` 预览候选文件，核对引用的附件是否齐全。对单个路径用 `git check-ignore -v --no-index 路径` 查看匹配规则。
@@ -72,7 +82,9 @@
 | 对照 DeepSeek Harness 提示词与 Li-Agent 工具指导 | [DSH 组成、中文释义与七组对照](reports/20261220-dsh-prompts/README.md) |
 | 查提示词分层、插件文案与评测方案 | [提示词组装专项设计](design/prompt-assembly.md) |
 | 查设计选择及理由 | [决策记录](design/decisions.md) |
-| 查最终测评计划 | [最终测评计划](design/evaluation-plan.md) |
+| 从 DSH 调用 Li-Agent | [宿主配置与授权范围](../dsh-plugins/li-agent-tool/README.md) |
+| 查评测方案与样例 | [现有计划](design/evaluation-plan.md) · [同模型配对提案](design/agent-evaluation.md) · [离线判分与场景](design/evaluation/acceptance.md) |
+| 查早期模块边界和委派范围 | [边界方案](design/module-boundaries.md) · [子 Agent 基础能力评估](reports/20261229-subagent-progress.md) |
 | 查历史公开任务成绩和产品问题（已归档） | [Day 4 公开评测](reports/day4-public-eval.md)、[Day 6 公开复验](reports/day6-public-eval.md) |
 | 查看 Bash 对齐证据 | [01-A～01-J 映射](reports/20261113-bash-alignment.md) |
 | 查看 Skills 首日证据 | [首日交付报告](reports/20261115-skills-first-day.md) |
@@ -92,6 +104,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [Harness 主线迁移](history/log-20270101-main-integration.md) | [旧评测分支](history/log-20261222-agent-evaluation.md) · [模块边界基线](history/log-20261230-module-boundaries.md) |
 | [第三阶段最小宿主规划与实施](history/log-20270101-minimal-host.md) | [七项发布与回退验收](reports/20270101-minimal-host-acceptance.md) · [D41](design/decisions.md#d41) |
 | [独立插件设计与实施](history/log-20270101-plugin-packages.md) | [安装与真实验收](reports/20270101-plugin-acceptance.md) · 原设计交接 `history/handoff-20270101-plugin-packages.md` · 当前本地接续 `history/handoff-20270101-plugin-packages-2.md` |
 | [三层架构与插件化重构验收](history/log-20270101-harness-refactor.md) | 服务装配、旧会话双向兼容、真实请求及平台边界，原本地接续 `history/handoff-20270101-harness-refactor.md` |
@@ -213,7 +226,10 @@ docs/
 │   ├── features-integration.md 五模块的业务接口与集成顺序
 │   ├── prompt-assembly.md  提示词组装专项设计
 │   ├── decisions.md        决策记录（只追加，可带决策日期）
+│   ├── module-boundaries.md 早期业务边界与影响范围
 │   ├── evaluation-plan.md  最终测评方案（功能完成后执行）
+│   ├── agent-evaluation.md 同模型配对评测提案
+│   ├── evaluation/         离线报价样例、验收和报告约定
 │   └── runtime-events.md   迁移存根，内容见 spec/
 ├── tasks/                # 每日任务规则、历史存档与新增的本地台账
 │   └── README.md

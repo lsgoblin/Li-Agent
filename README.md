@@ -141,6 +141,8 @@ Li-Agent 参考 [Pi Coding Agent](https://github.com/earendil-works/pi) 的分�
 
 ## 评测
 
+[同模型配对评测提案](docs/design/agent-evaluation.md)和[离线样例](docs/design/evaluation/acceptance.md)说明如何固定任务、预算和判分条件。三方对照尚未实施。
+
 以下是历史实测，结果只适用于报告中的版本、模型和样本。编程任务要求 Agent 正常结束且通过独立测试，失败任务计入总数。
 
 | 样本 | 结果 | 验证范围 |
@@ -168,6 +170,7 @@ uv run python -m evals.runner --list
 - **使用** · [配置参考](docs/product/manual.md#3-配置参考) · [命令速查](docs/product/manual.md#9-命令速查) · [功能清单与已知限制](docs/product/features.md#15-已知限制)
 - **实现** · [提示词组装](docs/spec/context.md#系统提示与规则发现) · [工具](docs/spec/tools.md) · [审批](docs/spec/approval.md) · [运行事件](docs/spec/runtime-events.md)
 - **扩展** · [项目扩展加载条件](docs/spec/context.md#可执行项目扩展) · [现有模块与接入约定](docs/design/architecture.md#接入约定) · [设计决策](docs/design/decisions.md)
+- **外部工具接入** · [DSH 的可选 Li-Agent 工具](dsh-plugins/li-agent-tool/README.md)
 - **启动组合** · [配置示例](docs/product/manual.md#harness-profile) · [三层架构与插件组合](docs/design/harness-refactor.md) · [服务接口](docs/spec/harness-services.md) · [验收记录](docs/history/log-20270101-harness-refactor.md)
 - **功能插件与组合包** · [独立功能插件](docs/design/plugin-packages.md) · [Todo 迁移试点](docs/design/plugin-todo-pilot.md) · [分阶段实施与验收](docs/product/roadmap.md#plugin-migration) · [安装与回退实测](docs/reports/20270101-plugin-acceptance.md)
 - **第三阶段重构** · [最小宿主与七项顶层](docs/design/minimal-host.md) · [迁移顺序](docs/product/roadmap.md#minimal-host) · [验收与限制](docs/reports/20270101-minimal-host-acceptance.md) · [Python 导入迁移](docs/spec/sdk.md#第三阶段的-python-导入迁移)

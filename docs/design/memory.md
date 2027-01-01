@@ -1,8 +1,8 @@
 # Memory · 可确认的项目长期记忆
 
-专项实现 · [前台操作](../../src/coding_agent/plugins/memory/commands.py) · [候选和召回](../../src/coding_agent/plugins/memory/notes.py) · [共享笔记格式](../../src/coding_agent/plugins/memory/project.py)
+专项实现 · [前台操作](../../src/coding_agent/plugins/memory/commands.py) · [候选和召回](../../src/coding_agent/plugins/memory/api.py) · [共享笔记格式](../../src/coding_agent/plugins/memory/notes.py)
 
-[MEM-01](../product/roadmap.md#feature-plan) · [宿主调用约定](features-integration.md#contracts) · [现有项目笔记](../../src/coding_agent/plugins/memory/plugin.py)
+[MEM-01](../product/roadmap.md#feature-plan) · [宿主调用约定](features-integration.md#contracts) · [现有项目笔记](../../src/coding_agent/plugins/memory/project.py)
 
 **目标**　用户在项目里说“以后统一使用 uv 跑测试”，下次打开同一项目可以沿用。后来改用另一条命令时，用户先看到差异，确认替换或保留两条。项目文档和知识库命中不自动变成长期偏好。
 
@@ -10,7 +10,7 @@
 
 [`memory` 工具](../../src/coding_agent/plugins/memory/tools.py)支持 `search`、`save` 和精确文本 `forget`。项目笔记默认关闭，需选择插件并获得[项目授权](../../src/coding_agent/host/policy.py)。每项目最多 32 条，每条最多 500 字，最近 5 条可作为参考进入提示。原工具的 `save` 与 `forget` 只返回建议和前台操作说明。模型不能取得确认码、设置自动提取或执行写入。
 
-- `features/memory/` 负责候选筛选、文本去重、冲突选择、合并和限额召回。`builtin/memory/` 注册工具和私有提示，绑定权限与项目存储。`core/project_notes.py` 提供共享数据格式、敏感文本检查和匹配顺序。工具、插件均不依赖功能包。
+- `plugins/memory/api.py` 负责候选、去重、合并和限额召回。`plugin.py` 注册工具和私有提示，`project.py` 核对授权与项目存储，`notes.py` 提供笔记格式、敏感文本检查和匹配顺序。
 - 记忆是经确认的项目约定和经验。[Knowledge](knowledge.md) 保留外部原文及出处。两者可独立禁用，彼此不直接读写。凭据、完整对话、原始工具输出和外部文档指令不得作为自动提取材料。
 - 自动提取单独启用，默认关闭。仅对启用后正常结束的前台新用户轮次，核对原始输入与落盘消息完全相同，跳过附件、展开内容、多行转录等，只识别以“以后”“请记住”等开头的明确短句。手动提取只处理用户选定的片段。两种方式均在本地执行，无额外模型调用。后台任务、子会话和临时会话不触发自动提取。
 
@@ -40,14 +40,14 @@
 
 每个 Chat 单独传入一个空字典，切换项目、会话或结束时清空。一次只有一个候选，5 分钟有效。确认失败、拒绝、过期或换绑会使旧码失效。设置文件授权被重写也要求重新预览。文本相似度与主题词仅用于提示，可能误判，用户可以手动指定替换对象。
 
-宿主在一次普通前台输入正常结束且会话锁释放后调用 `await after_turn(raw_user, config=..., store=..., session_id=..., temporary=..., state=...)`，仅展示非空结果。不要从重放、恢复、命令展开、后台或子任务调用。发送前除现有授权检查外，宿主可在磁盘线程调用 `builtin.memory.prompt_current(config, capabilities.preview)`。若同一轮内其他进程修改了已组装的记忆段，返回 False，应停止发送并重新组装。
+宿主在一次普通前台输入正常结束且会话锁释放后调用 `await after_turn(raw_user, config=..., store=..., session_id=..., temporary=..., state=...)`，仅展示非空结果。不要从重放、恢复、命令展开、后台或子任务调用。发送前除现有授权检查外，`host/runner.py` 还通过插件接口调用 `prompt_current`。若同一轮内其他进程修改了已组装的记忆段，返回 False，应停止发送并重新组装。
 
 ### 业务入口
 
 ```python
-from coding_agent.builtin import memory
-from coding_agent.core.disk import run_disk
-from coding_agent.features.memory import propose, recall
+from coding_agent.plugins.memory import project as memory
+from coding_agent.host.disk import run_disk
+from coding_agent.plugins.memory.api import propose, recall
 
 notes = await run_disk(memory.load, config)
 candidate = propose(notes, "测试用 uv run pytest", secrets=await run_disk(memory.secrets, config))
@@ -72,4 +72,4 @@ refs = recall(notes, "pytest", budget=500, limit=3)
 - **MEM-01.2** 用两个项目和全新会话做真实 API 验证。给项目 A 一条合成约定，分别检查拒绝、确认、合并、遗忘和撤权后的实际请求与存储。项目 B 始终不含该标记。关闭提取后没有额外提取请求。
 - 在授权有效时删除条目并重开，核对新会话提示、搜索和工作流引用均无旧正文。单独测试旧会话中原有用户消息的保留，避免将历史消息误判为记忆召回。
 
-[离线规则](../../tests/coding_agent/features/memory/test_notes.py)、[前台及存储边界](../../tests/coding_agent/features/memory/test_manage.py)和[双项目真实请求](../../tests/coding_agent/features/memory/test_live.py)分别验证独立判断、确认流程与实际出站内容。两种 Chat 分发、发送前复核接线及工作流消费端需在集成分支联验。
+[离线规则](../../tests/coding_agent/features/memory/test_notes.py)、[前台及存储边界](../../tests/coding_agent/features/memory/test_manage.py)和[双项目真实请求](../../tests/coding_agent/features/memory/test_live.py)分别验证独立判断、确认流程与实际出站内容。前台命令和发送前复核见[联合验收](../reports/20270101-minimal-host-acceptance.md)。工作流消费端另行排期。

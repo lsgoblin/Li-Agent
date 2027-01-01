@@ -920,6 +920,10 @@ uv run li-agent run --image .\截图.png --image .\报错.jpg "说明这两张�
 
 图片保存在用户消息的侧车字段中，正文仍为文本，会话、JSONL 导出和重新打开都保留图片，旧文本会话不受影响。图片的发送预算按张数乘以本地保守常量估算，与文件大小、张数上限分开；5 MiB 是本地文件校验上限，不代表任何模型的实际窗口或计费。默认 32000 的有效输入预算下，普通单图和数张图片通常可发送，但真实可接受张数取决于所用服务。超出预算时会给出含图片张数的提示，可减少张数、改用更小图片或提高 `AGENT_CONTEXT_TOKEN_BUDGET`。
 
+#### 从 DeepSeek Harness 调用 Li-Agent
+
+[DSH 工具插件](../../dsh-plugins/li-agent-tool/README.md)通过 `run --json --stdin` 启动独立会话，使用 Li-Agent 自己的模型配置和额度。宿主限定当前会话工作区与权限上限。默认只读，收到待审批状态时须由用户回到 Li-Agent 处理。请先核对插件说明中的启动目录、配置来源和进程权限。
+
 #### 本地 RPC（stdin/stdout）
 
 `rpc` 在 stdin/stdout 上提供单连接的本地持久协议，供脚本或外部程序跨进程提交、停止、查询和订阅运行事件。协议是一行一个 UTF-8 JSON 对象（LF 分隔，接受行尾 `\r`），stdout 只写协议记录，诊断走 stderr。请求用 `type` 指定命令：`submit`（`message`）、`new`（`message`）、`stop`、`status`、`subscribe`/`unsubscribe`、`shutdown`；可选 `id` 会在响应中回显，用于配对。响应是 `type:"response"` 记录，运行事件是 `type:"event"` 记录并沿用 `run --json` 的字段与脱敏。一条连接同时最多一个活动运行，运行中再提交返回忙碌错误；首个 `submit` 创建会话，后续提交在同一连接内续接该会话（被取消等未完成状态下普通 `submit` 被既有守卫拒绝，不自动重放旧轮）。要在同一连接上开始一个与旧会话无关的新任务，用 `new`：空闲时创建全新会话并返回新的 `session_id` 与 `run_id`，旧会话保留可查。`stop` 取消当前运行，`shutdown` 停止并退出（0），仅 stdin EOF（无写失败）也正常退出（0），stdout 断开（可观察写失败）时收尾并保存后稳定以 2 退出（不会因解释器刷新变成 120）。示例请求：
