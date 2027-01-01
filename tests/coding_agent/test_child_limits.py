@@ -12,6 +12,7 @@ from test_delegation import configuration, results, tool, unexpected_approval, u
 from agent_ai.types import StreamEvent
 
 from coding_agent.host import runtime as app
+from coding_agent.host.session.approval import StaleApprovalError
 from coding_agent.host.config import Config
 from coding_agent.plugins.session.memory.store import MemorySessionStore
 from coding_agent.host.security import Security, security_report
@@ -257,7 +258,7 @@ async def test_stop_while_waiting_rejects_late_approval(tmp_path, monkeypatch, m
             assert state.stop_reason == "requires_approval"
             details = await app.approval_details(child, cfg, store=store)
             assert details["token"] != token
-            with pytest.raises(app.StaleApprovalError):
+            with pytest.raises(StaleApprovalError):
                 await app.decide_approval(child, token, "approve", cfg, store=store)
             assert not (tmp_path / "next").exists()
             assert store.load(child).stop_reason == "requires_approval"

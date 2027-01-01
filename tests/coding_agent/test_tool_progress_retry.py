@@ -125,7 +125,7 @@ async def test_retry_after_completed_tool_and_broken_display_keeps_request_step(
             yield StreamEvent(kind="text_delta",text="done")
             yield StreamEvent(kind="done",finish_reason="stop")
     def broken(event):raise RuntimeError("display")
-    monkeypatch.setattr(app,"stream_chat",stream)
+    monkeypatch.setattr(app.requests, "stream_chat", stream)
     store=SessionStore(tmp_path/"sessions")
     config=Config(api_key="unused",base_url="http://127.0.0.1:1",model="test",workspace=str(tmp_path),use_summary=False)
     state=await app.run_task("task",config,store=store,on_event=broken)
