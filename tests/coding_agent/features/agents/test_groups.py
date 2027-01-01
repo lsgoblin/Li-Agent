@@ -164,7 +164,7 @@ async def test_tool_policy_denial_precedes_any_dispatch(host, monkeypatch):
         requests.append(data["arguments"]["task"])
         return data["arguments"]["task"] != "risk"
 
-    monkeypatch.setattr("coding_agent.plugin_runtime.permissions.decide", policy)
+    monkeypatch.setattr("coding_agent.host.permissions.decide", policy)
     with pytest.raises(ValueError, match="risk"):
         await app.send_group(parent, ITEMS, cfg, store=store)
     assert requests == ["map", "risk"] and store.list_sessions() == [parent]

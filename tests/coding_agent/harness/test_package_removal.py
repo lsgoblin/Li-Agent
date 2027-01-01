@@ -32,11 +32,11 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from coding_agent.builtin.inventory import PACKAGES
-from coding_agent.config import Config
+from coding_agent.plugin_runtime.inventory import PACKAGES
+from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import visible_commands, COMMAND_NAMES
 from coding_agent.harness.builder import AgentBuilder
-from coding_agent.profile import HarnessProfile
+from coding_agent.plugin_runtime.profile import HarnessProfile
 import coding_agent
 
 assert Path(coding_agent.__file__).resolve().parent.parent == Path(sys.argv[1]).resolve()
@@ -112,7 +112,7 @@ def register(ctx):
         ctx.prompts.register("guide", "Sample prompt", order=19)
 """)
     invoke(installation, """
-from coding_agent.builtin.commands import dispatch
+from coding_agent.host.commands import dispatch
 
 async def run():
     name = "builtin.echo_sample"

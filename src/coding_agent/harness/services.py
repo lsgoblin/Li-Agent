@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from ..builtin.inventory import PACKAGES
-from ..builtin.providers import ContextProvider, ModelAdapter
+from coding_agent.plugin_runtime.inventory import PACKAGES
+from coding_agent.plugin_runtime.providers import ContextProvider, ModelAdapter
 from ..plugin_runtime.services import installed_services, resolve
-from ..profile import HarnessProfile
+from coding_agent.plugin_runtime.profile import HarnessProfile
 
 
 def plan(config, *roots):

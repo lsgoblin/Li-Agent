@@ -4,7 +4,7 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.convergence import Convergence, delivery_hint
 
 

@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from coding_agent.plugins.knowledge.commands import manage
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.security import security_report
 from coding_agent.core.session import SessionStore
 from coding_agent.plugins.knowledge.knowledge_store import KnowledgeStore

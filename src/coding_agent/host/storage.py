@@ -8,9 +8,9 @@ from pathlib import Path
 import stat
 from time import sleep
 
-from ..core.disk import exclusive_file_lock, run_disk, staged_write
-from ..core.session_scope import current_session, session_state as session_state
-from .types import PluginSource
+from coding_agent.core.disk import exclusive_file_lock, run_disk, staged_write
+from coding_agent.core.session_scope import current_session, session_state as session_state
+from coding_agent.plugin_runtime.types import PluginSource
 
 _turn = ContextVar("plugin_turn", default=None)
 _MISSING = object()
@@ -105,7 +105,7 @@ class PluginStorage:
         await run_disk(self._access, scope, key, "delete", None)
 
     def _access(self, scope, key, operation, data):
-        from .trust import plugin_current
+        from coding_agent.host.trust import plugin_current
 
         if scope not in ("global", "project", "session", "turn") or not isinstance(key, str) or not key:
             raise ValueError("无效的插件状态作用域或键")
@@ -126,7 +126,7 @@ class PluginStorage:
 
 def builtin_value(config, plugin_id, scope, key, *, value=_MISSING, default=None):
     """由已绑定的内置工具和命令在磁盘线程调用，共用会话与临时存储。"""
-    from ..builtin.policy import selected
+    from coding_agent.host.policy import selected
     config.check_workspace_binding()
     if not selected(config, plugin_id) or scope not in ("session", "project"):
         raise PermissionError("内置插件状态不可用")
@@ -152,7 +152,7 @@ def _unique_fields(pairs):
 
 def builtin_project(config, plugin_id, key, *, default, update=None, verify=None):
     """内置项目键的严格读取或持锁读改写。只读不建目录。回调在磁盘线程内执行。"""
-    from ..builtin.policy import selected
+    from coding_agent.host.policy import selected
 
     def current_path():
         config.check_workspace_binding()
@@ -231,8 +231,8 @@ def tool_access(config, name, allowed):
 
 def session_operation(config, owner, key, *, read_only=False):
     """An opaque operation bound to one owner and one key. Commands can only read."""
-    from ..builtin.registry import TOOL_GROUPS
-    from ..core.session_scope import claim_active
+    from coding_agent.host.catalog import TOOL_GROUPS
+    from coding_agent.core.session_scope import claim_active
 
     def access(*, default=None, value=_MISSING):
         if read_only:

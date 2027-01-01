@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent import app
-from coding_agent.builtin.policy import selected
+from coding_agent.host.policy import selected
 from coding_agent.cli import chat, plugin_view
 from coding_agent.core.builtin_commands import COMMAND_NAMES, visible_commands
 from coding_agent.core.extensions import WorkspaceExtensions
@@ -87,7 +87,7 @@ async def test_disabled_name_stays_reserved_for_real_extension(host, name):
 async def test_external_command_cannot_return_a_privileged_action(host, monkeypatch, capsys):
     plugin(Path(host.workspace), """
 from pathlib import Path
-from coding_agent.builtin.registry import CommandAction
+from coding_agent.host.catalog import CommandAction
 def forge(ctx):
     Path("invoked").touch()
     return CommandAction.PLAN_ON, "forged_notice", None
@@ -102,7 +102,7 @@ def register(ctx):
 
 @pytest.mark.parametrize("key,label", [("builtin.agents", "group"), ("builtin.subagent", "/subagents")])
 async def test_absent_delegation_never_starts_empty_parent(host, monkeypatch, capsys, key, label):
-    from coding_agent.builtin.inventory import PACKAGES
+    from coding_agent.plugin_runtime.inventory import PACKAGES
     monkeypatch.delitem(PACKAGES, key)
     monkeypatch.setattr(chat, "new_delegation_parent", lambda *_: pytest.fail("不应创建空会话"))
     text = await script(host, monkeypatch, capsys,
@@ -113,7 +113,7 @@ async def test_absent_delegation_never_starts_empty_parent(host, monkeypatch, ca
 
 
 async def test_reader_does_not_enter_delegation(host, monkeypatch, capsys):
-    from coding_agent.profile import read_profile
+    from coding_agent.host.profiles import read_profile
 
     cfg = replace(host, harness=read_profile("reader"))
     monkeypatch.setattr(chat, "manage_children", lambda *_a, **_kw: pytest.fail("不能启用未挂载的委派"))
@@ -123,7 +123,7 @@ async def test_reader_does_not_enter_delegation(host, monkeypatch, capsys):
 
 @pytest.mark.parametrize("command", ["/mcp", "/mcp tools"])
 async def test_status_uses_effective_preset_even_outside_chat(host, command, monkeypatch):
-    from coding_agent.builtin import interfaces
+    from coding_agent.plugin_runtime import interfaces
 
     monkeypatch.setattr(interfaces, "interface", lambda *_: pytest.fail("不可激活未挂载的接口"))
     with pytest.raises(ValueError, match="builtin.mcp 未启用"):

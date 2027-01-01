@@ -6,7 +6,7 @@ import pytest
 
 from agent_core.state import AgentState
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 
 
 async def test_app_injects_model_tools_and_limits(monkeypatch, tmp_path) -> None:

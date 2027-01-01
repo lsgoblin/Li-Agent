@@ -2,7 +2,7 @@
 
 import json
 
-from ..builtin.interfaces import interface
+from coding_agent.plugin_runtime.interfaces import interface
 from ..app import deliver_child, deliver_group, list_groups, stop_group
 from ..core.export import known_keys, redact
 from ..core.disk import run_disk

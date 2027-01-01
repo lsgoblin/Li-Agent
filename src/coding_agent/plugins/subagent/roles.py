@@ -7,8 +7,8 @@ import re
 
 from agent_ai.types import REASONING_EFFORTS
 
-from ...builtin.registry import TOOL_GROUPS
-from ...plugin_runtime.permissions import READ_ONLY
+from coding_agent.host.catalog import TOOL_GROUPS
+from coding_agent.host.permissions import READ_ONLY
 from ...harness.delegation import LOCAL_TOOLS
 from ...harness.preset import preset_roots, read_preset
 

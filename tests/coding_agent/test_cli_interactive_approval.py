@@ -9,7 +9,7 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent
 from coding_agent import app as runtime
 from coding_agent.cli import main as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
 from test_approval import paused

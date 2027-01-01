@@ -1,6 +1,6 @@
 """只读审查入口。报告作为普通模型回复保留在会话中。"""
 
-from ...builtin.registry import CommandAction
+from coding_agent.plugin_runtime.catalog import CommandAction
 
 
 def command(args, _):

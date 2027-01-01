@@ -26,7 +26,7 @@ from typing import Any
 
 from agent_core.events import RunEvent
 from coding_agent.app import run_task, submit_turn
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.harness.services import open_store
 from coding_agent.core.export import known_keys, redact
 from ....cli.delta_guard import DeltaGuard

@@ -16,7 +16,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Frame, TextArea
 from rich.text import Text
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.disk import run_disk
 from coding_agent.core.export import redact
 

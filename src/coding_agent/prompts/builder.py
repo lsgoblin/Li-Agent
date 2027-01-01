@@ -2,10 +2,10 @@
 
 import inspect
 
-from ..builtin.contributions import register_prompts
-from ..builtin.policy import selected
-from ..builtin.inventory import OPERATIONS
-from ..builtin.registry import TOOL_GROUPS
+from coding_agent.host.contributions import register_prompts
+from coding_agent.host.policy import selected
+from coding_agent.plugin_runtime.inventory import OPERATIONS
+from coding_agent.host.catalog import TOOL_GROUPS
 from ..core.project_rules import project_rules
 from .registry import PromptRegistry
 from .runtime import Environment

@@ -7,15 +7,15 @@ from pathlib import Path
 
 from agent_core.tools import ToolRegistry, ToolResult
 
-from ..config import Config
+from coding_agent.host.config import Config
 from ..core.extensions import ExtensionDiagnostic, ExtensionRuntime, WorkspaceExtensions
 from ..core.security import Security
 from ..prompts.builder import build_preview
-from ..plugin_runtime.permissions import ToolScope
+from coding_agent.host.permissions import ToolScope
 from ..core.skills import SkillCatalog
-from ..builtin.interfaces import interface
-from ..builtin.registry import TOOL_GROUPS
-from ..builtin.inventory import OPERATIONS
+from coding_agent.plugin_runtime.interfaces import interface
+from coding_agent.host.catalog import TOOL_GROUPS
+from coding_agent.plugin_runtime.inventory import OPERATIONS
 from .workspace import shell_path
 
 
@@ -58,7 +58,7 @@ class AgentCapabilities:
 
     @property
     def protected(self):
-        from ..builtin.registry import BUILTINS
+        from coding_agent.host.catalog import BUILTINS
         active = {item.source for item in self.tool_info.values()}
         return tuple(d.id for d in BUILTINS if d.id in active and {"storage", "prompts"}.issubset(d.capabilities))
 

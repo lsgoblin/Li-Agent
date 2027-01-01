@@ -4,8 +4,8 @@ import asyncio
 from time import monotonic
 
 from agent_core.tools import Tool, ToolResult
-from ..core.web import WebError, number
-from ..core.web_output import render
+from coding_agent.host.web import WebError, number
+from coding_agent.host.web_output import render
 
 
 def create_web_tool(name, tool, net):

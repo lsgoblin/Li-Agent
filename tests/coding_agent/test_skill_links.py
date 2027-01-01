@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.skills import discover_skills
 from tests.coding_agent.test_skills import skill_file
 

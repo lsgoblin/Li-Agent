@@ -14,7 +14,8 @@ from coding_agent import app
 from coding_agent.cli.main import app as cli
 from coding_agent.cli.rpc import RpcServer, _Writer
 from coding_agent.core.session import SessionStore
-from coding_agent.profile import HarnessProfile, read_profile
+from coding_agent.plugin_runtime.profile import HarnessProfile
+from coding_agent.host.profiles import read_profile
 from coding_agent.sdk import AgentSession
 
 

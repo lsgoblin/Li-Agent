@@ -7,7 +7,7 @@ from inspect import isawaitable, iscoroutine
 from types import MappingProxyType
 from typing import Any
 
-from ..profile import HarnessProfile, Service
+from coding_agent.plugin_runtime.profile import HarnessProfile, Service
 from .api import register_plugins
 from .official import Installed
 from .registry import Registration

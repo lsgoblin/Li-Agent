@@ -15,7 +15,7 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from coding_agent.cli import chat as chat_cli, main as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 from test_retry_loopback import LoopbackModel, text_response, tool_response
 

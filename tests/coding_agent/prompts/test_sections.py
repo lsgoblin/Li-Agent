@@ -3,7 +3,7 @@ from pathlib import Path
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.harness.builder import AgentBuilder
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 

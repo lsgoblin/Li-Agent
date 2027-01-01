@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 import tomllib
 
-from .plugin_runtime.installation import INSTALL as BASE
+from coding_agent.plugin_runtime.installation import INSTALL as BASE
 
 _NAME = re.compile(r"[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*")
 

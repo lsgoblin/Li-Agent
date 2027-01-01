@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.builtin import commands
-from coding_agent.builtin.contributions import contribute
-from coding_agent.builtin.registry import CommandAction, PLUGIN_COMMANDS
+from coding_agent.host import commands
+from coding_agent.host.contributions import contribute
+from coding_agent.host.catalog import CommandAction, PLUGIN_COMMANDS
 from coding_agent.cli import chat
 from coding_agent.core.builtin_commands import COMMAND_NAMES, visible_commands
 from coding_agent.harness.preset import apply_preset, session_binding

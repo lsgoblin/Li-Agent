@@ -1,4 +1,4 @@
-from ...builtin.registry import CommandAction
+from coding_agent.plugin_runtime.catalog import CommandAction
 
 
 def command(args, has_session):

@@ -17,7 +17,7 @@ from coding_agent import app as runtime
 from coding_agent.cli.main import app
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli.skill_view import SkillCache
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.packages import (
     PackageError, install, list_packages, pin, remove, resource_dirs, update,
 )

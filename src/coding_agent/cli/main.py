@@ -13,11 +13,11 @@ import typer
 
 from coding_agent.host.version import __version__
 from coding_agent.app import CompactSummaryBudgetError, resume_task, run_task, compact_session, summarize_branch, approval_details, decide_approval
-from coding_agent.config import Config, StartupEnv, load_model_prices, project_root, startup_profile
+from coding_agent.host.config import Config, StartupEnv, load_model_prices, project_root, startup_profile
 from coding_agent.core.images import load_images
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.services import open_store, profile_plan
-from coding_agent.profile import read_profile, requested_profile
+from coding_agent.host.profiles import read_profile, requested_profile
 from coding_agent.core.export import redact
 from coding_agent.core.approval import StaleApprovalError
 from .approval_choice import choose_approval

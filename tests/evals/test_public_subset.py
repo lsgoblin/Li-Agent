@@ -5,7 +5,7 @@ import hashlib
 import json
 import shutil
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from evals import runner
 
 

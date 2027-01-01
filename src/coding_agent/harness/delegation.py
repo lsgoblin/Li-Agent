@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from ..config import PERMISSIONS
+from coding_agent.host.config import PERMISSIONS
 
 
 LOCAL_TOOLS = frozenset({"read", "read_image", "find", "grep", "ls", "write", "edit", "bash"})

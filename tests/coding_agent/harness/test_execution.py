@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from agent_core.tools import Tool, ToolResult
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.extensions import ExtensionRuntime
 from coding_agent.core.security import Security
 from coding_agent.core.session import SessionStore

@@ -13,17 +13,18 @@ from typer.testing import CliRunner
 from agent_core.events import RunEvent
 from agent_core.tools import ToolRegistry
 from coding_agent import app
-from coding_agent.builtin.providers import ModelAdapter
+from coding_agent.plugin_runtime.providers import ModelAdapter
 from coding_agent.cli import main
 from coding_agent.cli.rpc import RpcServer, _Writer
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.harness.preset import apply_preset, session_binding
 from coding_agent.harness.services import open_store, turn_plan
-from coding_agent.profile import HarnessProfile, Service, read_profile, requested_profile
+from coding_agent.plugin_runtime.profile import HarnessProfile, Service
+from coding_agent.host.profiles import read_profile, requested_profile
 from coding_agent.sdk import AgentSession
 
 

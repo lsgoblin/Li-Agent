@@ -1,6 +1,6 @@
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.harness.builder import AgentBuilder
 
 

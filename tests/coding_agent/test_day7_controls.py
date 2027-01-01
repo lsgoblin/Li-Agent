@@ -10,7 +10,7 @@ from coding_agent import app
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli.main import app as cli_app
 from coding_agent.cli.run_input import RunInput
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 

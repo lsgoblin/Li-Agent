@@ -1,6 +1,6 @@
 from agent_ai.responses import response_input
 
-from ....builtin.providers import ModelAdapter
+from coding_agent.plugin_runtime.providers import ModelAdapter
 from ..adapters import catalog, compatible, efforts
 
 

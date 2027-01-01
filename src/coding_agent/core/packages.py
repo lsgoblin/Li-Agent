@@ -21,14 +21,14 @@ from email.parser import Parser
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 
-from coding_agent.config import project_root
+from coding_agent.host.config import project_root
+from coding_agent.plugin_runtime.discovery import MAX_EXTENSION_BYTES
 
 from .disk import exclusive_file_lock, staged_write
 
 SCOPES = ("user", "project")
 RESOURCE_KINDS = ("skills", "prompts")
 PACKAGE_EXTENSION = "extensions/extension.py"
-MAX_EXTENSION_BYTES = 256 * 1024
 INDEX_VERSION = 1
 MAX_WHEEL_BYTES = 64 * 1024 * 1024
 MAX_INDEX_BYTES = 512 * 1024

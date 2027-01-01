@@ -150,8 +150,8 @@ def format_diagnostic(diagnostic: SkillDiagnostic) -> str:
 
 
 def discover_skills(config) -> SkillCatalog:
-    from ..builtin.interfaces import interface
-    from ..builtin.policy import selected
+    from coding_agent.plugin_runtime.interfaces import interface
+    from coding_agent.host.policy import selected
 
     if not selected(config, "builtin.skills"):
         return SkillCatalog(commands=False)
@@ -159,12 +159,12 @@ def discover_skills(config) -> SkillCatalog:
 
 
 def format_skills(catalog: SkillCatalog) -> str:
-    from ..builtin.interfaces import interface
+    from coding_agent.plugin_runtime.interfaces import interface
     return interface("builtin.skills").render(catalog) if catalog.skills else ""
 
 
 def expand_skill_input(raw: str, catalog: SkillCatalog) -> str:
-    from ..builtin.interfaces import interface
+    from coding_agent.plugin_runtime.interfaces import interface
     if not raw.strip().startswith("/skill:"):
         return raw
     if not catalog.commands:

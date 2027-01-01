@@ -11,7 +11,7 @@ from agent_core.loop import run
 from agent_core.state import AgentState
 from agent_core.tools import ToolRegistry
 from coding_agent.app import run_task, resume_task, submit_turn
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 
 

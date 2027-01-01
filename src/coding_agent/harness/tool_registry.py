@@ -4,9 +4,9 @@ from contextlib import AsyncExitStack
 
 from agent_core.tools import ToolRegistry
 
-from ..builtin.contributions import register_tools
-from ..builtin.registry import TOOL_GROUPS, ToolInfo
-from ..plugin_runtime.permissions import permits
+from coding_agent.host.contributions import register_tools
+from coding_agent.host.catalog import TOOL_GROUPS, ToolInfo
+from coding_agent.host.permissions import permits
 
 
 class BuiltinTools(ToolRegistry):

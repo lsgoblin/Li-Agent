@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from coding_agent.config import Config, load_dotenv, project_root
+from coding_agent.host.config import Config, load_dotenv, project_root
 from coding_agent.core.project_rules import RULE_NAMES
 
 

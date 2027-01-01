@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.shell.local_bash import linux_backend
 from coding_agent.harness.builder import AgentBuilder
 

@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from coding_agent.harness.builder import AgentBuilder
-from coding_agent.plugin_runtime.network import Network, WebError, WEB_TOOLS
+from coding_agent.host.network import Network, WebError, WEB_TOOLS
 from .conftest import build
 
 pytest.importorskip("aiohttp")

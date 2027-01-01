@@ -1,16 +1,21 @@
 """插件只看到自身声明的配置、资源和能力，不传递完整宿主配置。"""
 
-from collections.abc import Mapping, Sequence
-from copy import deepcopy
-from dataclasses import dataclass, field
 import logging
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
+from typing import Protocol
 
-from .registry import Events, Lifecycle, Registration, Transforms, bind
-from .storage import PluginStorage
-from .ui import PluginUI
+from .registry import Events, Lifecycle, Registration, Transforms
 from .types import PluginDescriptor
+from .ui import PluginUI
+
+
+class PluginStorage(Protocol):
+    async def get(self, scope, key, default=None): ...
+    async def set(self, scope, key, value): ...
+    async def delete(self, scope, key): ...
 
 
 @dataclass(frozen=True)
@@ -48,43 +53,3 @@ class PluginContext:
     @property
     def capabilities(self):
         return frozenset(self.descriptor.capabilities)
-
-
-def _secret_strings(value):
-    if isinstance(value, str):
-        if value:
-            # 字典和 %r 会转义引号、换行等字符。
-            yield value
-            yield repr(value)[1:-1]
-            yield ascii(value)[1:-1]
-    elif isinstance(value, (int, float, bytes)):
-        yield str(value)
-    elif isinstance(value, Mapping):
-        for item in value.values():
-            yield from _secret_strings(item)
-    elif isinstance(value, Sequence):
-        for item in value:
-            yield from _secret_strings(item)
-
-
-def registration_context(runtime, registry, config):
-    from ..core.export import redact
-    descriptor = runtime.descriptor
-    settings = deepcopy(runtime.config_snapshot)
-    secrets = tuple(_secret_strings((config.api_key, settings)))
-
-    class Logger(logging.LoggerAdapter):
-        def log(self, level, msg, *args, **kwargs):
-            if not self.isEnabledFor(level):
-                return
-            text = logging.LogRecord(self.logger.name, level, "", 0, msg, args, None).getMessage()
-            self.logger.log(level, "%s", redact(text, secrets))
-
-    entry = runtime.path
-    resources = entry.parent / "resources" if entry.name == "plugin.py" else entry.with_suffix(".resources")
-    if "ui" in descriptor.capabilities:
-        runtime.ui = PluginUI(descriptor.id, lambda text: redact(text, secrets))
-    return PluginContext(descriptor, ui=runtime.ui, **bind(runtime, registry), config=MappingProxyType(settings),
-                         logger=Logger(logging.getLogger("coding_agent.plugin." + descriptor.id), {}),
-                         storage=PluginStorage(runtime) if "storage" in descriptor.capabilities else None,
-                         resources=Resources(resources) if "resources" in descriptor.capabilities else None)

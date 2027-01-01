@@ -11,14 +11,14 @@ import pytest
 from agent_ai.types import StreamEvent
 from agent_core.loop import run, tool_message
 from agent_core.tools import Tool, ToolPersistenceError, ToolRegistry, ToolResult, current_tool_call_id
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.harness.runner import run_turn
-from coding_agent.plugin_runtime.events import PluginEvents
+from coding_agent.host.events import PluginEvents
 
 
 ARGS = {"path": "result.txt", "content": "one"}

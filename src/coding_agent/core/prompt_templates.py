@@ -1,7 +1,7 @@
 """Selection boundary for prompt templates."""
 
-from ..builtin.interfaces import interface
-from ..builtin.policy import selected
+from coding_agent.plugin_runtime.interfaces import interface
+from coding_agent.host.policy import selected
 
 
 PROMPT_PREFIX = "/prompt:"

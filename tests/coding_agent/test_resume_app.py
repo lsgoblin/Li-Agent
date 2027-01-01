@@ -15,7 +15,7 @@ from agent_core.tools import ToolRegistry
 from coding_agent import app
 from coding_agent.app import resume_task, run_task
 from coding_agent.cli.main import app as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import estimate_prompt_tokens, group_messages
 from coding_agent.core.session import SessionStore
 

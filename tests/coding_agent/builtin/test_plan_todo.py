@@ -10,7 +10,7 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.builtin.commands import dispatch
+from coding_agent.host.commands import dispatch
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
@@ -61,8 +61,8 @@ async def test_todo_session(host, temporary, monkeypatch):
     else:
         code = """
 import sys
-from coding_agent.builtin.commands import dispatch
-from coding_agent.config import Config
+from coding_agent.host.commands import dispatch
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 config = Config(api_key="x", model="x", base_url="x", workspace=sys.argv[1], enabled_plugins=("builtin.todo",))
 print(dispatch("/todo", [], config, SessionStore(sys.argv[2]), sys.argv[3])[1])

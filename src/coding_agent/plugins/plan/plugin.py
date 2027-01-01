@@ -1,6 +1,6 @@
 """解析规划意图。强制项、会话状态和持久化由宿主核对。"""
 
-from ...builtin.registry import CommandAction
+from coding_agent.plugin_runtime.catalog import CommandAction
 
 
 def command(args, plan_mode):

@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from coding_agent.plugin_runtime.services import resolve
-from coding_agent.profile import HarnessProfile, Service
+from coding_agent.plugin_runtime.profile import HarnessProfile, Service
 
 
 def spec(name, *requires, **kw):

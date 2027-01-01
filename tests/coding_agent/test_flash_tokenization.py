@@ -9,7 +9,7 @@ import pytest
 
 from agent_ai.tokenization import FLASH, FlashCounter, _assets
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, compact
 from evals.token_baseline import TOOLS, cases, history
 

@@ -7,7 +7,7 @@ import httpx2
 
 from agent_ai.catalog import list_models
 from agent_ai.types import REASONING_EFFORTS
-from ..config import ModelProfile, Provider, valid_provider_url
+from coding_agent.host.config import ModelProfile, Provider, valid_provider_url
 from ..harness.services import model_adapter
 
 

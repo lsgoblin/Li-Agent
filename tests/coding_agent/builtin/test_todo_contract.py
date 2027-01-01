@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from coding_agent.builtin.commands import dispatch
+from coding_agent.host.commands import dispatch
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from tests.coding_agent.builtin.test_plan_todo import host

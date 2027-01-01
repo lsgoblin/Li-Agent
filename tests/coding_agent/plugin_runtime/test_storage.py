@@ -12,7 +12,7 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
@@ -188,7 +188,7 @@ def register(ctx):
     script = """
 import asyncio, sys
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from agent_ai.types import StreamEvent
 async def model(*args, **kwargs):
     yield StreamEvent("text_delta", text="ok")
@@ -328,7 +328,7 @@ def test_manifest_default_change_reloads_and_isolates_nested_values(env):
 
 
 async def test_old_task_cannot_access_next_turn(env):
-    from coding_agent.plugin_runtime.storage import end_turn_state
+    from coding_agent.host.storage import end_turn_state
 
     home, _, config = env
     install(home)

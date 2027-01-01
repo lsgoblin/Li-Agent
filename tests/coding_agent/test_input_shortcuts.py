@@ -15,7 +15,7 @@ from agent_core.tools import ToolResult
 from coding_agent.cli import chat as cli
 from coding_agent.cli import clipboard_image, editor
 from coding_agent.cli.run_input import RunInput
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.file_references import attach_workspace_files
 from coding_agent.core.shell_shortcuts import (
     MAX_CONTEXT_BYTES, add_shell_entry, format_shell_context, parse_shell_shortcut,

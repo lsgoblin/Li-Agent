@@ -12,7 +12,7 @@ from coding_agent import app
 from coding_agent.cli import render
 from coding_agent.cli.main import app as cli_app
 from coding_agent.cli.render import render_diagnostics
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import estimate_prompt_tokens
 from coding_agent.core.session import SessionStore
 from coding_agent.core.memory_session import MemorySessionStore

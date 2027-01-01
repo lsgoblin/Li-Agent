@@ -25,19 +25,21 @@ from agent_core.events import EventHook, RunEvent
 from agent_core.state import AgentState, PROTECTED_STOPS
 from agent_core.tools import ToolResult
 
-from .config import Config, valid_provider_url
+from coding_agent.host.config import Config, valid_provider_url
+from .host.binding import bind_session
+from .host.requests import configured_stream, model_turn
 from .core.safety import project_only
-from .plugin_runtime.permissions import check_tool, permits, source_current
-from .plugin_runtime.events import PluginEvents
+from coding_agent.host.permissions import check_tool, permits, source_current
+from coding_agent.host.events import PluginEvents
 from .plugin_runtime.hooks import filter_result
 from .core.approval import StaleApprovalError
 from .core.context import CompactPolicy, SummaryContext as SummaryContext, summarize
-from .builtin.providers import ModelTarget
+from coding_agent.plugin_runtime.providers import ModelTarget
 from .harness.services import context_provider, model_adapter, open_store
 from .core.export import redact
 from .core.disk import run_disk as _disk
 from .core.extensions import WorkspaceExtensions, can_borrow_extensions, sources_current
-from .builtin.interfaces import interface
+from coding_agent.plugin_runtime.interfaces import interface
 from .harness.builder import AgentBuilder
 from .harness.capabilities import AgentCapabilities
 from .harness.runtime import AgentRuntime
@@ -51,7 +53,7 @@ from .core.skills import expand_skill_input
 from .core.file_references import FileReferenceError, attach_workspace_files
 from .core.images import ImageAttachment, ImageCapabilityError, model_view, require_image_support, to_wire_messages
 from .core.session import SessionStore
-from .config import ApprovalConfig
+from coding_agent.host.config import ApprovalConfig
 from .core.metrics import measured_stream
 from .core.security import Security
 from .harness import children, delegation, groups, subagent_roles
@@ -61,35 +63,7 @@ from .core.shell.bash_options import resolve_context, context_binding
 
 
 def session_config(config: Config, store: SessionStore, session_id: str) -> Config:
-    return _session_config(config, store.snapshot(session_id).header)
-
-
-def _session_config(config: Config, header: dict) -> Config:
-    config = bind_workspace(config, header.get("workspace") or config.workspace)
-    config = config.with_session_plan(header.get("plan_mode", False))
-    config = apply_preset(config, header.get("preset"))
-    config = delegation.restore(config, header)
-    model, endpoint = header.get("selected_model"), header.get("endpoint_id")
-    if profile := header.get("child_profile"):
-        if model != profile["model"] or endpoint != profile["endpoint"]:
-            raise ValueError("子会话绑定与模型记录不匹配。")
-        return subagent_roles.resolve(config, saved=profile)
-    if (header.get("delegated_from") and config.subagent_models is not None
-            and (model or config.model) not in config.subagent_models):
-        raise ValueError("子会话模型已不在 subagentModels 授权范围。")
-    if config.providers and not endpoint:
-        raise ValueError("旧会话未绑定端点，请用 /model 选择并确认历史传输。")
-    if model is None:
-        if endpoint and config.endpoint_id != endpoint:
-            raise ValueError("会话服务商端点或协议已变更，请用 /model 重新确认历史传输。")
-        return config
-    if model not in config.model_catalog:
-        raise ValueError("会话所选模型不在当前配置中，请配置 AGENT_FALLBACK_MODELS 或用户设置 models，再用 /model 重新选择。")
-    # 旧单端点的默认模型可能只存在于 config.model。父级切换后仍需从目录核对子模型。
-    target = replace(config, model=model, fallback_models=tuple(dict.fromkeys((config.model, *config.fallback_models))))
-    if endpoint and target.endpoint_id != endpoint:
-        raise ValueError("会话服务商端点或协议已变更，请用 /model 重新确认历史传输。")
-    return target
+    return bind_session(config, store.snapshot(session_id).header)
 
 
 async def switch_model(session_id: str, model: str, config: Config, *, store: SessionStore | None = None, confirm_history=False) -> None:
@@ -128,8 +102,7 @@ def _check_session_images(state, config):
 
 
 def _configured_stream(config: Config, services=None):
-    adapter = model_adapter(config, services=services)
-    return adapter.bind(ModelTarget.from_config(config), {
+    return configured_stream(config, services, transports={
         "openai": stream_chat, "responses": stream_responses, "native": stream_native,
     })
 
@@ -173,7 +146,7 @@ async def _execute(
     if header is None:
         header = (await _disk(store.snapshot, initial.session_id)).header
     if runtime is None:
-        config = await _disk(_session_config, config, header)
+        config = await _disk(bind_session, config, header)
     _check_session_images(initial, config)
     delegated = bool(header.get("delegated_from"))
     if delegated:
@@ -271,7 +244,7 @@ async def decide_approval(
                     bound, caps.extensions, name, deepcopy(checked["arguments"])):
                 raise ValueError("当前工具权限禁止执行审批请求")
             if mcp:
-                from .builtin.interfaces import interface
+                from coding_agent.plugin_runtime.interfaces import interface
                 prepare_approved = interface("builtin.mcp").prepare_approved
                 snapshot = await _disk(store.snapshot, session_id)
                 if (snapshot.header.get("delegated_from") or project_only(snapshot.state.messages)
@@ -367,7 +340,7 @@ async def run_delegation(*args, **kwargs):
 def _child_runner():
     """每次操作绑定当前宿主的模型循环、审批入口和超时，不让委派模块导入应用。"""
     return partial(
-        children.delegate_task, session_config=_session_config, check_images=_check_session_images,
+        children.delegate_task, session_config=bind_session, check_images=_check_session_images,
         execute_child=_execute, approval_details=approval_details, decide_approval=decide_approval,
         run_delegation=run_delegation, timeout=DELEGATION_TIMEOUT,
     )
@@ -377,7 +350,7 @@ async def send_child(parent: str, child: str | None, task: str, config: Config, 
                      choose_child_approval: ChildApproval, on_update, extension_runtime=None,
                      role=None, model=None) -> ToolResult:
     return await children.send_child(
-        parent, child, task, config, store=store, session_config=_session_config, dispatch_child=_child_runner(),
+        parent, child, task, config, store=store, session_config=bind_session, dispatch_child=_child_runner(),
         choose_child_approval=choose_child_approval, on_update=on_update, extension_runtime=extension_runtime,
         role=role, model=model,
     )
@@ -385,20 +358,20 @@ async def send_child(parent: str, child: str | None, task: str, config: Config, 
 
 async def deliver_child(parent: str, child: str, config: Config, *, store: SessionStore,
                         extension_runtime: WorkspaceExtensions | None = None) -> bool:
-    return await children.deliver_child(parent, child, config, store=store, session_config=_session_config,
+    return await children.deliver_child(parent, child, config, store=store, session_config=bind_session,
                                         extension_runtime=extension_runtime)
 
 
 async def send_group(parent: str, items: list[dict], config: Config, *, store: SessionStore,
                      on_update=None, extension_runtime=None):
     return await groups.send_group(
-        parent, items, config, store=store, session_config=_session_config, dispatch_child=_child_runner(),
+        parent, items, config, store=store, session_config=bind_session, dispatch_child=_child_runner(),
         on_update=on_update, extension_runtime=extension_runtime,
     )
 
 
 async def deliver_group(parent, group_id, config, *, store, extension_runtime=None):
-    return await groups.deliver_group(parent, group_id, config, store=store, session_config=_session_config,
+    return await groups.deliver_group(parent, group_id, config, store=store, session_config=bind_session,
                                      extension_runtime=extension_runtime)
 
 
@@ -542,7 +515,7 @@ async def submit_turn(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定，不能追加要求。")
         config = await _disk(bind_workspace, config, workspace)
-        config = await _disk(_session_config, config, header)
+        config = await _disk(bind_session, config, header)
         runtime = await AgentBuilder.build(config, extension_runtime)
         draft = header.get("draft_prompt") is not None
         history = initial.messages[:-1] if draft else initial.messages
@@ -592,14 +565,6 @@ async def submit_turn(
                                   on_event=on_event, runtime=runtime, **options)
 
 
-@asynccontextmanager
-async def _model_turn(config, state, header, extensions, delegation):
-    runtime = await AgentBuilder.build(config, extensions)
-    delegated = bool(header.get("delegated_from"))
-    async with runtime.turn(state.messages, delegation=delegation, delegated=delegated, discover_mcp=False) as caps:
-        yield caps, PluginEvents(caps.extensions, caps.config, state, protected=caps.protected)
-
-
 async def refresh_efforts(config, store, session_id, extensions):
     """Validate the selected model without sending the session to the provider."""
     with store.claim(session_id) if session_id else nullcontext():
@@ -608,7 +573,7 @@ async def refresh_efforts(config, store, session_id, extensions):
             header, state = snapshot.header, snapshot.load()
             if state.stop_reason in PROTECTED_STOPS:
                 raise ValueError(f"当前停止原因禁止探测：{state.stop_reason}。")
-            bound = await _disk(_session_config, config, header)
+            bound = await _disk(bind_session, config, header)
             if bound.model != config.model or bound.endpoint_id != config.endpoint_id:
                 raise ValueError("当前模型已变化，请重新查看 /model。")
             config = bound
@@ -620,7 +585,7 @@ async def refresh_efforts(config, store, session_id, extensions):
         security = Security(store, session_id, config)
         if security.enabled and not session_id:
             raise ValueError("启用了会话预算或审计，请先打开会话再刷新档位。")
-        async with _model_turn(config, state, header, extensions, False) as (_, plugins):
+        async with model_turn(config, state, header, extensions, False) as (_, plugins):
             if not await plugins.allow("before_model_request", purpose="effort"):
                 raise PermissionError("宿主或插件拒绝刷新推理档位。")
             async with security.guard("model", "effort") as request:
@@ -655,7 +620,7 @@ async def compact_session(
             raise ValueError("历史节点等待新的继续要求，不能 compact。")
         if header.get("draft_prompt") is not None:
             raise ValueError("分支原文尚待编辑提交，不能 compact。")
-        config = await _disk(_session_config, config, header)
+        config = await _disk(bind_session, config, header)
         state = snapshot.load()
         if state.stop_reason in PROTECTED_STOPS:
             raise ValueError(f"当前停止原因禁止压缩：{state.stop_reason}。")
@@ -663,7 +628,7 @@ async def compact_session(
         if workspace is None or not Path(workspace).is_dir():
             raise ValueError("会话缺少有效工作区绑定。")
         config = await _disk(bind_workspace, config, workspace)
-        async with _model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
+        async with model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
             context = _summary_context(config, store, plugins, caps.services)
             context.restore(state)
             context.branch_summaries = header["branch_summaries"]
@@ -690,7 +655,7 @@ async def summarize_branch(
     with store.claim(session_id):
         snapshot = await _disk(store.snapshot, session_id)
         header = snapshot.header
-        config = await _disk(_session_config, config, header)
+        config = await _disk(bind_session, config, header)
         workspace = header.get("workspace")
         if workspace is None:
             raise ValueError("会话缺少有效工作区绑定。")
@@ -722,7 +687,7 @@ async def summarize_branch(
             if not source:
                 item.update(error="no_new_history", usage_known=True)
             else:
-                async with _model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
+                async with model_turn(config, state, header, extension_runtime, delegation) as (caps, plugins):
                     provider = context_provider(config, services=caps.services)
                     policy = provider.policy(config)
                     result = await provider.summarize_branch(summarize)(
@@ -750,49 +715,3 @@ async def summarize_branch(
             item.update(text="", error=f"summary_error:{type(exc).__name__}")
         await _disk(store.save_branch_summary, session_id, item, switching=leaving is not None)
         return item
-
-
-class PrivateRequestError(ValueError):
-    """Safe user-facing rejection from the controlled request path."""
-
-
-async def private_answer(bound, store, session_id, agent, header, sent, compose, verified):
-    """Send a checked, tool-free view without attaching the dialogue history."""
-    from agent_ai.types import StreamResponse
-    from .core.metrics import measured_stream
-    from .core.disk import run_disk
-
-    request = compose(sent)
-
-    async def checked(view, tools):
-        # 额度预留与插件决策可能等待。紧邻模型适配器再次核对授权和实际输入。
-        if await run_disk(verified) != sent or view != compose(sent) or tools:
-            raise PrivateRequestError("发送内容已变化，请重新提问。")
-        async with aclosing(_configured_stream(bound, caps.services)(view, [])) as stream:
-            async for event in stream:
-                yield event
-
-    async def unmetered():
-        security = Security(store, session_id, bound)
-        if security.enabled:
-            raise PrivateRequestError("启用了会话预算或审计，请先打开会话。")
-        async with security.guard("model", "main"), aclosing(checked(request, [])) as stream:
-            async for event in stream:
-                yield event
-
-    reply = StreamResponse(summary=True)
-    async with _model_turn(bound, agent, header, None, False) as (caps, plugins):
-        if not await plugins.allow("before_model_request", purpose="main"):
-            raise PrivateRequestError("宿主或插件拒绝发送。")
-        response = (measured_stream(checked, request, [], store=store, session_id=session_id,
-                                    config=bound, purpose="main") if session_id else unmetered())
-        size = 0
-        async with asyncio.timeout(90), aclosing(response):
-            async for event in response:
-                size += len(event.text)
-                if size > 65536 or not reply.accept(event):
-                    raise PrivateRequestError("模型响应无效，已隐藏。")
-        if reply.error():
-            raise PrivateRequestError("模型未返回完整回答。")
-        await plugins.emit("after_model_response", purpose="main")
-    return "".join(reply.text)

@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.builtin.registry import BUILTINS
+from coding_agent.host.catalog import BUILTINS
 from coding_agent.harness.builder import AgentBuilder
-from coding_agent.plugin_runtime.storage import builtin_value
+from coding_agent.host.storage import builtin_value
 from tests.coding_agent.test_delegation import configuration
 
 
@@ -180,7 +180,7 @@ def test_estimate_unknown_and_zero():
 
 
 def test_no_role_leak_or_external_dedup(host):
-    from coding_agent.builtin.registry import ToolInfo
+    from coding_agent.host.catalog import ToolInfo
     from coding_agent.prompts.builder import build_preview
 
     guidance = "Keep this."

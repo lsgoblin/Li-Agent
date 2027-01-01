@@ -4,10 +4,10 @@ from collections.abc import Mapping
 import logging
 from pathlib import Path
 
-from ..config import Config, project_extension_trust, project_root, read_settings
-from .diagnostics import ExtensionDiagnostic, diagnostic
-from .discovery import configured
-from .types import PluginSource
+from coding_agent.host.config import Config, project_extension_trust, project_root, read_settings
+from coding_agent.plugin_runtime.diagnostics import ExtensionDiagnostic, diagnostic
+from coding_agent.plugin_runtime.discovery import configured
+from coding_agent.plugin_runtime.types import PluginSource
 
 audit = logging.getLogger("coding_agent.plugins")
 

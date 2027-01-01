@@ -179,7 +179,7 @@ async def test_optional_tools_and_skills(vision, enabled):
 
 
 async def test_cancel_does_not_complete_todo(vision, monkeypatch):
-    from coding_agent.builtin.commands import dispatch
+    from coding_agent.host.commands import dispatch
 
     cfg = replace(vision, enabled_plugins=("builtin.todo",))
     store = SessionStore(cfg.session_dir)

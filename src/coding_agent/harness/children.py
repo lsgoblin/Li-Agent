@@ -12,16 +12,16 @@ from uuid import uuid4
 from agent_core.state import AgentState
 from agent_core.tools import ToolPersistenceError, ToolResult, current_tool_call_id
 
-from ..builtin.interfaces import interface
-from ..config import Config
+from coding_agent.plugin_runtime.interfaces import interface
+from coding_agent.host.config import Config
 from ..core.disk import run_disk as _disk
 from ..core.export import known_keys, redact
 from ..core.extensions import WorkspaceExtensions
 from ..core.security import Security, security_report
 from ..core.session import SessionStore
-from ..plugin_runtime.events import PluginEvents
+from coding_agent.host.events import PluginEvents
 from ..plugin_runtime.hooks import filter_result
-from ..plugin_runtime.permissions import check_tool
+from coding_agent.host.permissions import check_tool
 from . import delegation, subagent_roles
 from .builder import AgentBuilder
 from .preset import apply_preset, session_binding

@@ -13,7 +13,7 @@ from prompt_toolkit.output import DummyOutput
 
 from agent_ai.openai_compatible import parse_usage
 from coding_agent.app import run_task, resume_task, switch_model, session_config
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 from coding_agent.core.metrics import usage_totals

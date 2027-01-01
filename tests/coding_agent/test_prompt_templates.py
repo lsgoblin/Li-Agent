@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent
 from coding_agent import app as runtime
 from coding_agent.cli import chat as chat_cli, main as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.prompt_templates import discover_prompt_templates, expand_prompt_input
 from coding_agent.core.session import SessionStore
 

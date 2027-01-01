@@ -14,7 +14,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 
-from coding_agent.config import (
+from coding_agent.host.config import (
     Config,
     project_resource_trust,
     project_root,

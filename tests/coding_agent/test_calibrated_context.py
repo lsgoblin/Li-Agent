@@ -8,7 +8,7 @@ import pytest
 from agent_ai.types import StreamEvent, Usage
 from agent_core.state import AgentState
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, compact, estimate_prompt_tokens
 from coding_agent.core.extensions import ExtensionRuntime
 from coding_agent.core.images import IMAGE_TOKEN_ESTIMATE

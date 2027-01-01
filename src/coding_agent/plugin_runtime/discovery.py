@@ -5,8 +5,10 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from ..core.packages import MAX_EXTENSION_BYTES
+
 from .types import PluginDescriptor, PluginSource, parse_descriptors
+
+MAX_EXTENSION_BYTES = 256 * 1024
 
 
 @dataclass(frozen=True)

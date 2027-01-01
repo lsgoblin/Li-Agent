@@ -7,9 +7,9 @@ import re
 import socket
 from urllib.parse import unquote_plus, urljoin
 
-from ..builtin.policy import WEB_PLUGINS, WEB_TOOLS, web_settings
-from ..core.web import Response, WebError, configured_origin, number, origin, url_parts
-from .trust import same_config
+from coding_agent.host.policy import WEB_PLUGINS, WEB_TOOLS, web_settings
+from coding_agent.host.web import Response, WebError, configured_origin, number, origin, url_parts
+from coding_agent.host.trust import same_config
 
 LOCAL_RANGES = tuple(map(ipaddress.ip_network, (
     "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7",
@@ -68,7 +68,7 @@ class Network:
 
     def check_payload(self, value):
         """Reject known host credentials before DNS or transmitting tool-controlled data."""
-        from ..core.export import known_keys, _variants
+        from coding_agent.core.export import known_keys, _variants
 
         names = ("AGENT_API_KEY", "AGENT_RPC_TOKEN", "LI_AGENT_TAVILY_SEARCH_KEY", "LI_AGENT_DEEPSEEK_SEARCH_KEY")
         keys = [*known_keys(self.config), *(os.environ.get(name, "").strip() for name in names)]
@@ -112,7 +112,7 @@ class Network:
         return number(self.options.get(name, default), minimum, maximum, name)
 
     def check(self):
-        from .permissions import permits
+        from coding_agent.host.permissions import permits
         try:
             if (self.options.get("enabled") is True and permits(self.config, self.plugin.removeprefix("builtin."))
                     and same_config(self.options, web_settings(self.config, self.plugin))):

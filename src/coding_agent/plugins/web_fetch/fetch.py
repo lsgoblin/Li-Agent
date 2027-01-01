@@ -8,8 +8,8 @@ from pathlib import Path
 from time import monotonic
 from urllib.parse import urljoin
 
-from ...core.web import WebError, url_parts
-from ...core.web_output import Output
+from coding_agent.host.web import WebError, url_parts
+from coding_agent.host.web_output import Output
 
 
 def html(text, url, fmt):

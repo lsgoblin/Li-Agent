@@ -12,7 +12,7 @@ from typer.testing import CliRunner
 from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.cli.main import app as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.harness.runtime import AgentRuntime

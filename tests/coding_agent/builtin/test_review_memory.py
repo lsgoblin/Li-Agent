@@ -11,7 +11,7 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.builtin.commands import dispatch
+from coding_agent.host.commands import dispatch
 from coding_agent.cli import chat
 from coding_agent.plugins.memory.commands import manage
 from coding_agent.core.session import SessionStore
@@ -26,7 +26,7 @@ def host(tmp_path, monkeypatch):
     (home / ".coding-agent").mkdir(parents=True)
     monkeypatch.setattr(Path, "home", lambda: home)
     workspace = tmp_path / "repo"
-    shutil.copytree(Path(app.__file__).parent / "builtin", workspace / "builtin",
+    shutil.copytree(Path(app.__file__).parent / "host", workspace / "host",
                     ignore=shutil.ignore_patterns("__pycache__"))
     (workspace / "calc.py").write_text("def ratio(a, b):\n    return a / b\n")
     return replace(configuration(workspace), session_dir=str(tmp_path / "sessions"), discovery_tools=True)

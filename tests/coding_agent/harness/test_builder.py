@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from coding_agent import app
 from coding_agent.cli.main import app as cli
-from coding_agent.config import Config, PROJECT_RESOURCE_TRUST
+from coding_agent.host.config import Config, PROJECT_RESOURCE_TRUST
 from coding_agent.core.context import SummaryResult
 from coding_agent.core.extensions import ExtensionRuntime, WorkspaceExtensions
 from coding_agent.core.session import SessionStore
@@ -213,7 +213,7 @@ def local_extension(workspace):
 @pytest.mark.parametrize("single", [False, True])
 @pytest.mark.parametrize("reuse", [False, True])
 async def test_revoked_extension_is_not_borrowed(workspace, local_extension, single, reuse):
-    from coding_agent.config import PROJECT_EXTENSION_TRUST
+    from coding_agent.host.config import PROJECT_EXTENSION_TRUST
 
     settings = Path.home() / ".coding-agent/settings.json"
     settings.parent.mkdir(parents=True)

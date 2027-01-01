@@ -12,7 +12,7 @@ from rich.text import Text
 
 import coding_agent.cli.chat as chat_cli
 from coding_agent.cli import welcome
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore
 
@@ -150,7 +150,7 @@ def test_new_session_publishes_workspace_and_initial_model_together(tmp_path, st
 
 
 async def test_workspace_confirmation_after_adding_unconfigured_provider(monkeypatch, tmp_path):
-    from coding_agent.config import StartupEnv
+    from coding_agent.host.config import StartupEnv
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))

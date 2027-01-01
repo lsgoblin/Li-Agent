@@ -40,6 +40,6 @@ def test_runtime_entry_files_are_present():
     for key in ids:
         package = root.joinpath(*key.replace("builtin.", "plugins.", 1).split("."))
         assert (package / "plugin.toml").is_file() and (package / "plugin.py").is_file()
-    for script in ("plugin_runtime/isolated_worker.py", "plugins/web_fetch/pdf_worker.py",
+    for script in ("host/isolated_worker.py", "plugins/web_fetch/pdf_worker.py",
                    "core/shell/wsl_supervisor.py"):
         assert (root / script).is_file()

@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from ...core.metrics import usage_totals
-from ...builtin.registry import CommandAction
+from coding_agent.plugin_runtime.catalog import CommandAction
 
 
 def report(items):

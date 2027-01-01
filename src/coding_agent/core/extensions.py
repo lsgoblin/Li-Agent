@@ -20,16 +20,17 @@ from stat import S_ISDIR, S_ISREG
 from agent_core.events import RunEvent
 from agent_core.tools import ToolRegistry
 
-from ..config import Config, project_root
+from coding_agent.host.config import Config, project_root
 from ..plugin_runtime.diagnostics import (
     ExtensionDiagnostic, diagnostic as _diagnostic, format_extension_diagnostic,
 )
 from ..plugin_runtime.discovery import configured, package_id
 from ..plugin_runtime.instance import (
-    ExtensionCommand, ExtensionCommandContext, ExtensionRegistrationError, ExtensionRegistry, ExtensionRuntime,
+    ExtensionCommand, ExtensionCommandContext, ExtensionRegistrationError, ExtensionRegistry,
 )
-from ..plugin_runtime.loader import refresh_plugins, register_entry
-from ..plugin_runtime.trust import plugin_current, project_trust
+from ..plugin_runtime.loader import register_entry
+from ..host.extension_access import ExtensionRuntime, refresh_plugins
+from coding_agent.host.trust import plugin_current, project_trust
 from .packages import (
     MAX_EXTENSION_BYTES, PACKAGE_EXTENSION, PackageEntry, PackageError, enabled_extensions,
 )

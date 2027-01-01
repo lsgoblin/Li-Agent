@@ -23,7 +23,7 @@ def _account(state, now):
 
 
 def _validate(state):
-    from ..builtin.registry import RESERVED_TOOLS
+    from coding_agent.host.catalog import RESERVED_TOOLS
     if isinstance(state, dict) and "children" in state:
         children = state["children"]
         if not isinstance(children, dict) or any(
@@ -118,7 +118,7 @@ class Security:
         return request
 
     async def _record(self, kind, source, phase, request, *, reserve=False):
-        from ..builtin.registry import RESERVED_TOOLS
+        from coding_agent.host.catalog import RESERVED_TOOLS
         if kind == "model" and source not in {"main", "summary", "branch_summary", "effort"}:
             source = "summary"
         if kind == "tool" and source not in RESERVED_TOOLS and source != "approved_bash":

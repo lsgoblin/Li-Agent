@@ -7,21 +7,21 @@ from itertools import chain
 
 from ..plugin_runtime.services import ServicePlan
 
-from ..builtin.policy import selected
-from ..builtin.registry import PACKAGES, TOOL_GROUPS, ToolInfo
+from coding_agent.host.policy import selected
+from coding_agent.host.catalog import PACKAGES, TOOL_GROUPS, ToolInfo
 
-from ..config import Config
+from coding_agent.host.config import Config
 from ..core.builtin_commands import COMMAND_NAMES
 from ..core.disk import run_disk
 from ..core.extensions import ExtensionRuntime, WorkspaceExtensions, can_borrow_extensions, load_workspace_extensions
 from ..core.safety import project_only
 from ..core.skills import SkillCatalog
 from .tool_registry import build_default_registry
-from ..plugin_runtime.permissions import ToolScope, permits
-from ..plugin_runtime.storage import turn_state
+from coding_agent.host.permissions import ToolScope, permits
+from coding_agent.host.storage import turn_state
 from .preset import check_required
-from ..builtin.inventory import OPERATIONS
-from ..builtin.interfaces import interface
+from coding_agent.plugin_runtime.inventory import OPERATIONS
+from coding_agent.plugin_runtime.interfaces import interface
 from .capabilities import AgentCapabilities
 from .workspace import shell_path
 
@@ -74,7 +74,7 @@ class AgentRuntime:
             records = {}
             dynamic, sources = (), {}
             if config.isolate_plugins and not scoped and not delegated:
-                from ..plugin_runtime.isolated import isolated_tools
+                from coding_agent.host.isolated import isolated_tools
                 sandboxed, warnings = await run_disk(isolated_tools, config)
                 diagnostics = (*diagnostics, *warnings)
                 for tool in sandboxed:

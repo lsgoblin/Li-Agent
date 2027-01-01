@@ -285,7 +285,7 @@ async def test_unavailable_attach_preserves_tab(host, sites, monkeypatch):
 async def test_navigation_timeout_releases_routes(host, sites):
     url, _, _ = sites
     agent = await build(host, "browser", local_origins=[url])
-    from coding_agent.plugin_runtime.network import Network
+    from coding_agent.host.network import Network
 
     browser = Browser(Network(agent.config, "builtin.browser"))
     try:
@@ -326,7 +326,7 @@ async def test_unapproved_form_and_multipart_never_reach_site(host, sites, monke
 
 
 async def test_scoped_forms_and_origin_cookies(host, sites, tmp_path):
-    from coding_agent.plugin_runtime.network import Network, WebError
+    from coding_agent.host.network import Network, WebError
 
     url, other, hits = sites
     fresh = tmp_path / "fresh"

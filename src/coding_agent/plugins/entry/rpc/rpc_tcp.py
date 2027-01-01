@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from functools import partial
 from secrets import compare_digest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.export import redact
 
 from ....cli.json_events import _redact_data, encode_line

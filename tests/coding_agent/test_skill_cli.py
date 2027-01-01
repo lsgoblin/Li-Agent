@@ -5,7 +5,7 @@ from typer.testing import CliRunner
 from agent_core.events import RunEvent
 from agent_core.state import AgentState
 from coding_agent.cli import main as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 
 
 def test_cli_skills_options_and_nonstream_diagnostics(monkeypatch, tmp_path):

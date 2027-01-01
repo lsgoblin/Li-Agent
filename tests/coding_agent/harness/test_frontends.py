@@ -11,7 +11,7 @@ import pytest
 import coding_agent
 from coding_agent.cli.entry import invocation, rpc_entry, terminal_entry
 from coding_agent.plugin_runtime.official import Installed
-from coding_agent.profile import HarnessProfile, Service
+from coding_agent.plugin_runtime.profile import HarnessProfile, Service
 
 
 def test_nested_command_reuses_its_own_frontend_and_restores_outer_context(monkeypatch):
@@ -145,7 +145,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, sys.argv[1])
 from coding_agent.cli.entry import invocation, rpc_entry
-from coding_agent.profile import HarnessProfile
+from coding_agent.plugin_runtime.profile import HarnessProfile
 
 profile = HarnessProfile(bindings=(("entry", "builtin.entry.rpc"),))
 with invocation(profile):

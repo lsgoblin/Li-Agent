@@ -9,7 +9,7 @@ import pytest
 
 from agent_ai.types import StreamEvent
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, group_messages
 from coding_agent.core.safety import project_only
 from coding_agent.core.shell.local_bash import linux_backend

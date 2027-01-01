@@ -111,7 +111,7 @@ async def test_output_observer_failure_does_not_repeat_or_stop_process(tmp_path)
 
 async def test_retry_after_completed_tool_and_broken_display_keeps_request_step(tmp_path,monkeypatch):
     from coding_agent import app
-    from coding_agent.config import Config
+    from coding_agent.host.config import Config
     from coding_agent.core.session import SessionStore
     attempts=[]
     async def stream(messages, schemas, **kwargs):

@@ -8,7 +8,7 @@ import pytest
 
 from agent_ai.native import ProviderError, stream_native
 from coding_agent.app import run_task, session_config, submit_turn, switch_model
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 
 

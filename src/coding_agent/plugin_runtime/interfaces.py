@@ -1,10 +1,10 @@
-from .inventory import PACKAGES
+from coding_agent.plugin_runtime.inventory import PACKAGES
 
 
 def interface(owner):
     """Resolve a trusted stateless interface. Execution authority stays with the caller."""
-    from ..plugin_runtime import PluginContext, register_plugins
-    from ..plugin_runtime.registry import Registration
+    from coding_agent.plugin_runtime import PluginContext, register_plugins
+    from coding_agent.plugin_runtime.registry import Registration
 
     item = PACKAGES.get(owner)
     if item is None or "resources" not in item.descriptor.capabilities:
@@ -19,7 +19,7 @@ def interface(owner):
 
 
 def dependency(owner, name):
-    from .inventory import INTERFACES
+    from coding_agent.plugin_runtime.inventory import INTERFACES
 
     if (owner not in PACKAGES or name not in PACKAGES[owner].manifest.requires
             or name not in INTERFACES):

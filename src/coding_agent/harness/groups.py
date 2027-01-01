@@ -12,18 +12,18 @@ from uuid import uuid4
 from agent_core.state import PROTECTED_STOPS
 from agent_core.tools import ToolPersistenceError, current_tool_call_id
 
-from ..builtin.interfaces import interface, dependency
-from ..builtin.policy import AGENTS_ID, selected
-from ..config import Config
+from coding_agent.plugin_runtime.interfaces import interface, dependency
+from coding_agent.host.policy import AGENTS_ID, selected
+from coding_agent.host.config import Config
 from ..core.delegation_log import first_options, group_delivery
 from ..core.disk import run_disk as _disk
 from ..core.export import known_keys, redact
 from ..core.extensions import can_borrow_extensions, sources_current
 from ..core.security import Security, security_report
 from ..core.session import SessionStore
-from ..plugin_runtime.events import PluginEvents
+from coding_agent.host.events import PluginEvents
 from ..plugin_runtime.hooks import filter_result
-from ..plugin_runtime.permissions import READ_ONLY, check_tool
+from coding_agent.host.permissions import READ_ONLY, check_tool
 from . import delegation, subagent_roles
 from .builder import AgentBuilder
 from .preset import session_binding

@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 
 from agent_core import tools as api
-from ..builtin.registry import RESERVED_TOOLS
-from ..config import read_settings
-from ..core.disk import run_disk
-from ..core.shell.local_bash import linux_backend
-from .discovery import discover
+from coding_agent.host.catalog import RESERVED_TOOLS
+from coding_agent.host.config import read_settings
+from coding_agent.core.disk import run_disk
+from coding_agent.core.shell.local_bash import linux_backend
+from coding_agent.plugin_runtime.discovery import discover
 
 
 MAX_OUTPUT = 65536
@@ -109,7 +109,7 @@ async def _exchange(argv, payload):
 async def _call(config, item, pin, name, /, **arguments):
     try:
         argv = await run_disk(_prepare, config, item, pin)
-        from ..core.export import known_keys, mask_known
+        from coding_agent.core.export import known_keys, mask_known
         keys = (*known_keys(config), *await run_disk(config.export_secrets_from_env))
         packed = json.dumps(arguments, ensure_ascii=False, allow_nan=False)
         if mask_known(packed, keys) != packed or mask_known(arguments, keys) != arguments:
@@ -131,7 +131,7 @@ async def _call(config, item, pin, name, /, **arguments):
 
 def isolated_tools(config):
     """Discovery parses only static files. No plugin code executes during registration."""
-    from .diagnostics import ExtensionDiagnostic
+    from coding_agent.plugin_runtime.diagnostics import ExtensionDiagnostic
     root = config._bound_root
     if (not config.isolate_plugins or config.trust_project_extensions is False
             or config.effective_permissions not in ("default", "full-access") or config.execution_stopped()):

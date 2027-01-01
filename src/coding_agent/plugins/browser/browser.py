@@ -12,8 +12,8 @@ from secrets import token_hex
 from urllib.parse import urlsplit
 
 from ...core.images import image_from_bytes
-from ...core.web import WebError, configured_origin, number, origin, url_parts
-from ...core.web_output import Output
+from coding_agent.host.web import WebError, configured_origin, number, origin, url_parts
+from coding_agent.host.web_output import Output
 
 ACTIONS = [
     "status", "start", "stop", "attach", "open", "back", "forward", "reload", "snapshot",

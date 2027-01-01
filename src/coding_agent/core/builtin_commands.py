@@ -4,12 +4,12 @@
 带斜杠或不带斜杠的副本而漏判。名称统一不带前导 `/`。
 """
 
-from ..builtin.compatibility import LOCAL_ONLY
-from ..builtin.policy import AGENTS_ID, selected
-from ..builtin.registry import PLUGIN_COMMANDS, PROJECT_COMMANDS, RESERVED_COMMANDS
+from coding_agent.host.compatibility import LOCAL_ONLY
+from coding_agent.host.policy import AGENTS_ID, selected
+from coding_agent.host.catalog import PLUGIN_COMMANDS, PROJECT_COMMANDS, RESERVED_COMMANDS
 from ..plugin_runtime.discovery import configured
 
-from ..builtin.terminal_commands import HOST_COMMANDS, _GROUP_HELP
+from coding_agent.host.terminal_commands import HOST_COMMANDS, _GROUP_HELP
 
 
 LOCAL_COMMANDS = LOCAL_ONLY.union(PROJECT_COMMANDS)
@@ -30,7 +30,7 @@ def visible_commands(config):
     visible = {key: text for key, text in COMMANDS.items()
                if (key not in PLUGIN_COMMANDS or selected(config, PLUGIN_COMMANDS[key][0]))
                and (key not in PROJECT_COMMANDS or configured(config, PROJECT_COMMANDS[key][0]))}
-    from ..builtin.inventory import PACKAGES
+    from coding_agent.plugin_runtime.inventory import PACKAGES
     for command, owner in (("/skills", "builtin.skills"), ("/prompts", "builtin.templates")):
         if not selected(config, owner):
             visible.pop(command, None)

@@ -82,15 +82,15 @@ def _snapshot(key, *, service):
     for parent in (path, *path.parents):
         initializer = _File.read(parent / "__init__.py")
         files.append(initializer)
-        if parent == ROOT:
-            break
-        if initializer.data.strip():
+        if parent != ROOT and initializer.data.strip():
             raise ValueError(f"{key} 插件包初始化文件必须为空")
         names = _modules(parent)
         modules.append((str(parent), names))
         for name in names:
             if name != "__init__.py" and parent / name != path / "plugin.py":
                 files.append(_File.read(parent / name, 1048576))
+        if parent == ROOT:
+            break
     imports = tuple(source_module(f.path, ROOT.parent) for f in files if f.path.endswith(".py"))
     return _Source(manifest, sha256(entry.data).digest(), directories, tuple(modules), tuple(files), imports)
 

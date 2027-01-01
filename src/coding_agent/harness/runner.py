@@ -23,7 +23,7 @@ from ..core.images import model_view, require_image_support, to_wire_messages
 from ..core.metrics import measured_stream
 from ..core.session import SessionStore
 from ..core.skills import format_diagnostic
-from ..plugin_runtime.events import PluginEvents
+from coding_agent.host.events import PluginEvents
 from .capabilities import AgentCapabilities
 from .logged_tools import LoggedTools
 
@@ -195,7 +195,7 @@ async def run_turn(
     request_step = initial.step + 1
 
     async def protected_current():
-        from ..builtin.interfaces import interface
+        from coding_agent.plugin_runtime.interfaces import interface
 
         for owner in plugins.protected:
             if not await _disk(interface(owner).prompt_current, config, capabilities.preview):

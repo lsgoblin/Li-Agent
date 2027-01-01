@@ -1,4 +1,4 @@
-from ....builtin.providers import ModelAdapter
+from coding_agent.plugin_runtime.providers import ModelAdapter
 from ..adapters import catalog, native, validate
 
 

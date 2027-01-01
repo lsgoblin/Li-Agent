@@ -5,7 +5,7 @@ from pathlib import Path
 import json
 import os
 
-from coding_agent.config import (
+from coding_agent.host.config import (
     Config, PROJECT_EXTENSION_TRUST, PROJECT_RESOURCE_TRUST, project_extension_decisions,
     project_resource_decisions, project_resource_trust, project_root, read_settings,
 )

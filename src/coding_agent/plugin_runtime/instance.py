@@ -16,7 +16,6 @@ from typing import Any
 from agent_core.events import RunEvent
 from agent_core.tools import Tool, ToolRegistry
 
-from ..core.context import CompactPolicy, group_messages, should_compact
 from .diagnostics import ExtensionDiagnostic, diagnostic
 from .hooks import invoke
 from .types import PluginDescriptor
@@ -59,6 +58,8 @@ _activation_order = count(1)
 class ExtensionRuntime:
     """激活、事件和变换按登记顺序执行，清理按逆序执行。"""
 
+    command_names = frozenset()
+    tool_names = frozenset()
     diagnostics: list[ExtensionDiagnostic] = field(default_factory=list)
     hooks: dict[str, list[Callable[[RunEvent], Any]]] = field(default_factory=dict)
     commands: dict[str, ExtensionCommand] = field(default_factory=dict)
@@ -181,41 +182,6 @@ class ExtensionRuntime:
                 except ValueError:
                     pass
 
-    async def transform(
-        self, messages: list[dict[str, Any]], *, budget: int, tools: list[dict[str, Any]] | None,
-        policy: CompactPolicy | None = None,
-    ) -> list[dict[str, Any]]:
-        """只变换请求视图副本；非法、越预算或异常时保留上一份有效视图。"""
-        if policy is not None and policy.input_token_budget != budget:
-            raise ValueError("扩展变换与请求的输入预算不一致")
-        policy = policy or CompactPolicy(budget)
-        current = messages
-        for callback in list(self.transforms):
-            try:
-                candidate = callback(deepcopy(current))
-                if isawaitable(candidate):
-                    candidate = await candidate
-                if candidate is None:
-                    continue
-                if not isinstance(candidate, list) or any(
-                        not isinstance(message, dict) for message in candidate):
-                    raise ValueError("变换必须返回消息字典列表")
-                if not candidate:
-                    raise ValueError("变换结果不能为空")
-                group_messages(candidate)
-                if await policy.calculate(should_compact, candidate, policy, tools=tools):
-                    raise ValueError("变换结果超过输入预算")
-            except (Exception, SystemExit) as exc:
-                self.diagnostics.append(
-                    self._warning(f"扩展上下文变换失败：{type(exc).__name__}，已忽略"))
-                try:
-                    self.transforms.remove(callback)
-                except ValueError:
-                    pass
-            else:
-                current = candidate
-        return current
-
     def clear(self) -> None:
         self.fingerprint = None
         self.config_snapshot = None
@@ -237,8 +203,7 @@ class ExtensionRuntime:
         self.active = False
 
     def conflicts(self):
-        from ..builtin.registry import RESERVED_TOOLS
-        return next((n for n in self.tools.names() if n in RESERVED_TOOLS or n.startswith("mcp__")), None)
+        return next((n for n in self.tools.names() if n in self.tool_names or n.startswith("mcp__")), None)
 
     def add_tools(self, registry: ToolRegistry) -> tuple[ExtensionDiagnostic, ...]:
         if self.path is None:
@@ -287,14 +252,12 @@ class ExtensionRegistry:
     ) -> None:
         self.tools = tools
         self.runtime = runtime
-        from ..builtin.registry import RESERVED_COMMANDS
-        self.runtime.reserved_commands = _reserved_keys(reserved_commands) | RESERVED_COMMANDS
+        self.runtime.reserved_commands = _reserved_keys(reserved_commands) | runtime.command_names
 
     def register(self, tool: Tool) -> Tool:
         if not isinstance(tool, Tool):
             raise TypeError("扩展只能注册 Tool 实例")
-        from ..builtin.registry import RESERVED_TOOLS
-        if tool.name in RESERVED_TOOLS or tool.name.startswith("mcp__"):
+        if tool.name in self.runtime.tool_names or tool.name.startswith("mcp__"):
             raise ExtensionRegistrationError(f"扩展工具与保留工具重名：{tool.name}")
         return self.tools.register(tool)
 

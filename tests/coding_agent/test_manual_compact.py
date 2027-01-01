@@ -5,7 +5,7 @@ import pytest
 
 from agent_ai.types import Usage
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import SummaryResult, SummaryContext, CompactPolicy
 from coding_agent.core.session import SessionStore
 

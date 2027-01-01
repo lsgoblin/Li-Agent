@@ -3,9 +3,9 @@
 from dataclasses import replace
 
 from agent_ai.types import REASONING_EFFORTS
-from ..builtin.interfaces import interface
-from ..builtin.policy import selected
-from ..config import SubagentProfile
+from coding_agent.plugin_runtime.interfaces import interface
+from coding_agent.host.policy import selected
+from coding_agent.host.config import SubagentProfile
 
 
 def role_names(config):

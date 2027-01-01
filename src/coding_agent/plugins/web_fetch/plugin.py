@@ -1,4 +1,4 @@
-from ...plugin_runtime.web_tools import RULE, create_web_tool
+from coding_agent.plugins.web_tools import RULE, create_web_tool
 from .fetch import Fetch
 
 

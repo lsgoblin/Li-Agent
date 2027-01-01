@@ -16,6 +16,7 @@ def graph():
     }
     assert {"agent_ai", "agent_core", "coding_agent.sdk", "coding_agent.__main__",
             "coding_agent.plugin_runtime.official", "coding_agent.plugins.entry.rpc.plugin"} <= files.keys()
+    assert {"coding_agent.host.requests", "coding_agent.host.permissions", "coding_agent.plugin_runtime.batch"} <= files.keys()
     assert {"coding_agent.app", "coding_agent.host.runtime"} & files.keys()
     imports = {}
     for name, path in files.items():
@@ -52,8 +53,10 @@ def reachable(graph, name):
 @pytest.mark.parametrize("package,forbidden", [
     ("agent_ai", ("agent_core", "coding_agent")),
     ("agent_core", ("coding_agent",)),
+    ("coding_agent.plugins.knowledge", ("coding_agent.app", "coding_agent.host.runtime", "coding_agent.cli")),
     ("coding_agent.harness", ("coding_agent.app", "coding_agent.cli", "coding_agent.sdk")),
-    ("coding_agent.plugin_runtime", ("coding_agent.app", "coding_agent.cli", "coding_agent.plugins")),
+    ("coding_agent.plugin_runtime", ("coding_agent.app", "coding_agent.cli", "coding_agent.plugins",
+                                     "coding_agent.host", "coding_agent.core", "coding_agent.harness")),
 ])
 def test_dependency_direction(graph, package, forbidden):
     modules = [name for name in graph if name == package or name.startswith(package + ".")]
@@ -83,15 +86,15 @@ def test_session_storage_and_replay_do_not_load_plugins(graph):
 
 def test_static_discovery_and_registration_do_not_load_implementations(graph):
     for name in ("coding_agent.plugin_runtime.discovery", "coding_agent.plugin_runtime.loader",
-                 "coding_agent.builtin.registry", "coding_agent.builtin.policy"):
+                 "coding_agent.host.catalog", "coding_agent.host.policy"):
         for target in reachable(graph, name):
-            assert not target.startswith(("coding_agent.plugins.", "coding_agent.builtin.contributions",
+            assert not target.startswith(("coding_agent.plugins.", "coding_agent.host.contributions",
                                           "coding_agent.core.extensions")), (name, target)
 
 
 def test_retired_implementation_paths_have_no_importers():
     root = Path(__file__).resolve().parents[2] / "src"
-    for name in ("tools", "features"):
+    for name in ("tools", "features", "builtin"):
         assert not list((root / "coding_agent" / name).rglob("*.py"))
     for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -103,7 +106,7 @@ def test_retired_implementation_paths_have_no_importers():
                 names = [alias.name for alias in node.names]
             else:
                 continue
-            assert not any(k.startswith(("coding_agent.tools", "coding_agent.features")) for k in names), path
+            assert not any(k.startswith(("coding_agent.tools", "coding_agent.features", "coding_agent.builtin")) for k in names), path
 
 
 def test_private_plugin_modules_have_one_owner(graph):
@@ -119,6 +122,10 @@ def test_private_plugin_modules_have_one_owner(graph):
                 continue
             owner = next((o for o in owners if target == o or target.startswith(o + ".")), None)
             if owner is None:
+                if target == "coding_agent.plugins.web_tools":
+                    assert name in {"coding_agent.plugins." + key + ".plugin"
+                                    for key in ("browser", "web_fetch", "web_search")}
+                    continue
                 # The four protocol factories share stateless adapter functions.
                 assert name.startswith("coding_agent.plugins.model.") and target in {
                     "coding_agent.plugins.model", "coding_agent.plugins.model.adapters"}, (name, target)

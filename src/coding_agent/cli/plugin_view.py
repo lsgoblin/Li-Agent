@@ -6,10 +6,10 @@ import sys
 
 from prompt_toolkit import PromptSession
 
-from ..builtin.policy import selected
-from ..builtin.inventory import OPERATIONS, PACKAGES
-from ..builtin.registry import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
-from ..config import project_resource_trust, read_settings
+from coding_agent.host.policy import selected
+from coding_agent.plugin_runtime.inventory import OPERATIONS, PACKAGES
+from coding_agent.host.catalog import DIAGNOSTICS, BUILTINS, PROJECT_COMMANDS, PROJECT_PLUGINS, TOOL_GROUPS
+from coding_agent.host.config import project_resource_trust, read_settings
 from ..core.context import preview_tokens
 from ..core.disk import run_disk
 from ..core.extensions import (
@@ -18,7 +18,7 @@ from ..core.extensions import (
 from ..harness.builder import AgentBuilder
 from ..harness.preset import BUILTIN_PRESETS, apply_preset, load_preset
 from ..plugin_runtime.discovery import configured, discover, package_id
-from ..plugin_runtime.permissions import authorized
+from coding_agent.host.permissions import authorized
 
 
 @dataclass(frozen=True)
@@ -185,7 +185,7 @@ async def inspect_turn(command, config, group, store, session_id, *, terminal=No
             "builtin.mcp" not in PACKAGES or not configured(agent.config, "builtin.mcp")):
         raise ValueError("builtin.mcp 未启用")
     if command.startswith("/mcp"):
-        from ..builtin.interfaces import interface
+        from coding_agent.plugin_runtime.interfaces import interface
         if delegated or project_only(messages):
             return "当前任务禁止启动 MCP 服务。"
         if command == "/mcp":

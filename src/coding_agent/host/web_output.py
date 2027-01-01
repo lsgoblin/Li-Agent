@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import re
 
 from agent_core.tools import ToolResult
-from .web import WebError
+from coding_agent.host.web import WebError
 
 
 @dataclass

@@ -12,7 +12,7 @@ import pytest
 from coding_agent import app
 from coding_agent.plugins.memory.project import load
 from coding_agent.plugins.memory.commands import after_turn, manage
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 
 

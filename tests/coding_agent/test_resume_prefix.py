@@ -32,7 +32,7 @@ def test_restored_measurement_requires_original_scope_and_prefix(tmp_path, monke
     monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
     messages = history("code", 0)
     from coding_agent import app
-    from coding_agent.config import Config, ModelProfile
+    from coding_agent.host.config import Config, ModelProfile
 
     config = Config(model=FLASH, api_key="offline", base_url="http://127.0.0.1:1")
     policy = app._context_policy(config)
@@ -123,7 +123,7 @@ async def test_same_history_budget_and_summary_cache(tmp_path):
 
 async def test_app_resume_reuses_only_confirmed_prompt(tmp_path, monkeypatch):
     from coding_agent import app
-    from coding_agent.config import Config
+    from coding_agent.host.config import Config
 
     monkeypatch.delenv("AGENT_DEEPSEEK_TOKENIZER_DIR", raising=False)
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")

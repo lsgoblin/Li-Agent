@@ -27,7 +27,7 @@ from agent_ai.types import StreamEvent
 from coding_agent import app as runtime
 from coding_agent.cli.rpc import RpcServer, _Writer
 from coding_agent.plugins.entry.rpc import rpc_tcp
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 
 SRC = Path(__file__).resolve().parents[2] / "src"

@@ -13,7 +13,7 @@ import pytest
 
 from coding_agent import app
 from coding_agent.cli import chat
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.security import security_report
 from coding_agent.core.session import SessionStore
 from tests.coding_agent.test_delegation_live import actions

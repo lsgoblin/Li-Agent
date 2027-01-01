@@ -15,7 +15,7 @@ from agent_ai.types import StreamEvent
 from agent_core.tools import ToolRegistry
 from coding_agent import app
 from coding_agent.cli import chat as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore, UncertainSessionError
 
 

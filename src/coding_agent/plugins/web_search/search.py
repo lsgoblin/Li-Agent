@@ -7,8 +7,8 @@ import os
 from typing import Protocol
 from urllib.parse import parse_qs, urljoin, urlsplit
 
-from ...core.web import Response, WebError, number, url_parts
-from ...core.web_output import Output, clean
+from coding_agent.host.web import Response, WebError, number, url_parts
+from coding_agent.host.web_output import Output, clean
 
 
 @dataclass(frozen=True)

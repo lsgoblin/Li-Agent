@@ -9,7 +9,7 @@ __all__ = ["build_default_registry"]
 def __getattr__(name):
     # 共享执行层加载时无需初始化插件或宿主。
     if name == "create_bash_tool":
-        from ..builtin.inventory import PACKAGES
+        from coding_agent.plugin_runtime.inventory import PACKAGES
         if "builtin.shell" not in PACKAGES:
             raise AttributeError(name)
         return PACKAGES["builtin.shell"].module().create_bash_tool

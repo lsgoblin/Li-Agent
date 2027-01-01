@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.packages import install, remove
 from coding_agent.core.prompt_templates import discover_prompt_templates, expand_prompt_input
 from coding_agent.core.session import SessionStore

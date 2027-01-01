@@ -18,9 +18,10 @@ import pytest
 from rich.console import Console
 
 from coding_agent import app
+from coding_agent.host import requests
 from coding_agent.cli import chat
 from coding_agent.cli.run_input import RunInput
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import COMMAND_NAMES
 from coding_agent.core.session import SessionStore
 from tests.coding_agent.harness.test_presets import host
@@ -120,7 +121,7 @@ async def test_temporary_index_survives_command_error_but_not_new_chat(host, mon
     root = Path(host.workspace) / "project"
     root.mkdir()
     (root / "guide.md").write_text("发布回退前检查构建编号。", encoding="utf-8")
-    monkeypatch.setattr(app, "_configured_stream", lambda *_: pytest.fail("本地检索不能发请求"))
+    monkeypatch.setattr(requests, "configured_stream", lambda *_: pytest.fail("本地检索不能发请求"))
 
     class Script:
         commands = iter(["/knowledge preview guide.md", None, "/knowledge index invalid",

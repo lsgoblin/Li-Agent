@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from coding_agent.plugin_runtime.network import Network, Response
+from coding_agent.host.network import Network, Response
 from .conftest import build
 
 pytest.importorskip("bs4")

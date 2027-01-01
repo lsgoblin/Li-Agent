@@ -9,7 +9,7 @@ import pytest
 from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent.cli.main import _session_scope
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import CompactPolicy, SummaryContext, estimate_prompt_tokens
 from coding_agent.core.session import SessionStore
 

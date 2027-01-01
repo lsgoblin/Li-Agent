@@ -7,7 +7,7 @@ from threading import Thread
 import pytest
 
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.context import estimate_prompt_tokens
 from coding_agent.core.session import SessionStore
 

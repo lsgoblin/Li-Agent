@@ -26,15 +26,15 @@ from . import plugin_view
 
 from agent_core.state import AgentState
 from coding_agent.app import run_task, submit_turn, compact_session, resume_task, summarize_branch, approval_details, decide_approval, switch_model
-from coding_agent.config import Config, PERMISSIONS, project_root
+from coding_agent.host.config import Config, PERMISSIONS, project_root
 from coding_agent.app import new_delegation_parent, refresh_efforts, send_child, session_config
-from coding_agent.builtin.interfaces import interface
+from coding_agent.plugin_runtime.interfaces import interface
 from coding_agent.core.safety import project_only
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.services import open_store
-from coding_agent.builtin.registry import PLUGIN_COMMANDS
-from coding_agent.builtin.policy import AGENTS_ID, selected as plugin_selected
+from coding_agent.host.catalog import PLUGIN_COMMANDS
+from coding_agent.host.policy import AGENTS_ID, selected as plugin_selected
 from coding_agent.plugin_runtime.discovery import configured as plugin_configured
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES, LOCAL_COMMANDS, PROJECT_COMMANDS, visible_commands
 from coding_agent.core.disk import run_disk
@@ -763,7 +763,7 @@ async def _chat(
 
     async def run_shell_shortcut(kind: str, command: str) -> None:
         """复用受控 Bash 执行；ASK/DENY 不执行，!! 不进入上下文。"""
-        from coding_agent.plugin_runtime.permissions import check_tool
+        from coding_agent.host.permissions import check_tool
         from coding_agent.plugin_runtime.hooks import decide
         from coding_agent.core.extensions import can_borrow_extensions
         try:
@@ -1012,7 +1012,7 @@ async def _chat(
                             feedback(result)
                     continue
                 if command in PLUGIN_COMMANDS:
-                    from coding_agent.builtin.commands import dispatch
+                    from coding_agent.host.commands import dispatch
                     updated, notice, request = await run_disk(dispatch, command, args, config, store, session_id)
                     feedback(notice)
                     if updated is not config:

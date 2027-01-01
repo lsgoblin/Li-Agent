@@ -4,12 +4,13 @@ from dataclasses import replace
 import pytest
 
 from agent_core.tools import Tool
-from coding_agent.builtin.contributions import contribute
-from coding_agent.config import Config
+from coding_agent.host.contributions import contribute
+from coding_agent.host.config import Config
 from coding_agent.core.session_scope import session_state
 from coding_agent.harness.tool_registry import BuiltinTools
-from coding_agent.plugin_runtime.instance import ExtensionRegistry, ExtensionRuntime
-from coding_agent.plugin_runtime.storage import session_operation
+from coding_agent.plugin_runtime.instance import ExtensionRegistry
+from coding_agent.host.extension_access import ExtensionRuntime
+from coding_agent.host.storage import session_operation
 
 
 def test_registration_failure_revokes_entire_batch(monkeypatch):
@@ -82,7 +83,7 @@ def test_missing_requested_plugin_fails_before_execution(tmp_path):
 
 
 def test_static_candidates_reject_changed_entry_and_missing_dependency(tmp_path, monkeypatch):
-    from coding_agent.builtin import registry
+    from coding_agent.host import catalog as registry
     from coding_agent.plugin_runtime import manifest, official
 
     plugins = tmp_path / "plugins"
@@ -102,7 +103,7 @@ def test_static_candidates_reject_changed_entry_and_missing_dependency(tmp_path,
     packages, issues = official.installed()
     assert not issues
     item = packages["builtin.sample"]
-    from coding_agent.builtin import inventory
+    from coding_agent.plugin_runtime import inventory
     monkeypatch.setattr(inventory, "PACKAGES", packages)
     monkeypatch.setattr(registry, "PACKAGES", packages)
     monkeypatch.setattr(registry, "BUILTINS", (item.descriptor,))
@@ -150,7 +151,7 @@ def register(api):
 
 
 def test_installed_command_cannot_replace_host(monkeypatch):
-    from coding_agent.builtin import registry
+    from coding_agent.host import catalog as registry
     from coding_agent.plugin_runtime.manifest import read_manifest
     from coding_agent.plugin_runtime.official import Installed
 
@@ -159,11 +160,11 @@ def test_installed_command_cannot_replace_host(monkeypatch):
                    tools=(), commands=("/help",), help=(("/help", "test"),))
     monkeypatch.setattr(registry, "PACKAGES", {"builtin.sample": Installed(item, b"")})
     with pytest.raises(ValueError, match="归属冲突"):
-        registry._catalog()
+        registry.catalog(registry.PACKAGES, registry.OPERATIONS, registry.compatibility, registry.HOST_COMMANDS)
 
 
 async def test_source_change_after_preparation_cancels_dispatch(tmp_path, monkeypatch):
-    from coding_agent.builtin.inventory import PACKAGES
+    from coding_agent.plugin_runtime.inventory import PACKAGES
     from coding_agent.harness.builder import AgentBuilder
 
     config = Config("unused", "unused", "unused", workspace=str(tmp_path), preset="minimal")

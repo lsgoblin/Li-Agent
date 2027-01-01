@@ -3,9 +3,9 @@
 from copy import deepcopy
 from pathlib import Path
 
-from ..config import read_settings
-from ..core.web import WebError
-from ..plugin_runtime.discovery import configured
+from coding_agent.host.config import read_settings
+from coding_agent.host.web import WebError
+from coding_agent.plugin_runtime.discovery import configured
 
 WEB_TOOLS = ("web_fetch", "web_search", "browser")
 WEB_PLUGINS = tuple("builtin." + name for name in WEB_TOOLS)
@@ -76,7 +76,7 @@ def web_enabled(config, plugin):
 
 
 def selected(config, plugin_id):
-    from .inventory import PACKAGES, DIAGNOSTICS, INTERFACES
+    from coding_agent.plugin_runtime.inventory import PACKAGES, DIAGNOSTICS, INTERFACES
     if plugin_id in DIAGNOSTICS or not configured(config, plugin_id):
         return False
     if plugin_id.startswith("builtin.") and plugin_id not in PACKAGES:

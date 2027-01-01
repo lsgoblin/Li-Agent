@@ -8,7 +8,7 @@ from time import monotonic
 
 from agent_ai.openai_compatible import chunk_observer
 
-from ..config import PRICE_BUCKETS, Config, ModelPricing
+from coding_agent.host.config import PRICE_BUCKETS, Config, ModelPricing
 from .disk import run_disk
 from .security import Security
 from .export import redact

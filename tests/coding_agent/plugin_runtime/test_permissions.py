@@ -5,12 +5,12 @@ from pathlib import Path
 import pytest
 
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.extensions import ExtensionRuntime
 from coding_agent.core.session import SessionStore
 from coding_agent.harness.builder import AgentBuilder
 from coding_agent.plugin_runtime import PluginDescriptor, PluginSource
-from coding_agent.plugin_runtime.permissions import authorized
+from coding_agent.host.permissions import authorized
 from tests.coding_agent.test_approval import paused
 
 

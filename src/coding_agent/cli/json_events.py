@@ -11,7 +11,7 @@ from dataclasses import asdict
 import typer
 
 from agent_core.events import RunEvent
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.export import mcp_arguments, redact
 from .delta_guard import DeltaGuard
 

@@ -2,11 +2,11 @@
 
 from dataclasses import replace
 
-from ..core.preset import BUILTIN_PRESETS, bind_preset
-from ..plugin_runtime.storage import session_operation
-from .contributions import contribute
-from .inventory import OPERATIONS
-from .registry import CommandAction, PLUGIN_COMMANDS, PACKAGES
+from coding_agent.core.preset import BUILTIN_PRESETS, bind_preset
+from coding_agent.host.storage import session_operation
+from coding_agent.host.contributions import contribute
+from coding_agent.plugin_runtime.inventory import OPERATIONS
+from coding_agent.host.catalog import CommandAction, PLUGIN_COMMANDS, PACKAGES
 
 
 def _resolve(command, config):

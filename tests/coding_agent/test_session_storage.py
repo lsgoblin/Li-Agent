@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore

@@ -10,7 +10,7 @@ from rich.text import Text
 from rich.theme import Theme
 
 from coding_agent.core.export import mcp_arguments, safe_text, redact
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.ui_settings import DEFAULT_UI
 from .edit_diff import EditDiff
 

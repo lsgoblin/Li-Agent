@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import re
 
-from ...builtin.policy import MCP_ID as ID, mcp_settings as settings, selected
+from coding_agent.host.policy import MCP_ID as ID, mcp_settings as settings, selected
 
 PREFIX = "mcp__"
 INSTALL = "缺少 MCP 依赖，请运行 uv sync --extra mcp。"

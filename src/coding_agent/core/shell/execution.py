@@ -29,7 +29,7 @@ async def execute(command=None, timeout=_UNSET, *, workspace_root: str,
                   approved_command: tuple[str, str] | None = None, on_update=None,
                   options=None, _context=None, _output_keys=(), project_only=False, permissions="default", approval_policy="ask",
                   **unknown) -> ToolResult:
-    from ...config import APPROVAL_POLICIES, PERMISSIONS
+    from coding_agent.host.settings import APPROVAL_POLICIES, PERMISSIONS
     if permissions not in PERMISSIONS or approval_policy not in APPROVAL_POLICIES:
         return ToolResult(False, "未知权限或审批策略。", meta={"decision": "deny"})
     if permissions == "read-only":

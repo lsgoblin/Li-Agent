@@ -1,57 +1,19 @@
 """内置贡献只经静态清单和启用策略发布，发现阶段不载入实现。"""
 
 from functools import partial
-from types import MappingProxyType
 
-from ..plugin_runtime import PluginContext, register_plugins
-from ..plugin_runtime.registry import Registration
-from .policy import WEB_PLUGINS, selected
-from .registry import ordered, PACKAGES
-from .inventory import OPERATIONS
-from .interfaces import interface
+from coding_agent.host.catalog import PACKAGES, ordered
+from coding_agent.host.policy import WEB_PLUGINS, selected
+from coding_agent.plugin_runtime.interfaces import interface
+from coding_agent.plugin_runtime.inventory import OPERATIONS
 
 
 def contribute(config, capability, entries, publish, *, inputs=None):
     """统一筛选、验证和注册；发布者得到宿主核定的来源，插件不能自报 ID。"""
-    staged = []
-    open_batch = True
-
-    def record(owner, *args, **kwargs):
-        if not open_batch:
-            raise PermissionError("注册批次已结束")
-        staged.append((owner, args, kwargs))
-
-    def context(descriptor):
-        registration = Registration(partial(record, descriptor.id))
-        options = inputs(descriptor) if inputs else {}
-        return PluginContext(descriptor, config=MappingProxyType(options), **{capability: registration})
-
-    def enabled():
-        for descriptor in ordered(config):
-            key = descriptor.id
-            if key not in entries or (config is not None and not selected(config, key)):
-                continue
-            if capability not in descriptor.capabilities:
-                raise ValueError(f"{key} 未声明 {capability}")
-            candidate = PACKAGES[key]
-            checked.append(candidate)
-            yield descriptor, candidate.load()
-
-    checked = []
-    try:
-        register_plugins(enabled(), context_factory=context)
-    finally:
-        open_batch = False
-    for candidate in checked:
-        candidate.check()
-        key = candidate.descriptor.id
-        actual = [args[0] for owner, args, _ in staged if owner == key]
-        if capability == "tools" and tuple(t.name for t in actual) != candidate.manifest.tools:
-            raise ValueError(f"{key} 注册工具与清单不符")
-        if capability == "commands" and tuple("/" + name for name in actual) != candidate.manifest.commands:
-            raise ValueError(f"{key} 注册命令与清单不符")
-    for owner, args, kwargs in staged:
-        publish(owner, *args, **kwargs)
+    from coding_agent.plugin_runtime.batch import publish_batch
+    candidates = (PACKAGES[d.id] for d in ordered(config)
+                  if d.id in entries and (config is None or selected(config, d.id)))
+    publish_batch(candidates, capability, publish, inputs)
 
 
 def _bind(tool, **policy):
@@ -87,7 +49,7 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
             entries.add(key)
 
     def inputs(descriptor):
-        from ..plugin_runtime.storage import session_operation
+        from coding_agent.host.storage import session_operation
         owner = descriptor.id
         grant = OPERATIONS.get(owner)
         mode = config.effective_permissions if config else "default"
@@ -95,14 +57,14 @@ def register_tools(publish, workspace_root, *, bash_path, bash_options, bash_fal
             return dict(workspace=workspace_root, catalog=skill_catalog,
                         bind=partial(_bind, full_access=mode == "full-access" and not scoped))
         if grant == "shell":
-            from ..core.export import known_keys
+            from coding_agent.core.export import known_keys
             return dict(workspace=workspace_root, options=bash_options, path=bash_path, encoding=bash_fallback_encoding,
                         bind=partial(_bind, _output_keys=known_keys(config), permissions=mode, project_only=scoped,
                                      approval_policy=config.approval_policy if config else "ask"))
         if grant == "project":
             return {"tool": interface(descriptor.id).operations(config)["tool"]}
         if owner in WEB_PLUGINS:
-            from ..plugin_runtime.network import Network
+            from coding_agent.host.network import Network
             return {"network": Network(config, owner), "on_close": close_callbacks.append}
         item = PACKAGES.get(owner)
         if item and item.manifest.session_key:

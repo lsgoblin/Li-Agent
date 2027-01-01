@@ -36,7 +36,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 def load_config(*, budget: int | None = None, max_output: int | None = None,
                 margin: int | None = None, max_steps: int | None = None):
-    from coding_agent.config import Config, load_dotenv
+    from coding_agent.host.config import Config, load_dotenv
 
     load_dotenv(ENV_FILE)
     if budget is not None:

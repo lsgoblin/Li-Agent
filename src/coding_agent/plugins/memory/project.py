@@ -6,10 +6,10 @@ from pathlib import Path
 
 from ...core.context import preview_tokens
 from .notes import NoteError, decode
-from ...plugin_runtime.permissions import permits
-from ...plugin_runtime.storage import builtin_project
+from coding_agent.host.permissions import permits
+from coding_agent.host.storage import builtin_project
 from .tools import create_memory_tool
-from ...builtin.policy import MEMORY_ID as ID
+from coding_agent.host.policy import MEMORY_ID as ID
 
 
 def secrets(config):

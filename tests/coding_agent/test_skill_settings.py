@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.skill_settings import resolve_skill_settings, remember_project_trust
 
 

@@ -8,7 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from coding_agent.cli.main import app
-from coding_agent.config import Config, ModelPricing, load_model_prices
+from coding_agent.host.config import Config, ModelPricing, load_model_prices
 from coding_agent.core.metrics import estimate_model_cost
 from coding_agent.core.session import SessionStore
 from test_retry_loopback import LoopbackModel, text_response

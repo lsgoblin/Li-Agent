@@ -24,7 +24,7 @@ from agent_core.state import AgentState
 from coding_agent import app as runtime
 from coding_agent.cli import chat as chat_cli
 from coding_agent.cli import main as cli
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import COMMANDS, COMMAND_NAMES
 from coding_agent.core.extensions import (
     ExtensionCommandContext, ExtensionRuntime, WorkspaceExtensions, load_project_extensions,

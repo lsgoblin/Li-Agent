@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from coding_agent.builtin.commands import dispatch
-from coding_agent.config import Config
+from coding_agent.host.commands import dispatch
+from coding_agent.host.config import Config
 from coding_agent.core.builtin_commands import visible_commands
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report

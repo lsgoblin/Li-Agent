@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.approval import StaleApprovalError
 from coding_agent.core.safety import Decision, SafetyPolicy
 from coding_agent.core.session import SessionStore

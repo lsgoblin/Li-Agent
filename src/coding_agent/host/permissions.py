@@ -5,19 +5,19 @@ from copy import deepcopy
 from dataclasses import replace
 from inspect import isawaitable
 
-from ..core.disk import run_disk
+from coding_agent.core.disk import run_disk
 
 from agent_core.tools import ToolResult
 
-from .trust import audit, authorized as authorized
-from .hooks import decide, filter_result, invoke
+from coding_agent.host.trust import audit, authorized as authorized
+from coding_agent.plugin_runtime.hooks import decide, filter_result, invoke
 
 READ_ONLY = frozenset({"read", "read_image", "find", "grep", "ls"})
 
 
 def permits(config, name):
-    from ..builtin.policy import selected
-    from ..builtin.registry import TOOL_GROUPS, RESERVED_TOOLS
+    from coding_agent.host.policy import selected
+    from coding_agent.host.catalog import TOOL_GROUPS, RESERVED_TOOLS
     if config.execution_stopped():
         return False
     if config._delegated_tools is not None and name not in config._delegated_tools:
@@ -34,7 +34,7 @@ def permits(config, name):
 
 
 def source_current(name):
-    from ..builtin.registry import TOOL_GROUPS, PACKAGES
+    from coding_agent.host.catalog import TOOL_GROUPS, PACKAGES
     owner = "builtin.mcp" if name.startswith("mcp__") else TOOL_GROUPS.get(name)
     item = PACKAGES.get(owner)
     if item:
@@ -46,7 +46,7 @@ def source_current(name):
 
 
 async def check_tool(config, extensions, name, arguments=None):
-    from ..core.extensions import can_borrow_extensions, sources_current
+    from coding_agent.core.extensions import can_borrow_extensions, sources_current
     config.check_workspace_binding()
     if not await run_disk(source_current, name):
         return False
@@ -96,7 +96,7 @@ class ToolScope:
         """预览、已释放或已绑定的轮次不能领取新的会话执行权限。"""
         if not self._available() or self.security is not None or security.config is not self.config:
             raise PermissionError("当前轮次不能绑定会话")
-        from ..core.session_scope import claim_active, current_session
+        from coding_agent.core.session_scope import claim_active, current_session
         try:
             root, session, _ = current_session()
         except PermissionError:
@@ -110,7 +110,7 @@ class ToolScope:
 
     async def prepare(self, bound, arguments):
         """在 tool_start 前决策，通知后仍由宿主检查当前授权。"""
-        from ..core.extensions import can_borrow_extensions, sources_current
+        from coding_agent.core.extensions import can_borrow_extensions, sources_current
         if not self._available() or bound not in self._bindings:
             return None
         name, execute, on_result = self._bindings[bound]
@@ -137,7 +137,7 @@ class ToolScope:
                 await self._record(name, "revoked", request)
                 audit.info("tool=%r phase=revoked", name)
                 return ToolResult(False, "轮次已结束或授权已失效")
-            from ..core.export import known_keys, mask_known
+            from coding_agent.core.export import known_keys, mask_known
             keys = known_keys(self.config)
 
             def clean(item):
@@ -163,7 +163,7 @@ class ToolScope:
                     return ToolResult(False, "轮次已结束或授权已失效")
                 audit.info("tool=%r phase=dispatch", name)
                 try:
-                    from .storage import tool_access
+                    from coding_agent.host.storage import tool_access
                     with tool_access(self.config, name, still_allowed):
                         result = await execute(**arguments, **updates)
                 except BaseException:

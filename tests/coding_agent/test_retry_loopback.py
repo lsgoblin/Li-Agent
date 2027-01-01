@@ -16,7 +16,7 @@ from agent_core.loop import run
 from agent_core.tools import ToolRegistry
 from coding_agent import app
 from coding_agent.cli.json_events import encode_line, event_record
-from coding_agent.config import Config, ModelProfile
+from coding_agent.host.config import Config, ModelProfile
 from coding_agent.core.session import SessionStore
 
 

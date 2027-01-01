@@ -10,8 +10,9 @@ from threading import Event
 import pytest
 
 from coding_agent import app
+from coding_agent.host import requests
 from coding_agent.plugins.knowledge.commands import manage
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore
@@ -28,7 +29,7 @@ def chat(tmp_path, monkeypatch):
     (root / "docs/release.md").write_text(ORIGINAL, encoding="utf-8-sig")
     home.mkdir()
     monkeypatch.setattr(Path, "home", lambda: home)
-    monkeypatch.setattr(app, "_configured_stream", lambda *_: pytest.fail("未经授权的模型请求"))
+    monkeypatch.setattr(requests, "configured_stream", lambda *_: pytest.fail("未经授权的模型请求"))
     config = Config("synthetic-only", "http://localhost:1", "fixture", workspace=str(root),
                     session_dir=str(root / "logs"), no_skills=True)
     store = SessionStore(config.session_dir)
@@ -433,7 +434,7 @@ async def test_cancel_waits_for_transport_and_releases_claim(chat, monkeypatch):
         finally:
             closed.set()
 
-    monkeypatch.setattr(app, "_configured_stream", lambda *_: block)
+    monkeypatch.setattr(requests, "configured_stream", lambda *_: block)
     code = await confirm(chat, "ask 回退")
     task = asyncio.create_task(manage(code, **chat))
     await asyncio.wait_for(sent.wait(), 5)
@@ -446,3 +447,13 @@ async def test_cancel_waits_for_transport_and_releases_claim(chat, monkeypatch):
         assert chat["store"].metrics(sid)[0]["outcome"] == "cancelled"
     with pytest.raises(ValueError, match="确认码"):
         await manage(code, **chat)
+
+
+async def test_confirmation_binds_question_even_when_retrieval_is_identical(chat):
+    await build(chat)
+    code = await confirm(chat, "ask 回退")
+    pending = chat["state"]["pending"]
+    chat["state"]["pending"] = replace(pending, data=("回退 ", pending.data[1]))
+    with pytest.raises(ValueError, match="失效"):
+        await manage(code, **chat)
+    assert "pending" not in chat["state"]

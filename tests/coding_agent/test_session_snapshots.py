@@ -4,7 +4,7 @@ import pytest
 
 from coding_agent import app
 from coding_agent.harness import builder
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from test_session_recovery import tool_state

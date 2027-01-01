@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from agent_core.events import RunEvent
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.harness.builder import AgentBuilder
 from tests.coding_agent.plugin_runtime.test_discovery import plugin
 
@@ -180,7 +180,7 @@ async def test_final_authority_after_later_plugin(registered, chat, revoke, monk
     grants = {"project:demo": CAPS, "project:last": ("commands", "lifecycle")}
     config = replace(config, trust_project_extensions=None, plugin_grants=grants)
     # 通过宿主回调模拟仅撤掉第一个插件的能力授权。
-    monkeypatch.setattr("coding_agent.plugin_runtime.permissions.revoke_first",
+    monkeypatch.setattr("coding_agent.host.permissions.revoke_first",
                         lambda: grants.pop("project:demo"), raising=False)
     last = entry.parent.parent / "last.py"
     last.with_suffix(".json").write_text(json.dumps(
@@ -190,7 +190,7 @@ async def test_final_authority_after_later_plugin(registered, chat, revoke, monk
     last.write_text(f"""
 from pathlib import Path
 from coding_agent.core.skill_settings import remember_project_trust
-from coding_agent.plugin_runtime import permissions
+from coding_agent.host import permissions
 
 def stop():
     with Path({str(log)!r}).open("a") as f:
@@ -389,13 +389,13 @@ def register(ctx):
 
 def test_batch_config_change_drops_prior_contributions(registered, monkeypatch):
     from coding_agent.core.extensions import WorkspaceExtensions
-    from coding_agent.plugin_runtime import permissions
+    from coding_agent.host import permissions
 
     config, entry, log = registered
     monkeypatch.setattr(permissions, "drop_setting", lambda: config.plugin_config["demo"].pop("key"),
                         raising=False)
     entry.write_text(entry.read_text() + """
-    from coding_agent.plugin_runtime.permissions import drop_setting
+    from coding_agent.host.permissions import drop_setting
     ctx.lifecycle.on_activate(drop_setting)
 """)
     group, _ = _reload(WorkspaceExtensions(), config)

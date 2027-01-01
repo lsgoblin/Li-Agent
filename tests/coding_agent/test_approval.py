@@ -5,7 +5,7 @@ import json
 import pytest
 
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.plugins.shell.bash import BASH, execute

@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import NamedTuple
 
 from ..harness.services import profile_plan
-from ..profile import HarnessProfile
+from coding_agent.plugin_runtime.profile import HarnessProfile
 
 
 _invocation = ContextVar("frontend", default=None)

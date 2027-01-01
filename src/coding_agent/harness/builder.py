@@ -1,6 +1,6 @@
 """CLI、SDK 与 RPC 共用的默认组合。"""
 
-from ..config import Config
+from coding_agent.host.config import Config
 from ..core.disk import run_disk
 from ..core.extensions import ExtensionRuntime, WorkspaceExtensions
 from ..core.skills import SkillCatalog, discover_skills

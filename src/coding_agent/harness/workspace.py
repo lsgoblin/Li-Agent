@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ..config import Config
+from coding_agent.host.config import Config
 
 
 def bind_workspace(config: Config, workspace: str) -> Config:

@@ -18,7 +18,7 @@ from agent_core.events import RunEvent
 from agent_core.tools import ToolResult
 from coding_agent.cli import chat as cli
 from coding_agent.cli.main import app
-from coding_agent.config import Config, ModelProfile
+from coding_agent.host.config import Config, ModelProfile
 from coding_agent.core.session import SessionStore
 
 

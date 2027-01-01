@@ -1,4 +1,4 @@
-from ....builtin.providers import ContextProvider
+from coding_agent.plugin_runtime.providers import ContextProvider
 from ....core.context import request_view, should_compact
 
 

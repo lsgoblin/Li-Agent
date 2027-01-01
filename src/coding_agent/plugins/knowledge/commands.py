@@ -13,9 +13,10 @@ from urllib.parse import urlsplit
 
 from agent_core.state import AgentState, PROTECTED_STOPS
 
-from ... import app
-from ...builtin.policy import KNOWLEDGE_ID, selected
-from ...config import valid_provider_url
+from ...host import requests
+from ...host.binding import bind_session
+from coding_agent.host.policy import KNOWLEDGE_ID, selected
+from coding_agent.host.config import valid_provider_url
 from ...core.disk import run_disk
 from ...core.export import redact, safe_text
 from ...core.security import Security
@@ -23,7 +24,7 @@ from .api import messages, render_answer, search
 from .knowledge_sources import Sources, credentials, relative, sensitive
 from .knowledge_store import KnowledgeError, KnowledgeStore
 from ...harness.preset import apply_preset
-from ...plugin_runtime.permissions import permits
+from coding_agent.host.permissions import permits
 
 
 USAGE = """项目知识库 · 默认无来源，仅支持项目内 UTF-8 的 .md、.txt
@@ -62,7 +63,7 @@ def _bind(config, store, session_id, temporary, *, revoking=False):
         if (header.get("delegated_from") or header.get("workspace") != str(config._bound_workspace)
                 or agent.stop_reason in PROTECTED_STOPS):
             raise KnowledgeError("当前会话不能使用此项目知识库。")
-        bound = app._session_config(config, header)
+        bound = bind_session(config, header)
     else:
         header, agent = {}, AgentState()
         bound = apply_preset(config)
@@ -92,7 +93,7 @@ def _retrieve(config, store, base, question, *, asking):
     hits = search(base.docs.values(), question, read=sources.current, discarded=skipped)
     sources.check()
     if asking and hits:
-        policy = app._context_policy(config)
+        policy = requests.context_policy(config)
         while hits and policy.estimate(messages(question, hits), []) > policy.input_token_budget:
             hits.pop()
             skipped["模型输入预算不足"] += 1
@@ -182,12 +183,12 @@ def _local(command, arg, pending, config, store, session_id, temporary, state, o
         lines.insert(0, f"仅本地预览，尚未发送。目标 {bound.model}（{urlsplit(bound.base_url).netloc}）")
         lines.insert(1, f"问题  {arg}")
         lines.append("确认后仅发送问题和上述不可信片段，不发送路径或会话历史。")
-        return preview("send", base.version, (arg, _fingerprint(hits)), "\n".join(lines))
+        return preview("send", base.version, (arg, _fingerprint(arg, hits)), "\n".join(lines))
     raise KnowledgeError("用法有误，请输入 /knowledge 查看说明。")
 
 
-def _fingerprint(hits):
-    return sha256(repr(hits).encode()).digest()
+def _fingerprint(question, hits):
+    return sha256(repr((question, hits)).encode()).digest()
 
 
 async def _send(pending, config, store, session_id, temporary, state):
@@ -202,16 +203,16 @@ async def _send(pending, config, store, session_id, temporary, state):
         base = db.load()
         pending.check(current_scope, base.version)
         hits, _ = _retrieve(current, store, base, question, asking=True)
-        if not hits or _fingerprint(hits) != expected or db.stamp() != stamp:
+        if not hits or _fingerprint(question, hits) != expected or db.stamp() != stamp:
             raise KnowledgeError("依据已失效，请刷新后重新提问。")
         pending.check(_bind(config, store, session_id, temporary)[1], base.version)
         return hits
 
     sent = await run_disk(verified)
     try:
-        answer = await app.private_answer(bound, store, session_id, agent, header, sent,
+        answer = await requests.private_answer(bound, store, session_id, agent, header, sent,
                                           lambda hits: messages(question, hits), verified)
-    except app.PrivateRequestError as exc:
+    except requests.PrivateRequestError as exc:
         raise KnowledgeError(str(exc)) from None
     if await run_disk(verified) != sent:
         raise KnowledgeError("来源已失效，已隐藏回答。")

@@ -4,11 +4,11 @@ from dataclasses import asdict, dataclass, field, replace
 from hashlib import sha256
 import json
 
-from ..builtin.policy import selected
-from ..builtin.registry import PACKAGES, ordered, validate_selection
-from ..builtin.compatibility import SERVICES
+from coding_agent.host.policy import selected
+from coding_agent.host.catalog import PACKAGES, ordered, validate_selection
+from coding_agent.host.compatibility import SERVICES
 from ..plugin_runtime.discovery import discover
-from ..plugin_runtime.permissions import authorized
+from coding_agent.host.permissions import authorized
 from .extensions import _extension_entry, _package_sources
 
 

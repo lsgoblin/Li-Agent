@@ -12,14 +12,14 @@ from test_delegation import configuration, results, tool, unexpected_approval, u
 from agent_ai.types import StreamEvent
 
 from coding_agent import app
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore, UncertainSessionError
 from coding_agent.harness.builder import AgentBuilder
-from coding_agent.plugin_runtime.storage import builtin_value
+from coding_agent.host.storage import builtin_value
 from coding_agent.harness.delegation import capture
-from coding_agent.plugin_runtime.permissions import permits
+from coding_agent.host.permissions import permits
 
 
 @pytest.fixture

@@ -10,7 +10,7 @@ from agent_ai.types import StreamEvent
 from coding_agent import app
 from coding_agent.cli.run_input import subagent_args
 from coding_agent.cli.subagents import manage
-from coding_agent.config import Config, ModelProfile, Provider
+from coding_agent.host.config import Config, ModelProfile, Provider
 from coding_agent.core.memory_session import MemorySessionStore
 from coding_agent.core.security import Security, security_report
 from coding_agent.core.session import SessionStore

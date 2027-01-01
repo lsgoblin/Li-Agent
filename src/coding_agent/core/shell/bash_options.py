@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from coding_agent.config import credential_env_names
+from coding_agent.host.settings import credential_env_names
 from coding_agent.core.disk import run_disk
 from .bash_input import validate_arguments
 from .local_bash import isolated_environment, resolve_bash

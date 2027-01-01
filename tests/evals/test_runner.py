@@ -8,7 +8,7 @@ import shutil
 import pytest
 import yaml
 
-from coding_agent.config import Config
+from coding_agent.host.config import Config
 from coding_agent.core.session import SessionStore
 from evals import runner
 

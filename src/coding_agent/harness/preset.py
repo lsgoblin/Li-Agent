@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import tomllib
 
-from ..config import project_resource_trust, read_settings
+from coding_agent.host.config import project_resource_trust, read_settings
 from ..core.preset import AgentPreset, BUILTIN_PRESETS, bind_preset
 from ..plugin_runtime.discovery import package_id
 
