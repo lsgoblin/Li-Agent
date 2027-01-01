@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Li-Agent",
+    "description": "在当前工作区调用独立的本地 Li-Agent 会话，返回最终回答。默认只读。使用 Li-Agent 自己的模型配置及额度。"
+  }
+}

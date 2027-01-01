@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Li-Agent",
+    "description": "Run a separate local Li-Agent session in the current workspace and return its final answer. Read-only by default. Uses Li-Agent's own model configuration and quota."
+  }
+}
