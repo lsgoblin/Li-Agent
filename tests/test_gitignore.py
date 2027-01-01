@@ -19,7 +19,7 @@ def test_repository_gitignore(tmp_path):
         ".agent-sessions/session.jsonl", ".coding-agent/packages/index.json",
         ".coding-agent/storage/plugin/state.json", "output/export.html",
         "evals/results/run-1/summary.json", "evals/fixtures/calc/.git",
-        "docs/tasks/20990101-tasks.md", "docs/history/handoff-20990101-demo.md",
+        "docs/design/archive/previous.md", "docs/tasks/20990101-tasks.md", "docs/history/handoff-20990101-demo.md",
         "docs/history/day01-handoff.md", "docs/Notes/example.md",
         "docs/reports/local/experiment/README.md", "docs/reports/demo/raw/events.jsonl",
     }

@@ -63,7 +63,8 @@ htmlcov/
 /docs/reports/20261220-prompt-assembly/requests.csv
 /docs/reports/20261220-prompt-assembly/trials.csv
 
-# 新增台账、交接与个人笔记留在本地。已收录的历史档案仍由 Git 跟踪。
+# 设计归档、新增台账、交接与个人笔记留在本地。已收录的历史档案仍由 Git 跟踪。
+/docs/design/archive/
 /docs/tasks/2*-tasks.md
 /docs/history/**/handoff-*.md
 /docs/history/**/*-handoff.md
